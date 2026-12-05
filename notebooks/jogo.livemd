@@ -1,0 +1,137 @@
+# Um agente de jogo com entradas e saídas nomeadas
+
+```elixir
+Mix.install([
+  {:treino_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## O jogo
+
+Um corredor vê um obstáculo e decide o que fazer. A rede recebe o que o jogo sabe e devolve um comando:
+
+* entradas: distância do obstáculo, altura do obstáculo, velocidade (tudo entre 0 e 1);
+* saídas: **pular**, **abaixar** ou **seguir**.
+
+A "regra certa" que a rede precisa descobrir: se o obstáculo está perto (mais perto quanto
+mais rápido o corredor), abaixa quando ele é alto e pula quando é baixo; senão, segue.
+
+```elixir
+entradas = ["distância do obstáculo", "altura do obstáculo", "velocidade"]
+comandos = ["pular", "abaixar", "seguir"]
+
+{x, _key} = Nx.Random.uniform(Nx.Random.key(3), 0.0, 1.0, shape: {3000, 3})
+
+regra = fn [dist, altura, vel] ->
+  cond do
+    dist < 0.25 + 0.3 * vel and altura > 0.5 -> 1
+    dist < 0.25 + 0.3 * vel -> 0
+    true -> 2
+  end
+end
+
+classe = x |> Nx.to_list() |> Enum.map(regra) |> Nx.tensor()
+y = Nx.equal(Nx.new_axis(classe, 1), Nx.iota({1, 3})) |> Nx.as_type(:f32)
+
+dados =
+  Stream.zip(
+    Nx.to_batched(x, 50, leftover: :discard),
+    Nx.to_batched(y, 50, leftover: :discard)
+  )
+```
+
+## A rede
+
+```elixir
+modelo =
+  Axon.input("estado", shape: {nil, 3})
+  |> Axon.dense(8, activation: :relu)
+  |> Axon.dense(6, activation: :tanh)
+  |> Axon.dense(3, activation: :softmax)
+```
+
+Escolha uma situação nos controles (ou "amostra aleatória") e veja qual comando a rede escolhe
+e quais neurônios ela usou para isso.
+
+```elixir
+TreinoViz.Kino.Grafo.new(modelo,
+  entradas: entradas,
+  saidas: comandos,
+  amostras: x,
+  rotulos: classe
+)
+```
+
+### Mapas de calor
+
+Com três entradas, o mapa usa duas como eixos e deixa a terceira fixa no controle.
+Aqui: distância na horizontal, altura na vertical; mexa em "velocidade" para ver os mapas mudarem.
+
+```elixir
+TreinoViz.Kino.Grafo.new(modelo,
+  id: :jogo_mapas,
+  entradas: entradas,
+  saidas: comandos,
+  amostras: x,
+  rotulos: classe,
+  forma: :quadrado,
+  arestas: :borda,
+  mapas: true,
+  eixos: {0, 1}
+)
+```
+
+### Comparar estilos
+
+As mesmas opções lado a lado, todas ouvindo o mesmo treino. Copie a combinação que preferir
+para a célula de cima.
+
+* `funcoes:` `:grafico`, `:nome`, `:ambos` ou `false`;
+* `espessura:` espessura máxima das arestas, em px (padrão 3);
+* `arestas:` `:centro` ou `:borda` (onde a linha encosta no neurônio);
+* `forma:` `:circulo` ou `:quadrado`.
+
+```elixir
+variacoes = [
+  [funcoes: :grafico, arestas: :centro, espessura: 3, forma: :circulo],
+  [funcoes: :nome, arestas: :borda, espessura: 3, forma: :quadrado],
+  [funcoes: :ambos, arestas: :borda, espessura: 2, forma: :circulo],
+  [funcoes: :nome, arestas: :borda, espessura: 1.5, forma: :quadrado]
+]
+
+variacoes
+|> Enum.with_index()
+|> Enum.map(fn {estilo, i} ->
+  grafo =
+    TreinoViz.Kino.Grafo.new(
+      modelo,
+      [id: {:comparar, i}, entradas: entradas, saidas: comandos, amostras: x, rotulos: classe] ++
+        estilo
+    )
+
+  Kino.Layout.grid([Kino.Markdown.new("`#{inspect(estilo)}`"), grafo], boxed: true)
+end)
+|> Kino.Layout.grid(columns: 2)
+```
+
+```elixir
+TreinoViz.Kino.curvas()
+```
+
+## Treino
+
+```elixir
+devagar = fn loop ->
+  Axon.Loop.handle_event(loop, :epoch_completed, fn s -> Process.sleep(150); {:continue, s} end)
+end
+
+estado =
+  modelo
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.02), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TreinoViz.Axon.anexar(a_cada: 10)
+  |> devagar.()
+  |> Axon.Loop.run(dados, Axon.ModelState.empty(), epochs: 40)
+```

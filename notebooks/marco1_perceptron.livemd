@@ -1,0 +1,106 @@
+# Marco 1 — perceptron ao vivo
+
+```elixir
+Mix.install([
+  {:treino_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## Dados: duas nuvens em 2D
+
+```elixir
+key = Nx.Random.key(42)
+{a, key} = Nx.Random.normal(key, -1.5, 0.9, shape: {200, 2})
+{b, _key} = Nx.Random.normal(key, 1.5, 0.9, shape: {200, 2})
+
+x = Nx.concatenate([a, b])
+y = Nx.concatenate([Nx.broadcast(0.0, {200, 1}), Nx.broadcast(1.0, {200, 1})])
+
+# Embaralha uma vez para os lotes misturarem as classes.
+{perm, _key} = Nx.Random.shuffle(Nx.Random.key(7), Nx.iota({400}))
+x = Nx.take(x, perm)
+y = Nx.take(y, perm)
+
+dados =
+  Stream.zip(
+    Nx.to_batched(x, 20, leftover: :discard),
+    Nx.to_batched(y, 20, leftover: :discard)
+  )
+```
+
+## Visualizadores
+
+Estas células só *escutam*. Rode-as antes do treino e deixe-as visíveis.
+
+```elixir
+TreinoViz.Kino.curvas()
+```
+
+```elixir
+TreinoViz.Kino.fronteira(x, y)
+```
+
+## Treino
+
+Um perceptron: uma camada densa com uma saída e sigmoide.
+`TreinoViz.Axon.anexar/2` é a única linha que liga o treino ao visualizador.
+
+```elixir
+modelo =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(1, activation: :sigmoid)
+
+# Só para a demonstração: o treino é tão rápido que, sem pausa, não dá para ver.
+devagar = fn loop ->
+  Axon.Loop.handle_event(loop, :epoch_completed, fn s ->
+    Process.sleep(150)
+    {:continue, s}
+  end)
+end
+
+modelo
+|> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 0.05), log: 0)
+|> Axon.Loop.metric(:accuracy)
+|> TreinoViz.Axon.anexar(a_cada: 5)
+|> devagar.()
+|> Axon.Loop.run(dados, Axon.ModelState.empty(), epochs: 40)
+```
+
+## Sem Axon
+
+Qualquer treino pode alimentar os mesmos gráficos, basta emitir os eventos.
+Um perceptron clássico escrito à mão:
+
+```elixir
+defmodule PerceptronManual do
+  import Nx.Defn
+
+  defn passo(w, b, x, y, lr) do
+    pred = Nx.select(Nx.dot(x, w) + b > 0, 1.0, 0.0)
+    erro = Nx.squeeze(y, axes: [1]) - pred
+    {w + lr * Nx.dot(erro, x) / Nx.size(erro), b + lr * Nx.mean(erro), Nx.mean(erro != 0)}
+  end
+end
+
+w = Nx.tensor([0.0, -1.0])
+b = Nx.tensor(0.5)
+
+Enum.reduce(1..30, {w, b, 0}, fn epoca, acc ->
+  {w, b, n} =
+    Enum.reduce(dados, acc, fn {xb, yb}, {w, b, n} ->
+      {w, b, erro} = PerceptronManual.passo(w, b, xb, yb, 0.1)
+
+      if rem(n + 1, 5) == 0,
+        do: TreinoViz.emitir(%{erro: Nx.to_number(erro)}, %{tipo: :passo, passo: n + 1})
+
+      {w, b, n + 1}
+    end)
+
+  params = %{"perceptron" => %{"kernel" => Nx.reshape(w, {2, 1}), "bias" => Nx.reshape(b, {1})}}
+  TreinoViz.emitir(%{}, %{tipo: :epoca, epoca: epoca, params: params})
+  Process.sleep(150)
+  {w, b, n}
+end)
+```

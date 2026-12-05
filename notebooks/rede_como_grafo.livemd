@@ -1,0 +1,89 @@
+# A rede como grafo
+
+```elixir
+Mix.install([
+  {:treino_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## Dados: XOR
+
+Um problema que um perceptron sozinho não resolve: a classe é 1 quando `x1` e `x2` têm o mesmo sinal.
+A camada escondida tem que aprender isso.
+
+```elixir
+{x, _key} = Nx.Random.uniform(Nx.Random.key(1), -1.0, 1.0, shape: {512, 2})
+y = Nx.multiply(x[[.., 0]], x[[.., 1]]) |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+dados =
+  Stream.zip(
+    Nx.to_batched(x, 32, leftover: :discard),
+    Nx.to_batched(y, 32, leftover: :discard)
+  )
+```
+
+## Modelo
+
+Mude à vontade: número de camadas, unidades, ativações. O grafo se monta a partir daqui.
+
+```elixir
+modelo =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(6, activation: :tanh)
+  |> Axon.dense(4, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+## Visualizadores
+
+* **pesos**: cor e espessura das arestas pelos pesos; cor do nó pelo viés.
+* **ativações**: escolha uma entrada (controles ou "amostra aleatória") e veja quais neurônios
+  ela acende. O anel marca os neurônios ativados; a aresta mostra o sinal que passa por ela.
+
+O controle de épocas volta no tempo; passe o mouse em nós e arestas para ver os valores.
+
+Com `mapas: true`, cada neurônio vira um mapa de calor: para cada ponto do plano (x1 na
+horizontal, x2 na vertical), quanto aquele neurônio se ativa. Dá para ver a primeira camada
+cortando o plano com retas e as seguintes combinando esses cortes até formar o XOR.
+
+```elixir
+TreinoViz.Kino.Grafo.new(modelo,
+  amostras: x,
+  rotulos: y,
+  entradas: ["x1", "x2"],
+  forma: :quadrado,
+  mapas: true,
+  arestas: :borda
+)
+```
+
+```elixir
+TreinoViz.Kino.curvas()
+```
+
+## Treino
+
+```elixir
+# Só para a demonstração: sem a pausa o treino acaba antes de dar para ver.
+devagar = fn loop ->
+  Axon.Loop.handle_event(loop, :epoch_completed, fn s -> Process.sleep(120); {:continue, s} end)
+end
+
+estado =
+  modelo
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.03), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TreinoViz.Axon.anexar(a_cada: 4)
+  |> devagar.()
+  |> Axon.Loop.run(dados, Axon.ModelState.empty(), epochs: 60)
+```
+
+## Conferência
+
+A saída que o widget mostra para a amostra #0 (na última época) deve bater com o Axon:
+
+```elixir
+Axon.predict(modelo, estado, x[0..0])
+```
