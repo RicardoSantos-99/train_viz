@@ -10,6 +10,8 @@ if Code.ensure_loaded?(Axon) do
       * `:params` — emite os parâmetros no fim de cada época (padrão `true`).
       * `:execucao` — nome deste treino, posto em todos os eventos; widgets criados com a
         mesma `execucao:` só ouvem este treino.
+      * `:hiperparametros` — mapa ou keyword com a configuração deste treino (taxa, camadas...),
+        posto em todos os eventos; o `TreinoViz.Kino.Comparar` mostra na tabela e nas dicas.
       * `:gradientes` — também emite, no fim de cada época, os gradientes da perda calculados
         numa amostra fixa dos dados. Recebe `[modelo: m, perda: :binary_cross_entropy, amostra: {x, y}]`;
         `:perda` pode ser o nome de uma função de `Axon.Losses` ou uma função `(y, previsto) -> escalar`.
@@ -19,6 +21,8 @@ if Code.ensure_loaded?(Axon) do
     def anexar(%Axon.Loop{} = loop, opts \\ []) do
       a_cada = Keyword.get(opts, :a_cada, 10)
       execucao = Keyword.get(opts, :execucao)
+      hiper = Map.new(Keyword.get(opts, :hiperparametros, %{}))
+      execucao = {execucao, hiper}
       contador = :counters.new(1, [])
 
       loop =
@@ -35,25 +39,30 @@ if Code.ensure_loaded?(Axon) do
       end
     end
 
-    defp passo(state, contador, a_cada, execucao) do
+    # A primeira iteração do treino é pulada: nela o Axon ainda reporta a perda como 0,0.
+    defp passo(%{epoch: 0, iteration: 0} = state, _, _, _), do: {:continue, state}
+
+    defp passo(state, contador, a_cada, {execucao, hiper}) do
       :counters.add(contador, 1, a_cada)
 
       TreinoViz.emitir(TreinoViz.para_numeros(state.metrics), %{
         tipo: :passo,
         epoca: state.epoch,
         passo: :counters.get(contador, 1),
-        execucao: execucao
+        execucao: execucao,
+        hiperparametros: hiper
       })
 
       {:continue, state}
     end
 
-    defp epoca(state, gradientes, execucao) do
+    defp epoca(state, gradientes, {execucao, hiper}) do
       meta = %{
         tipo: :epoca,
         epoca: state.epoch,
         params: params(state.step_state),
-        execucao: execucao
+        execucao: execucao,
+        hiperparametros: hiper
       }
 
       meta =

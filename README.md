@@ -15,7 +15,12 @@ e, mais tarde, para algoritmos genéticos.
   em cada ponto, fronteira suave, amostras com os erros destacados, leitura sob o mouse.
 * `TreinoViz.Kino.Histogramas`: distribuições por camada a cada época: pesos (agora × início
   e percentis no tempo), gradientes e ativações, com neurônios mortos e saturados.
-* `execucao:` em `TreinoViz.Axon.anexar/2` e nos widgets separa treinos no mesmo notebook.
+* `TreinoViz.Kino.Confusao`: matriz de confusão a cada época, com precisão, revocação e F1
+  por classe; clique numa célula para ver os exemplos, os erros mais confiantes primeiro.
+* `TreinoViz.Kino.Comparar`: várias execuções sobrepostas, uma cor por execução, com
+  suavização como no TensorBoard e uma tabela com a última e a melhor de cada métrica.
+* `execucao:` em `TreinoViz.Axon.anexar/2` e nos widgets separa treinos no mesmo notebook;
+  `hiperparametros:` registra a configuração de cada um.
 * `TreinoViz.Kino.Grafo`: a rede como grafo, montada a partir do modelo Axon:
   pesos, ativações para uma entrada, mapas de calor por neurônio, nomes de entradas
   e saídas, controle de épocas. Veja as opções em `TreinoViz.Kino.Grafo`.
@@ -24,8 +29,10 @@ e, mais tarde, para algoritmos genéticos.
 
 * `notebooks/marco1_perceptron.livemd`: perceptron, curvas e fronteira.
 * `notebooks/rede_como_grafo.livemd`: XOR com o grafo e mapas de calor.
-* `notebooks/jogo.livemd`: agente de jogo com entradas e saídas nomeadas e comparação de estilos.
+* `notebooks/jogo.livemd`: agente de jogo com entradas e saídas nomeadas, mapa de decisão,
+  matriz de confusão e comparação de estilos.
 * `notebooks/diagnostico.livemd`: treino saudável × taxa alta demais, com histogramas.
+* `notebooks/comparar.livemd`: o mesmo XOR com cinco configurações de otimizador e taxa.
 
 ## Testes
 

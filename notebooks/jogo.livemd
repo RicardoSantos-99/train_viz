@@ -97,6 +97,20 @@ TreinoViz.Kino.Decisao.new(modelo, x, y,
 )
 ```
 
+### Matriz de confusão
+
+Quais comandos a rede confunde. Linhas: o comando certo; colunas: o que a rede escolheu.
+Clique numa célula vermelha para ver as situações em que ela errou, das mais confiantes
+para as menos: geralmente estão coladas na fronteira da regra (a distância perto de
+`0,25 + 0,3 × velocidade`, ou a altura perto de 0,5).
+
+```elixir
+TreinoViz.Kino.Confusao.new(modelo, x, y,
+  entradas: entradas,
+  classes: comandos
+)
+```
+
 ### Comparar estilos
 
 As mesmas opções lado a lado, todas ouvindo o mesmo treino. Copie a combinação que preferir

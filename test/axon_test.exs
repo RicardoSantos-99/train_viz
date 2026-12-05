@@ -21,11 +21,17 @@ defmodule TreinoViz.AxonTest do
     |> TreinoViz.Axon.anexar(
       a_cada: 1,
       execucao: :teste,
+      hiperparametros: [taxa: 0.01],
       gradientes: [modelo: modelo, perda: :binary_cross_entropy, amostra: {x, y}]
     )
     |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
 
-    assert_received {:evento, _, %{tipo: :epoca, execucao: :teste, gradientes: g, params: p}}
+    assert_received {:evento, _, %{tipo: :passo, hiperparametros: %{taxa: 0.01}}}
+
+    assert_received {:evento, _,
+                     %{tipo: :epoca, execucao: :teste, gradientes: g, params: p} = meta}
+
+    assert meta.hiperparametros == %{taxa: 0.01}
     assert Map.keys(g) == Map.keys(p)
     assert Nx.shape(g["dense_0"]["kernel"]) == {2, 3}
   end

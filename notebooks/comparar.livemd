@@ -1,0 +1,85 @@
+# Comparar execuções
+
+```elixir
+Mix.install([
+  {:treino_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## A pergunta
+
+Qual taxa de aprendizado treina melhor esta rede? Em vez de olhar uma curva de cada vez,
+treinamos várias vezes e sobrepomos tudo num gráfico só, uma cor por execução.
+
+Cada treino recebe um nome (`execucao:`) e os hiperparâmetros que quisermos registrar
+(`hiperparametros:`). Eles aparecem na tabela e na dica ao passar o mouse sobre as curvas.
+
+```elixir
+{x, _key} = Nx.Random.uniform(Nx.Random.key(7), -1.0, 1.0, shape: {512, 2})
+y = Nx.multiply(x[[.., 0]], x[[.., 1]]) |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+dados =
+  Stream.zip(
+    Nx.to_batched(x, 32, leftover: :discard),
+    Nx.to_batched(y, 32, leftover: :discard)
+  )
+
+modelo =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(8, activation: :tanh)
+  |> Axon.dense(1, activation: :sigmoid)
+
+treinar = fn otimizador, taxa ->
+  opt =
+    case otimizador do
+      :adam -> Polaris.Optimizers.adam(learning_rate: taxa)
+      :sgd -> Polaris.Optimizers.sgd(learning_rate: taxa)
+    end
+
+  modelo
+  |> Axon.Loop.trainer(:binary_cross_entropy, opt, log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TreinoViz.Axon.anexar(
+    a_cada: 4,
+    execucao: "#{otimizador} #{taxa}",
+    hiperparametros: [otimizador: otimizador, taxa: taxa]
+  )
+  |> Axon.Loop.run(dados, Axon.ModelState.empty(), epochs: 15)
+end
+```
+
+## O painel
+
+Um gráfico por métrica. A linha forte é a média móvel (`suavizar:`, como no TensorBoard);
+a clarinha atrás é o valor cru de cada passo. A tabela embaixo guarda a última e a melhor
+de cada métrica por execução, atualizada no fim de cada época.
+
+```elixir
+TreinoViz.Kino.Comparar.new(metricas: ["loss", "accuracy"], suavizar: 0.6)
+```
+
+## Os treinos
+
+Adam com quatro taxas, de 0,001 a 1,0, e um SGD para comparar otimizadores.
+Rode e veja as curvas aparecerem uma depois da outra no painel acima.
+
+```elixir
+for {otimizador, taxa} <- [adam: 0.001, adam: 0.01, adam: 0.1, adam: 1.0, sgd: 0.1] do
+  treinar.(otimizador, taxa)
+  :ok
+end
+```
+
+Os pesos iniciais são sorteados a cada rodada, então os números mudam um pouco; o padrão
+costuma ser este:
+
+* **adam 0.001**: devagar demais; em 15 épocas a perda mal sai de 0,69 (chute ao acaso);
+* **adam 0.01**: começa lento e chega a uns 95% no fim;
+* **adam 0.1**: a mais rápida; passa de 90% antes do passo 80;
+* **adam 1.0**: começa com a perda mais alta (passos grandes demais), aprende rápido no
+  começo, mas oscila mais e termina abaixo da 0.1;
+* **sgd 0.1**: com a mesma taxa do Adam, ainda está longe de convergir no fim.
+
+Passe o mouse nas curvas para ver o valor de cada execução e seus hiperparâmetros.
