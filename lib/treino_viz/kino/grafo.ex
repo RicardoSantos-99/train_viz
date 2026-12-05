@@ -99,15 +99,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     defp topologia(nil), do: nil
-    defp topologia(%{entrada: _, camadas: _} = t), do: t
-
-    defp topologia(modelo) do
-      if Code.ensure_loaded?(TreinoViz.Topologia) and is_struct(modelo, Axon) do
-        TreinoViz.Topologia.de_axon(modelo)
-      else
-        raise ArgumentError, "esperava um modelo Axon ou uma topologia, veio #{inspect(modelo)}"
-      end
-    end
+    defp topologia(modelo), do: TreinoViz.Topologia.de(modelo)
 
     defp funcoes(true), do: "grafico"
     defp funcoes(f) when f in [false, nil], do: false

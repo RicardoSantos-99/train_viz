@@ -5,8 +5,9 @@ defmodule TreinoViz do
   Todo evento vai para `[:treino_viz, :evento]` via `:telemetry`, com:
 
     * medidas: mapa de números (`%{loss: 0.3, accuracy: 0.9}`), ou vazio;
-    * metadados: `%{tipo: :passo | :epoca, ...}`; eventos de época trazem
-      `:params`, um mapa aninhado de tensores (camada => %{"kernel" => t, ...}).
+    * metadados: `%{tipo: :passo | :epoca | :geracao, ...}`; eventos de época trazem
+      `:params`, um mapa aninhado de tensores (camada => %{"kernel" => t, ...});
+      eventos de geração (veja `TreinoViz.Genetico`) trazem `:aptidoes` e `:diversidade`.
 
   Assim o mesmo visualizador serve para perceptron à mão, `Axon.Loop`
   ou algoritmo genético: basta cada um chamar `emitir/2`.

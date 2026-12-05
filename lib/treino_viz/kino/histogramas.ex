@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
+if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule TreinoViz.Kino.Histogramas do
     @moduledoc """
     Distribuições por camada, a cada época, no estilo do TensorBoard.
@@ -38,7 +38,7 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
 
     def new(modelo, opts) do
       id = Keyword.get(opts, :id, :treino_viz_histogramas)
-      topologia = modelo && TreinoViz.Topologia.de_axon(modelo)
+      topologia = modelo && TreinoViz.Topologia.de(modelo)
       ordem = topologia && Enum.map(topologia.camadas, & &1.nome)
 
       amostras =

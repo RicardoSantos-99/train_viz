@@ -4,7 +4,7 @@ Visualização de treino de redes neurais em Elixir, no Livebook.
 
 O treino só **emite eventos** (`TreinoViz.emitir/2`, via `:telemetry`) e os widgets só **escutam**.
 Assim o mesmo visualizador serve para um perceptron escrito à mão, para um `Axon.Loop`
-e, mais tarde, para algoritmos genéticos.
+e para algoritmos genéticos.
 
 ## O que já existe
 
@@ -19,6 +19,14 @@ e, mais tarde, para algoritmos genéticos.
   por classe; clique numa célula para ver os exemplos, os erros mais confiantes primeiro.
 * `TreinoViz.Kino.Comparar`: várias execuções sobrepostas, uma cor por execução, com
   suavização como no TensorBoard e uma tabela com a última e a melhor de cada métrica.
+* `TreinoViz.Genetico`: emissor para algoritmos genéticos e neuroevolução. `geracao/3` emite
+  as aptidões da população e os pesos do melhor indivíduo, para que todos os widgets
+  funcionem; `tamanho/1`, `para_params/2` e `prever/3` tratam um genoma como os pesos de
+  uma rede.
+* `TreinoViz.Kino.Geracoes`: a população geração a geração: cada indivíduo, quartis,
+  melhor, média, pior, recorde, histograma da geração e diversidade dos genes.
+* `TreinoViz.Topologia.nova/2`: descreve uma rede sem Axon; todos os widgets aceitam
+  ela no lugar de um modelo.
 * `execucao:` em `TreinoViz.Axon.anexar/2` e nos widgets separa treinos no mesmo notebook;
   `hiperparametros:` registra a configuração de cada um.
 * `TreinoViz.Kino.Grafo`: a rede como grafo, montada a partir do modelo Axon:
@@ -33,6 +41,8 @@ e, mais tarde, para algoritmos genéticos.
   matriz de confusão e comparação de estilos.
 * `notebooks/diagnostico.livemd`: treino saudável × taxa alta demais, com histogramas.
 * `notebooks/comparar.livemd`: o mesmo XOR com cinco configurações de otimizador e taxa.
+* `notebooks/neuroevolucao.livemd`: algoritmo genético resolvendo o XOR sem gradiente e
+  evoluindo um corredor que aprende a pular obstáculos.
 
 ## Testes
 

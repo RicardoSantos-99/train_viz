@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
+if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule TreinoViz.Kino.Decisao do
     @moduledoc """
     Mapa de decisão grande: a saída da rede pintada sobre o plano de entrada, com as
@@ -37,7 +37,7 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
     @max_historico 500
 
     def new(modelo, x, y, opts \\ []) do
-      topologia = TreinoViz.Topologia.de_axon(modelo)
+      topologia = TreinoViz.Topologia.de(modelo)
       n = topologia.entrada.unidades
       id = Keyword.get(opts, :id, :treino_viz_decisao)
       max_amostras = Keyword.get(opts, :max_amostras, 1500)

@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
+if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule TreinoViz.Kino.Confusao do
     @moduledoc """
     Matriz de confusão a cada época, com precisão, revocação e F1 por classe.
@@ -30,7 +30,7 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
     @max_historico 500
 
     def new(modelo, x, y, opts \\ []) do
-      topologia = TreinoViz.Topologia.de_axon(modelo)
+      topologia = TreinoViz.Topologia.de(modelo)
       n = topologia.entrada.unidades
       id = Keyword.get(opts, :id, :treino_viz_confusao)
 
