@@ -40,6 +40,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:resolucao` — pixels por lado do mapa (padrão 24, de 8 a 64);
       * `:faixa` — `{min, max}` dos controles de entrada quando não há amostras (padrão `{-1, 1}`);
       * `:camadas` — ordem explícita das camadas, quando não há modelo;
+      * `:execucao` — só ouve o treino anexado com essa mesma `execucao:`;
       * `:id` — id do ouvinte (padrão `:treino_viz_grafo`).
 
     Sem modelo, as camadas densas vêm dos próprios eventos, em ordem natural de nome
@@ -82,13 +83,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           resolucao: Keyword.get(opts, :resolucao, 24)
         })
 
-      TreinoViz.ouvir(id, fn
-        _medidas, %{tipo: :epoca, params: params} = meta ->
-          Kino.JS.Live.cast(widget, {:snapshot, Map.get(meta, :epoca), camadas(params, ordem)})
+      TreinoViz.ouvir(
+        id,
+        fn
+          _medidas, %{tipo: :epoca, params: params} = meta ->
+            Kino.JS.Live.cast(widget, {:snapshot, Map.get(meta, :epoca), camadas(params, ordem)})
 
-        _, _ ->
-          :ok
-      end)
+          _, _ ->
+            :ok
+        end,
+        Keyword.take(opts, [:execucao])
+      )
 
       widget
     end

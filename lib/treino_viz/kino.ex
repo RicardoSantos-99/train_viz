@@ -22,16 +22,20 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         |> Vl.encode_field(:color, "metrica", type: :nominal, title: "métrica")
         |> Kino.VegaLite.new()
 
-      TreinoViz.ouvir(id, fn
-        medidas, %{tipo: :passo, passo: passo} ->
-          pontos =
-            for {nome, v} <- medidas, do: %{passo: passo, metrica: to_string(nome), valor: v}
+      TreinoViz.ouvir(
+        id,
+        fn
+          medidas, %{tipo: :passo, passo: passo} ->
+            pontos =
+              for {nome, v} <- medidas, do: %{passo: passo, metrica: to_string(nome), valor: v}
 
-          Kino.VegaLite.push_many(grafico, pontos, window: janela)
+            Kino.VegaLite.push_many(grafico, pontos, window: janela)
 
-        _, _ ->
-          :ok
-      end)
+          _, _ ->
+            :ok
+        end,
+        Keyword.take(opts, [:execucao])
+      )
 
       grafico
     end
@@ -79,16 +83,20 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
       Kino.VegaLite.push_many(grafico, pontos, dataset: "pontos")
 
-      TreinoViz.ouvir(id, fn
-        _medidas, %{tipo: :epoca, params: params} ->
-          case linha(params, camada, min1, max1, min2, max2) do
-            nil -> :ok
-            reta -> Kino.VegaLite.push_many(grafico, reta, dataset: "fronteira", window: 2)
-          end
+      TreinoViz.ouvir(
+        id,
+        fn
+          _medidas, %{tipo: :epoca, params: params} ->
+            case linha(params, camada, min1, max1, min2, max2) do
+              nil -> :ok
+              reta -> Kino.VegaLite.push_many(grafico, reta, dataset: "fronteira", window: 2)
+            end
 
-        _, _ ->
-          :ok
-      end)
+          _, _ ->
+            :ok
+        end,
+        Keyword.take(opts, [:execucao])
+      )
 
       grafico
     end

@@ -24,16 +24,24 @@ defmodule TreinoViz do
   @doc """
   Registra `fun.(medidas, metadados)` como ouvinte. Reusar o mesmo `id`
   substitui o ouvinte anterior (útil ao reexecutar células no Livebook).
+
+  Com `execucao: nome`, só recebe eventos cujo metadado `:execucao` seja `nome`.
+  Assim dá para ter widgets de treinos diferentes no mesmo notebook.
   """
-  def ouvir(id, fun) when is_function(fun, 2) do
+  def ouvir(id, fun, opts \\ []) when is_function(fun, 2) do
     :telemetry.detach(id)
-    :ok = :telemetry.attach(id, @evento, &__MODULE__.__despachar__/4, fun)
+    filtro = Keyword.get(opts, :execucao)
+    :ok = :telemetry.attach(id, @evento, &__MODULE__.__despachar__/4, {fun, filtro})
   end
 
   def parar(id), do: :telemetry.detach(id)
 
   @doc false
-  def __despachar__(_evento, medidas, metadados, fun), do: fun.(medidas, metadados)
+  def __despachar__(_evento, medidas, metadados, {fun, nil}), do: fun.(medidas, metadados)
+
+  def __despachar__(_evento, medidas, metadados, {fun, filtro}) do
+    if Map.get(metadados, :execucao) == filtro, do: fun.(medidas, metadados), else: :ok
+  end
 
   @doc "Converte tensores escalares em números Elixir."
   def para_numeros(mapa) do

@@ -27,6 +27,7 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
       * `:eixos` — `{i, j}`, as entradas do eixo horizontal e vertical (padrão `{0, 1}`);
       * `:resolucao` — pixels por lado da grade (padrão 100, de 20 a 200);
       * `:max_amostras` — quantas amostras desenhar (padrão 1500);
+      * `:execucao` — só ouve o treino anexado com essa mesma `execucao:`;
       * `:id` — id do ouvinte (padrão `:treino_viz_decisao`).
     """
 
@@ -68,14 +69,18 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon) do
           rotulos: y |> classes() |> Nx.slice_along_axis(0, quantas) |> Nx.to_list()
         })
 
-      TreinoViz.ouvir(id, fn
-        _medidas, %{tipo: :epoca, params: params} = meta ->
-          camadas = TreinoViz.Kino.Grafo.camadas(params, ordem)
-          Kino.JS.Live.cast(widget, {:snapshot, Map.get(meta, :epoca), camadas})
+      TreinoViz.ouvir(
+        id,
+        fn
+          _medidas, %{tipo: :epoca, params: params} = meta ->
+            camadas = TreinoViz.Kino.Grafo.camadas(params, ordem)
+            Kino.JS.Live.cast(widget, {:snapshot, Map.get(meta, :epoca), camadas})
 
-        _, _ ->
-          :ok
-      end)
+          _, _ ->
+            :ok
+        end,
+        Keyword.take(opts, [:execucao])
+      )
 
       widget
     end
