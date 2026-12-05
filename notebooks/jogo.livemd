@@ -83,6 +83,20 @@ TreinoViz.Kino.Grafo.new(modelo,
 )
 ```
 
+### Mapa de decisão
+
+Qual comando a rede escolhe em cada ponto de distância × altura. A velocidade fica num
+controle dentro do widget: mexa nele e veja a zona de "seguir" encolher quando o corredor
+está mais rápido.
+
+```elixir
+TreinoViz.Kino.Decisao.new(modelo, x, y,
+  entradas: entradas,
+  classes: comandos,
+  eixos: {0, 1}
+)
+```
+
 ### Comparar estilos
 
 As mesmas opções lado a lado, todas ouvindo o mesmo treino. Copie a combinação que preferir

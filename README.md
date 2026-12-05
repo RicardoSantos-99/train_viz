@@ -11,6 +11,8 @@ e, mais tarde, para algoritmos genéticos.
 * `TreinoViz.Axon.anexar/2`: liga um `Axon.Loop` aos visualizadores, emitindo a cada N passos.
 * `TreinoViz.Kino.curvas/1`: curvas de métricas ao vivo.
 * `TreinoViz.Kino.fronteira/3`: fronteira de decisão de um classificador linear em 2D.
+* `TreinoViz.Kino.Decisao`: mapa de decisão grande de qualquer rede densa: classe escolhida
+  em cada ponto, fronteira suave, amostras com os erros destacados, leitura sob o mouse.
 * `TreinoViz.Kino.Grafo`: a rede como grafo, montada a partir do modelo Axon:
   pesos, ativações para uma entrada, mapas de calor por neurônio, nomes de entradas
   e saídas, controle de épocas. Veja as opções em `TreinoViz.Kino.Grafo`.

@@ -59,6 +59,13 @@ TreinoViz.Kino.Grafo.new(modelo,
 )
 ```
 
+O mapa de decisão mostra a saída da rede em tamanho grande, com as amostras por cima.
+Os pontos com contorno preto são os que a rede ainda erra.
+
+```elixir
+TreinoViz.Kino.Decisao.new(modelo, x, y, entradas: ["x1", "x2"], classes: ["mesmo sinal: não", "mesmo sinal: sim"])
+```
+
 ```elixir
 TreinoViz.Kino.curvas()
 ```

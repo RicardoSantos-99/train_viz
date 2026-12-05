@@ -202,8 +202,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @external_resource Path.join(__DIR__, "grafo.js")
+    @external_resource Path.join(__DIR__, "rede.js")
     asset "main.js" do
       File.read!(Path.join(__DIR__, "grafo.js"))
+    end
+
+    asset "rede.js" do
+      File.read!(Path.join(__DIR__, "rede.js"))
     end
   end
 end
