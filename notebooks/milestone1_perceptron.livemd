@@ -1,0 +1,106 @@
+# Milestone 1 — a live perceptron
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## Data: two clouds in 2D
+
+```elixir
+key = Nx.Random.key(42)
+{a, key} = Nx.Random.normal(key, -1.5, 0.9, shape: {200, 2})
+{b, _key} = Nx.Random.normal(key, 1.5, 0.9, shape: {200, 2})
+
+x = Nx.concatenate([a, b])
+y = Nx.concatenate([Nx.broadcast(0.0, {200, 1}), Nx.broadcast(1.0, {200, 1})])
+
+# Shuffle once so the batches mix both classes.
+{perm, _key} = Nx.Random.shuffle(Nx.Random.key(7), Nx.iota({400}))
+x = Nx.take(x, perm)
+y = Nx.take(y, perm)
+
+data =
+  Stream.zip(
+    Nx.to_batched(x, 20, leftover: :discard),
+    Nx.to_batched(y, 20, leftover: :discard)
+  )
+```
+
+## Visualizers
+
+These cells only *listen*. Run them before training and keep them on screen.
+
+```elixir
+TrainViz.Kino.curves()
+```
+
+```elixir
+TrainViz.Kino.boundary(x, y)
+```
+
+## Training
+
+A perceptron: one dense layer with a single output and a sigmoid.
+`TrainViz.Axon.attach/2` is the only line that connects training to the visualizer.
+
+```elixir
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(1, activation: :sigmoid)
+
+# Just for the demo: training is so fast that, without a pause, there is nothing to see.
+slow_down = fn loop ->
+  Axon.Loop.handle_event(loop, :epoch_completed, fn s ->
+    Process.sleep(150)
+    {:continue, s}
+  end)
+end
+
+model
+|> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 0.05), log: 0)
+|> Axon.Loop.metric(:accuracy)
+|> TrainViz.Axon.attach(every: 5)
+|> slow_down.()
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 40)
+```
+
+## Without Axon
+
+Any training can feed the same charts, it only has to emit the events.
+A classic hand-written perceptron:
+
+```elixir
+defmodule HandPerceptron do
+  import Nx.Defn
+
+  defn step(w, b, x, y, lr) do
+    pred = Nx.select(Nx.dot(x, w) + b > 0, 1.0, 0.0)
+    error = Nx.squeeze(y, axes: [1]) - pred
+    {w + lr * Nx.dot(error, x) / Nx.size(error), b + lr * Nx.mean(error), Nx.mean(error != 0)}
+  end
+end
+
+w = Nx.tensor([0.0, -1.0])
+b = Nx.tensor(0.5)
+
+Enum.reduce(1..30, {w, b, 0}, fn epoch, acc ->
+  {w, b, n} =
+    Enum.reduce(data, acc, fn {xb, yb}, {w, b, n} ->
+      {w, b, error} = HandPerceptron.step(w, b, xb, yb, 0.1)
+
+      if rem(n + 1, 5) == 0,
+        do: TrainViz.emit(%{error: Nx.to_number(error)}, %{type: :step, step: n + 1})
+
+      {w, b, n + 1}
+    end)
+
+  params = %{"perceptron" => %{"kernel" => Nx.reshape(w, {2, 1}), "bias" => Nx.reshape(b, {1})}}
+  TrainViz.emit(%{}, %{type: :epoch, epoch: epoch, params: params})
+  Process.sleep(150)
+  {w, b, n}
+end)
+```

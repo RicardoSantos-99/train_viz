@@ -1,14 +1,14 @@
-defmodule TreinoViz.MixProject do
+defmodule TrainViz.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :treino_viz,
+      app: :train_viz,
       version: "0.1.0",
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
-      description: "Visualização de treino de redes neurais em Elixir (Nx, Axon, Kino)."
+      description: "Live visualization of neural network training in Elixir (Nx, Axon, Kino)."
     ]
   end
 
@@ -18,7 +18,7 @@ defmodule TreinoViz.MixProject do
     [
       {:telemetry, "~> 1.2"},
       {:nx, "~> 0.9"},
-      # Adaptadores opcionais: quem usar só o emissor não precisa deles.
+      # Optional adapters: code that only emits events does not need them.
       {:axon, "~> 0.7", optional: true},
       {:kino_vega_lite, "~> 0.1", optional: true}
     ]

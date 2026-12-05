@@ -1,0 +1,96 @@
+# The network as a graph
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## Data: XOR
+
+A problem a single perceptron cannot solve: the class is 1 when `x1` and `x2` have the same sign.
+The hidden layer has to learn that.
+
+```elixir
+{x, _key} = Nx.Random.uniform(Nx.Random.key(1), -1.0, 1.0, shape: {512, 2})
+y = Nx.multiply(x[[.., 0]], x[[.., 1]]) |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+data =
+  Stream.zip(
+    Nx.to_batched(x, 32, leftover: :discard),
+    Nx.to_batched(y, 32, leftover: :discard)
+  )
+```
+
+## Model
+
+Change it freely: number of layers, units, activations. The graph is built from here.
+
+```elixir
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(6, activation: :tanh)
+  |> Axon.dense(4, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+## Visualizers
+
+* **weights**: edge color and width come from the weights; node color from the bias.
+* **activations**: pick an input (sliders or "random sample") and see which neurons it
+  lights up. The ring marks the activated neurons; an edge shows the signal going through it.
+
+The epoch slider goes back in time; hover over nodes and edges to see the values.
+
+With `heatmaps: true`, each neuron becomes a heatmap: for every point of the plane (x1
+horizontal, x2 vertical), how much that neuron activates. You can see the first layer
+cutting the plane with straight lines and the next ones combining those cuts into XOR.
+
+```elixir
+TrainViz.Kino.Graph.new(model,
+  samples: x,
+  labels: y,
+  inputs: ["x1", "x2"],
+  shape: :square,
+  heatmaps: true,
+  edges: :border
+)
+```
+
+The decision map shows the network's output at full size, with the samples on top.
+Points with a black outline are the ones the network still gets wrong.
+
+```elixir
+TrainViz.Kino.Decision.new(model, x, y, inputs: ["x1", "x2"], classes: ["same sign: no", "same sign: yes"])
+```
+
+```elixir
+TrainViz.Kino.curves()
+```
+
+## Training
+
+```elixir
+# Just for the demo: without the pause, training ends before there is anything to see.
+slow_down = fn loop ->
+  Axon.Loop.handle_event(loop, :epoch_completed, fn s -> Process.sleep(120); {:continue, s} end)
+end
+
+state =
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.03), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(every: 4)
+  |> slow_down.()
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 60)
+```
+
+## Check
+
+The output the widget shows for sample #0 (at the last epoch) should match Axon:
+
+```elixir
+Axon.predict(model, state, x[0..0])
+```

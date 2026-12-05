@@ -1,0 +1,360 @@
+# Neuroevolution: networks that evolve instead of training
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The idea
+
+In the other notebooks the network learns by gradient: compute the error, differentiate,
+adjust the weights. Here there is no derivative at all. Instead of one network we have a
+**population** of networks, each one a random vector of weights (the **genome**). Every
+generation:
+
+1. each network is evaluated and gets a score, its **fitness**;
+2. the best ones are more likely to become **parents** (selection);
+3. each child mixes the genes of two parents (**crossover**) and gets small random changes (**mutation**);
+4. the two best go through to the next generation untouched (**elitism**).
+
+This works even when the error cannot be differentiated, as in a game where the score is
+"how many obstacles the runner jumped over". That is the second part of this notebook.
+
+The algorithm is all yours. TrainViz only listens: every generation you call
+`TrainViz.Genetic.generation/3` with the fitness values, and the widgets update.
+
+## The genetic algorithm
+
+Written with Nx, for the whole population at once. `population` is a
+`{individuals, genes}` tensor and `fitness`, an `{individuals}` tensor (higher is better).
+
+```elixir
+evolve = fn population, fitness, key, opts ->
+  {n, genes} = Nx.shape(population)
+  children = n - opts.elite
+
+  # Elitism: the best go straight through.
+  elite = Nx.take(population, Nx.argsort(fitness, direction: :desc)[0..(opts.elite - 1)])
+
+  # Tournament selection: for each parent, draw a few individuals and keep the best of them.
+  {candidates, key} = Nx.Random.randint(key, 0, n, shape: {2 * children, opts.tournament})
+  winner = Nx.argmax(Nx.take(fitness, candidates), axis: 1, keep_axis: true)
+
+  parents =
+    candidates
+    |> Nx.take_along_axis(winner, axis: 1)
+    |> Nx.flatten()
+    |> then(&Nx.take(population, &1))
+    |> Nx.reshape({2, children, genes})
+
+  # Uniform crossover: each gene comes from one of the two parents, half and half.
+  {coin, key} = Nx.Random.uniform(key, shape: {children, genes})
+  offspring = Nx.select(Nx.less(coin, 0.5), parents[0], parents[1])
+
+  # Mutation: some genes get normal noise.
+  {draw, key} = Nx.Random.uniform(key, shape: {children, genes})
+  {noise, key} = Nx.Random.normal(key, 0.0, opts.sigma, shape: {children, genes})
+  offspring = Nx.add(offspring, Nx.select(Nx.less(draw, opts.mutation), noise, 0.0))
+
+  {Nx.concatenate([elite, offspring]), key}
+end
+```
+
+## Part 1: XOR without gradients
+
+The same XOR as in the other notebooks, now solved by evolution. The network is a plain
+Axon model: it only tells the shape of the network. `TrainViz.Genetic.size/1` counts how
+many genes it needs and `TrainViz.Genetic.predict/3` runs the whole population at once.
+
+```elixir
+{x, _} = Nx.Random.uniform(Nx.Random.key(1), -1.0, 1.0, shape: {300, 2})
+y = Nx.multiply(x[[.., 0]], x[[.., 1]]) |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+xor_model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(4, activation: :tanh)
+  |> Axon.dense(1, activation: :sigmoid)
+
+xor_genes = TrainViz.Genetic.size(xor_model)
+
+# Fitness = 1 − mean squared error: 1 is perfect.
+xor_fitness = fn population ->
+  out = TrainViz.Genetic.predict(population, xor_model, x)
+  Nx.subtract(1, Nx.mean(Nx.pow(Nx.subtract(out, y), 2), axes: [1, 2]))
+end
+
+accuracy = fn genome ->
+  TrainViz.Genetic.predict(Nx.new_axis(genome, 0), xor_model, x)
+  |> Nx.reshape({:auto, 1})
+  |> Nx.greater(0.5)
+  |> Nx.equal(y)
+  |> Nx.mean()
+  |> Nx.to_number()
+end
+
+"#{xor_genes} genes per individual"
+```
+
+How to read the evolution panel:
+
+* each gray dot is an individual, in its generation's column;
+* the blue band goes from the 1st to the 3rd quartile of the population; the lines are
+  the **best** (green), the **mean** (blue) and the **worst** (red);
+* on the right, the histogram of the generation under the mouse;
+* at the bottom, the **diversity**: how much the genes still vary in the population. When
+  it drops a lot, the population has become near copies of a single individual and stops
+  exploring.
+
+The decision map next to it shows the best individual of each generation.
+
+```elixir
+Kino.Layout.grid([
+  TrainViz.Kino.Generations.new(run: "xor", id: :xor_generations, title: "XOR by evolution"),
+  TrainViz.Kino.Decision.new(xor_model, x, y, run: "xor", id: :xor_decision)
+])
+```
+
+```elixir
+xor_opts = %{population: 80, elite: 2, tournament: 3, mutation: 0.15, sigma: 0.5}
+{population, key} = Nx.Random.normal(Nx.Random.key(42), 0.0, 1.0, shape: {xor_opts.population, xor_genes})
+
+{xor_population, _key} =
+  Enum.reduce(0..99, {population, key}, fn g, {population, key} ->
+    fitness = xor_fitness.(population)
+    best = population[Nx.to_number(Nx.argmax(fitness))]
+
+    TrainViz.Genetic.generation(g, fitness,
+      population: population,
+      topology: xor_model,
+      metrics: %{"best accuracy" => accuracy.(best)},
+      run: "xor",
+      hyperparams: xor_opts
+    )
+
+    evolve.(population, fitness, key, xor_opts)
+  end)
+
+:ok
+```
+
+Notice: improvement comes in jumps. A good mutation shows up, the best climbs a step, and
+the mean follows a few generations later, once its children take over the population.
+Compared to gradients it is much slower: Adam solves this XOR in a few epochs.
+
+## Part 2: a runner that learns to jump
+
+Now a problem with no gradient. A runner moves to the right and obstacles of different
+heights come towards it, faster and faster. The network sees three things and decides one:
+
+* inputs: **distance** to the next obstacle, game **speed** and obstacle **height** (all
+  between 0 and 1);
+* output: **jump** (above 0.5 it jumps; it can only jump with its feet on the ground).
+
+The fitness is how many obstacles it passed, with a small penalty for pointless jumps.
+There is no "right answer" for each instant, only the score at the end of the game: the
+kind of problem where neuroevolution shines.
+
+```elixir
+defmodule Runner do
+  # A module rather than anonymous functions: Livebook compiles modules, and the
+  # simulation runs thousands of steps per generation.
+
+  @world %{
+    agent_x: 0.10,
+    # width of the runner and of the obstacles
+    width: 0.04,
+    # vertical speed at the start of a jump
+    jump: 0.045,
+    gravity: 0.0028,
+    # length of a game
+    steps: 1500
+  }
+
+  def speed(t), do: min(0.009 + 0.00001 * t, 0.018)
+
+  # The obstacles of a world; the same seed always builds the same world.
+  def obstacles(seed) do
+    :rand.seed(:exsss, {seed, 7, 13})
+
+    Stream.unfold(0.8, fn x ->
+      {%{x: x, h: 0.06 + :rand.uniform() * 0.14}, x + 0.55 + :rand.uniform() * 0.6}
+    end)
+    |> Enum.take(200)
+  end
+
+  # What the runner sees, from 0 to 1: distance, speed and obstacle height.
+  def sight(obstacle, v) do
+    front = @world.agent_x + @world.width
+
+    [
+      min(max(obstacle.x - front, 0.0) / 0.4, 1.0),
+      (v - 0.009) / 0.009,
+      (obstacle.h - 0.06) / 0.14
+    ]
+  end
+
+  # Plays one game with the whole population in the same world.
+  def play(population, model, seed) do
+    n = elem(Nx.shape(population), 0)
+    runners = List.duplicate(%{y: 0.0, vy: 0.0, alive: true, obstacles: 0, jumps: 0}, n)
+
+    Enum.reduce_while(0..(@world.steps - 1), {obstacles(seed), runners}, fn t, {obs, rs} ->
+      v = speed(t)
+      [next | _] = obs
+
+      # One pass through the network decides for every runner at once.
+      jump =
+        TrainViz.Genetic.predict(population, model, Nx.tensor([sight(next, v)]))
+        |> Nx.to_flat_list()
+
+      in_front =
+        next.x < @world.agent_x + @world.width and next.x + @world.width > @world.agent_x
+
+      passed = next.x - v + @world.width < @world.agent_x
+      rs = Enum.zip_with(rs, jump, &step(&1, &2, next, in_front, passed))
+      obs = Enum.map(obs, &%{&1 | x: &1.x - v})
+      obs = if passed, do: tl(obs), else: obs
+
+      if Enum.any?(rs, & &1.alive), do: {:cont, {obs, rs}}, else: {:halt, {obs, rs}}
+    end)
+    |> elem(1)
+  end
+
+  defp step(%{alive: false} = r, _jump, _next, _in_front, _passed), do: r
+
+  defp step(r, jump, next, in_front, passed) do
+    r = if r.y == 0.0 and jump > 0.5, do: %{r | vy: @world.jump, jumps: r.jumps + 1}, else: r
+    y = r.y + r.vy
+    r = if y <= 0.0, do: %{r | y: 0.0, vy: 0.0}, else: %{r | y: y, vy: r.vy - @world.gravity}
+    r = %{r | alive: not (in_front and r.y < next.h)}
+    if r.alive and passed, do: %{r | obstacles: r.obstacles + 1}, else: r
+  end
+
+  # Fitness: obstacles passed, with a small penalty per pointless jump; the mean over
+  # several worlds, played in parallel.
+  def evaluate(population, model, worlds) do
+    games =
+      worlds
+      |> Task.async_stream(&play(population, model, &1), timeout: :infinity)
+      |> Enum.map(fn {:ok, runners} -> runners end)
+
+    mean = fn f ->
+      Enum.zip_with(games, fn rs -> Enum.sum(Enum.map(rs, f)) / length(rs) end)
+    end
+
+    %{
+      fitness: mean.(fn r -> r.obstacles - 0.02 * max(r.jumps - r.obstacles, 0) end),
+      obstacles: mean.(& &1.obstacles)
+    }
+  end
+end
+
+runner_model =
+  Axon.input("sight", shape: {nil, 3})
+  |> Axon.dense(5, activation: :tanh)
+  |> Axon.dense(1, activation: :sigmoid)
+
+"#{TrainViz.Genetic.size(runner_model)} genes per runner"
+```
+
+The graph shows the best runner of each generation, with a heatmap on every neuron:
+distance horizontal and speed vertical (move "height" with the sliders).
+The output neuron's map is the rule it came up with: at what distance to jump, and how
+that changes with speed.
+
+```elixir
+Kino.Layout.grid([
+  TrainViz.Kino.Generations.new(run: "runner", id: :runner_generations, title: "Runner"),
+  TrainViz.Kino.Graph.new(runner_model,
+    run: "runner",
+    id: :runner_graph,
+    inputs: ["distance", "speed", "height"],
+    outputs: ["jump"],
+    range: {0.0, 1.0},
+    shape: :square,
+    edges: :border,
+    heatmaps: true,
+    axes: {0, 1}
+  )
+])
+```
+
+Each generation plays in **five worlds** and the fitness is the mean. It takes about 30
+seconds. A game ends after 1500 steps, so about 26 obstacles is the most possible.
+
+```elixir
+training_worlds = [1, 2, 3, 4, 5]
+runner_opts = %{population: 50, elite: 2, tournament: 3, mutation: 0.1, sigma: 0.3}
+
+{population, key} =
+  Nx.Random.normal(Nx.Random.key(5), 0.0, 1.0,
+    shape: {runner_opts.population, TrainViz.Genetic.size(runner_model)}
+  )
+
+{runner_population, _key} =
+  Enum.reduce(0..29, {population, key}, fn g, {population, key} ->
+    %{fitness: fitness, obstacles: obs} = Runner.evaluate(population, runner_model, training_worlds)
+    i = Enum.find_index(fitness, &(&1 == Enum.max(fitness)))
+
+    TrainViz.Genetic.generation(g, fitness,
+      population: population,
+      topology: runner_model,
+      metrics: %{"best's obstacles" => Enum.at(obs, i)},
+      run: "runner",
+      hyperparams: Map.put(runner_opts, :worlds, length(training_worlds))
+    )
+
+    evolve.(population, Nx.tensor(fitness), key, runner_opts)
+  end)
+
+:ok
+```
+
+### The champion in worlds it has never seen
+
+Training and testing in the same world is misleading: evolution finds a runner that
+**memorized** those obstacles. That is why the champion now plays in ten new worlds.
+
+```elixir
+%{fitness: fitness} = Runner.evaluate(runner_population, runner_model, training_worlds)
+champion = runner_population[Enum.find_index(fitness, &(&1 == Enum.max(fitness)))]
+
+for seed <- 101..110 do
+  [r] = Runner.play(Nx.new_axis(champion, 0), runner_model, seed)
+  %{"world" => seed, "obstacles" => r.obstacles, "jumps" => r.jumps, "reached the end" => r.alive}
+end
+|> Kino.DataTable.new(name: "Champion in new worlds", keys: ["world", "obstacles", "jumps", "reached the end"])
+```
+
+To see the memorization problem, change `training_worlds` to `[1]` and run again. The
+champion still does well in world 1, but starts failing in some new worlds: in the run we
+tested, it reached the end in 8 of 10, against 10 of 10 when training in five worlds.
+
+### What rule did it learn?
+
+From which distance the champion jumps, for each speed (with the height in the middle).
+Nobody wrote this rule: it came out of evolution. Since the jump window is wide, more than
+one rule works; change the seed in `Nx.Random.key(5)` and evolution may find another one.
+
+```elixir
+for speed <- [0.0, 0.25, 0.5, 0.75, 1.0] do
+  distances = for i <- 0..100, do: i / 100
+  inputs = Nx.tensor(Enum.map(distances, &[&1, speed, 0.5]))
+
+  jumps =
+    TrainViz.Genetic.predict(Nx.new_axis(champion, 0), runner_model, inputs)
+    |> Nx.to_flat_list()
+    |> Enum.zip(distances)
+    |> Enum.filter(fn {out, _} -> out > 0.5 end)
+    |> Enum.map(&elem(&1, 1))
+
+  %{
+    "speed" => speed,
+    "jumps from distance" => if(jumps == [], do: "never", else: Enum.max(jumps))
+  }
+end
+|> Kino.DataTable.new(name: "Champion's rule", keys: ["speed", "jumps from distance"])
+```

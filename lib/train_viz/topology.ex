@@ -1,0 +1,136 @@
+defmodule TrainViz.Topology do
+  @moduledoc """
+  The shape of a chained dense network: input, layers, units and activations.
+
+      TrainViz.Topology.from_axon(model)
+      TrainViz.Topology.new(2, [{6, :tanh}, {1, :sigmoid}])
+      #=> %{
+      #     input: %{name: "input", units: 2},
+      #     layers: [
+      #       %{name: "dense_0", units: 6, activation: "tanh"},
+      #       %{name: "dense_1", units: 1, activation: "sigmoid"}
+      #     ]
+      #   }
+
+  Names follow Axon's rule (`dense_0`, `dense_1`...), so they match the names of the
+  parameters emitted during training.
+
+  Widgets accept either an Axon model or this map; use `new/2` when the network does not
+  come from Axon (a hand-written perceptron, a genetic algorithm).
+  """
+
+  @doc """
+  Builds a topology without Axon: `inputs` is the number of inputs and `layers`, a list
+  of `{units, activation}`. Option `:input_name` (default `"input"`).
+  """
+  def new(inputs, layers, opts \\ []) when is_integer(inputs) and inputs > 0 do
+    if layers == [], do: raise(ArgumentError, "the network needs at least one layer")
+
+    %{
+      input: %{name: Keyword.get(opts, :input_name, "input"), units: inputs},
+      layers:
+        layers
+        |> Enum.with_index()
+        |> Enum.map(fn
+          {{u, activation}, i} when is_integer(u) and u > 0 ->
+            %{name: "dense_#{i}", units: u, activation: to_string(activation)}
+
+          {other, _} ->
+            raise ArgumentError, "a layer must be {units, activation}, got: #{inspect(other)}"
+        end)
+    }
+  end
+
+  @doc "Accepts a ready topology or an Axon model."
+  def from(%{input: %{units: _}, layers: [_ | _]} = topology), do: topology
+
+  def from(model) do
+    if Code.ensure_loaded?(Axon) and is_struct(model, Axon) do
+      apply(__MODULE__, :from_axon, [model])
+    else
+      raise ArgumentError, "expected an Axon model or a topology, got: #{inspect(model)}"
+    end
+  end
+
+  if Code.ensure_loaded?(Axon) do
+    @activations ~w(celu elu exp gelu hard_sigmoid hard_silu hard_tanh leaky_relu linear
+                    log_sigmoid log_softmax mish relu relu6 selu sigmoid silu softmax softplus
+                    softsign tanh)a
+
+    @ignored ~w(dropout alpha_dropout feature_alpha_dropout)a
+
+    def from_axon(%Axon{output: output, nodes: nodes}) do
+      {names, _} = name_nodes(output, nodes, {%{}, %{}})
+      [first | rest] = path(output, nodes, [])
+
+      unless first.op_name == :input do
+        raise ArgumentError, "the network must start with an Axon.input/2"
+      end
+
+      input = %{name: names[first.id], units: input_units(first)}
+
+      layers =
+        rest
+        |> Enum.reduce([], fn node, layers -> add(node, names[node.id], layers) end)
+        |> Enum.reverse()
+
+      if layers == [], do: raise(ArgumentError, "the network has no dense layer")
+
+      %{input: input, layers: layers}
+    end
+
+    defp add(%{op_name: :dense, meta: %{units: u}}, name, layers),
+      do: [%{name: name, units: u, activation: "linear"} | layers]
+
+    defp add(%{op_name: op}, _name, layers) when op in @ignored, do: layers
+
+    defp add(%{op_name: op}, _name, [%{activation: "linear"} = last | rest])
+         when op in @activations,
+         do: [%{last | activation: Atom.to_string(op)} | rest]
+
+    defp add(%{op_name: op}, name, _layers) when op in @activations,
+      do: raise(ArgumentError, "activation #{name} must come right after a dense layer")
+
+    defp add(%{op_name: op}, name, _layers),
+      do: raise(ArgumentError, "layer #{name} (#{inspect(op)}) is not supported yet")
+
+    defp input_units(%{opts: opts} = node) do
+      case opts[:shape] do
+        {_, n} when is_integer(n) ->
+          n
+
+        other ->
+          raise ArgumentError,
+                "input #{inspect(node.name.(:input, %{}))} needs shape {nil, n}, got: #{inspect(other)}"
+      end
+    end
+
+    # Same naming rule as Axon: visit the parents first and count by op_name.
+    defp name_nodes(id, nodes, {names, _counts} = acc) do
+      if Map.has_key?(names, id) do
+        acc
+      else
+        node = nodes[id]
+        {names, counts} = Enum.reduce(node.parent, acc, &name_nodes(&1, nodes, &2))
+        name = node.name.(node.op_name, counts)
+        {Map.put(names, id, name), Map.update(counts, node.op_name, 1, &(&1 + 1))}
+      end
+    end
+
+    defp path(id, nodes, acc) do
+      node = nodes[id]
+
+      case node.parent do
+        [] ->
+          [node | acc]
+
+        [parent] ->
+          path(parent, nodes, [node | acc])
+
+        _ ->
+          raise ArgumentError,
+                "only chained networks are supported for now; #{inspect(node.op_name)} has several inputs"
+      end
+    end
+  end
+end

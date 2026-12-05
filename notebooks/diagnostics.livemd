@@ -1,0 +1,85 @@
+# Training diagnostics: weights, gradients and activations
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## Data and model
+
+XOR again, now with a bigger ReLU network: 2 → 16 → 16 → 1.
+
+```elixir
+{x, _key} = Nx.Random.uniform(Nx.Random.key(1), -1.0, 1.0, shape: {512, 2})
+y = Nx.multiply(x[[.., 0]], x[[.., 1]]) |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+data =
+  Stream.zip(
+    Nx.to_batched(x, 32, leftover: :discard),
+    Nx.to_batched(y, 32, leftover: :discard)
+  )
+
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(16, activation: :relu)
+  |> Axon.dense(16, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+
+# A fixed sample to measure the gradients at the end of each epoch.
+sample = {x[0..255], y[0..255]}
+
+train = fn lr, run ->
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: lr), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(
+    every: 4,
+    run: run,
+    gradients: [model: model, loss: :binary_cross_entropy, sample: sample]
+  )
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
+end
+```
+
+## Healthy training (learning rate 0.01)
+
+How to read it:
+
+* **weights**: the histogram spreads out from the initialization (dashed outline);
+  the "change" (‖ΔW‖ / ‖W‖ since the previous epoch) drops as the layer settles;
+* **weights over time**: the bands open slowly and then level off;
+* **gradients**: they shrink near the end without reaching zero;
+* **activations**: few or no dead neurons. One or two dead in a layer of 16 happens even
+  in good training; the problem is when the count keeps going up.
+
+```elixir
+Kino.Layout.grid([
+  TrainViz.Kino.Histograms.new(model, samples: x, run: :good, id: :hist_good),
+  TrainViz.Kino.curves(run: :good, id: :curves_good)
+])
+```
+
+```elixir
+train.(0.01, :good)
+```
+
+## Training with a learning rate that is too high (1.0)
+
+Same network, a learning rate 100 times bigger. Look at the **dead neurons** (red when
+they exceed 25% of the layer): ReLU units that started outputting zero for every sample
+and no longer learn (the gradient going through them is zero). Accuracy gets stuck well
+below the healthy run.
+
+```elixir
+Kino.Layout.grid([
+  TrainViz.Kino.Histograms.new(model, samples: x, run: :high, id: :hist_high),
+  TrainViz.Kino.curves(run: :high, id: :curves_high)
+])
+```
+
+```elixir
+train.(1.0, :high)
+```

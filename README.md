@@ -1,50 +1,76 @@
-# TreinoViz
+# TrainViz
 
-Visualização de treino de redes neurais em Elixir, no Livebook.
+Live visualization of neural network training in Elixir, in Livebook.
 
-O treino só **emite eventos** (`TreinoViz.emitir/2`, via `:telemetry`) e os widgets só **escutam**.
-Assim o mesmo visualizador serve para um perceptron escrito à mão, para um `Axon.Loop`
-e para algoritmos genéticos.
+Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and widgets only
+**listen**. That way the same visualizer works for a hand-written perceptron, for an
+`Axon.Loop` and for genetic algorithms.
 
-## O que já existe
+## What is there
 
-* `TreinoViz.Axon.anexar/2`: liga um `Axon.Loop` aos visualizadores, emitindo a cada N passos.
-* `TreinoViz.Kino.curvas/1`: curvas de métricas ao vivo.
-* `TreinoViz.Kino.fronteira/3`: fronteira de decisão de um classificador linear em 2D.
-* `TreinoViz.Kino.Decisao`: mapa de decisão grande de qualquer rede densa: classe escolhida
-  em cada ponto, fronteira suave, amostras com os erros destacados, leitura sob o mouse.
-* `TreinoViz.Kino.Histogramas`: distribuições por camada a cada época: pesos (agora × início
-  e percentis no tempo), gradientes e ativações, com neurônios mortos e saturados.
-* `TreinoViz.Kino.Confusao`: matriz de confusão a cada época, com precisão, revocação e F1
-  por classe; clique numa célula para ver os exemplos, os erros mais confiantes primeiro.
-* `TreinoViz.Kino.Comparar`: várias execuções sobrepostas, uma cor por execução, com
-  suavização como no TensorBoard e uma tabela com a última e a melhor de cada métrica.
-* `TreinoViz.Genetico`: emissor para algoritmos genéticos e neuroevolução. `geracao/3` emite
-  as aptidões da população e os pesos do melhor indivíduo, para que todos os widgets
-  funcionem; `tamanho/1`, `para_params/2` e `prever/3` tratam um genoma como os pesos de
-  uma rede.
-* `TreinoViz.Kino.Geracoes`: a população geração a geração: cada indivíduo, quartis,
-  melhor, média, pior, recorde, histograma da geração e diversidade dos genes.
-* `TreinoViz.Topologia.nova/2`: descreve uma rede sem Axon; todos os widgets aceitam
-  ela no lugar de um modelo.
-* `execucao:` em `TreinoViz.Axon.anexar/2` e nos widgets separa treinos no mesmo notebook;
-  `hiperparametros:` registra a configuração de cada um.
-* `TreinoViz.Kino.Grafo`: a rede como grafo, montada a partir do modelo Axon:
-  pesos, ativações para uma entrada, mapas de calor por neurônio, nomes de entradas
-  e saídas, controle de épocas. Veja as opções em `TreinoViz.Kino.Grafo`.
+* `TrainViz.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N steps.
+* `TrainViz.Kino.curves/1`: live metric curves.
+* `TrainViz.Kino.boundary/3`: decision boundary of a linear classifier in 2D.
+* `TrainViz.Kino.Graph`: the network as a graph, built from the Axon model: weights,
+  activations for one input, per-neuron heatmaps, named inputs and outputs, epoch
+  slider. See the options in `TrainViz.Kino.Graph`.
+* `TrainViz.Kino.Decision`: a large decision map for any dense network: the class chosen
+  at each point, a smooth boundary, samples with errors highlighted, a readout under the
+  mouse.
+* `TrainViz.Kino.Histograms`: per-layer distributions every epoch: weights (now × start
+  and percentiles over time), gradients and activations, with dead and saturated neurons.
+* `TrainViz.Kino.Confusion`: confusion matrix every epoch, with precision, recall and F1
+  per class; click a cell to see its examples, most confident errors first.
+* `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
+  TensorBoard-style smoothing and a table with the last and best value of each metric.
+* `TrainViz.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`
+  emits the population's fitness and the best individual's weights, so every widget
+  works; `size/1`, `to_params/2` and `predict/3` treat a genome as a network's weights.
+* `TrainViz.Kino.Generations`: the population generation by generation: every
+  individual, quartiles, best, mean, worst, record, the generation's histogram and gene
+  diversity.
+* `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
+  place of a model.
+* `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
+  notebook; `hyperparams:` records each one's configuration.
+
+## Quick start
+
+```elixir
+Mix.install([
+  {:train_viz, path: "/path/to/train_viz"},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+```elixir
+# One cell per widget, evaluated before training.
+TrainViz.Kino.curves()
+TrainViz.Kino.Graph.new(model, samples: x, labels: y)
+```
+
+```elixir
+model
+|> Axon.Loop.trainer(:binary_cross_entropy, :adam)
+|> TrainViz.Axon.attach(every: 10)
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 50)
+```
 
 ## Notebooks
 
-* `notebooks/marco1_perceptron.livemd`: perceptron, curvas e fronteira.
-* `notebooks/rede_como_grafo.livemd`: XOR com o grafo e mapas de calor.
-* `notebooks/jogo.livemd`: agente de jogo com entradas e saídas nomeadas, mapa de decisão,
-  matriz de confusão e comparação de estilos.
-* `notebooks/diagnostico.livemd`: treino saudável × taxa alta demais, com histogramas.
-* `notebooks/comparar.livemd`: o mesmo XOR com cinco configurações de otimizador e taxa.
-* `notebooks/neuroevolucao.livemd`: algoritmo genético resolvendo o XOR sem gradiente e
-  evoluindo um corredor que aprende a pular obstáculos.
+* `notebooks/milestone1_perceptron.livemd`: a perceptron, curves and boundary.
+* `notebooks/network_as_graph.livemd`: XOR with the graph and heatmaps.
+* `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
+  map, confusion matrix and a comparison of play styles.
+* `notebooks/diagnostics.livemd`: healthy training × a learning rate that is too high,
+  with histograms.
+* `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
+  configurations.
+* `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients
+  and evolving a runner that learns to jump over obstacles.
 
-## Testes
+## Tests
 
 ```bash
 mix test

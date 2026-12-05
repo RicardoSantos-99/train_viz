@@ -1,0 +1,85 @@
+# Comparing runs
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The question
+
+Which learning rate trains this network best? Instead of looking at one curve at a time,
+we train several times and overlay everything on a single chart, one color per run.
+
+Each training gets a name (`run:`) and whatever hyperparameters we want to record
+(`hyperparams:`). They show up in the table and in the tooltip when hovering over the curves.
+
+```elixir
+{x, _key} = Nx.Random.uniform(Nx.Random.key(7), -1.0, 1.0, shape: {512, 2})
+y = Nx.multiply(x[[.., 0]], x[[.., 1]]) |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+data =
+  Stream.zip(
+    Nx.to_batched(x, 32, leftover: :discard),
+    Nx.to_batched(y, 32, leftover: :discard)
+  )
+
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(8, activation: :tanh)
+  |> Axon.dense(1, activation: :sigmoid)
+
+train = fn optimizer, lr ->
+  opt =
+    case optimizer do
+      :adam -> Polaris.Optimizers.adam(learning_rate: lr)
+      :sgd -> Polaris.Optimizers.sgd(learning_rate: lr)
+    end
+
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, opt, log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(
+    every: 4,
+    run: "#{optimizer} #{lr}",
+    hyperparams: [optimizer: optimizer, lr: lr]
+  )
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 15)
+end
+```
+
+## The dashboard
+
+One chart per metric. The bold line is the moving average (`smoothing:`, as in
+TensorBoard); the faint one behind it is the raw value of each step. The table below keeps
+the last and the best value of each metric per run, updated at the end of every epoch.
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"], smoothing: 0.6)
+```
+
+## The trainings
+
+Adam with four learning rates, from 0.001 to 1.0, and one SGD to compare optimizers.
+Run it and watch the curves show up one after the other in the dashboard above.
+
+```elixir
+for {optimizer, lr} <- [adam: 0.001, adam: 0.01, adam: 0.1, adam: 1.0, sgd: 0.1] do
+  train.(optimizer, lr)
+  :ok
+end
+```
+
+The initial weights are random on every run, so the numbers change a little; the pattern
+is usually this:
+
+* **adam 0.001**: too slow; in 15 epochs the loss barely leaves 0.69 (a random guess);
+* **adam 0.01**: starts slowly and reaches about 95% at the end;
+* **adam 0.1**: the fastest; above 90% before step 80;
+* **adam 1.0**: starts with the highest loss (steps that are too big), learns fast at
+  first, but oscillates more and ends below 0.1;
+* **sgd 0.1**: with the same learning rate as Adam, it is still far from converging at the end.
+
+Hover over the curves to see each run's value and its hyperparameters.

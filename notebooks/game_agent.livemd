@@ -1,0 +1,164 @@
+# A game agent with named inputs and outputs
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The game
+
+A runner sees an obstacle and decides what to do. The network gets what the game knows and returns a command:
+
+* inputs: obstacle distance, obstacle height, speed (all between 0 and 1);
+* outputs: **jump**, **duck** or **keep going**.
+
+The "right rule" the network has to discover: if the obstacle is close (closer the faster
+the runner goes), duck when it is tall and jump when it is short; otherwise, keep going.
+
+```elixir
+inputs = ["obstacle distance", "obstacle height", "speed"]
+commands = ["jump", "duck", "keep going"]
+
+{x, _key} = Nx.Random.uniform(Nx.Random.key(3), 0.0, 1.0, shape: {3000, 3})
+
+rule = fn [dist, height, speed] ->
+  cond do
+    dist < 0.25 + 0.3 * speed and height > 0.5 -> 1
+    dist < 0.25 + 0.3 * speed -> 0
+    true -> 2
+  end
+end
+
+class = x |> Nx.to_list() |> Enum.map(rule) |> Nx.tensor()
+y = Nx.equal(Nx.new_axis(class, 1), Nx.iota({1, 3})) |> Nx.as_type(:f32)
+
+data =
+  Stream.zip(
+    Nx.to_batched(x, 50, leftover: :discard),
+    Nx.to_batched(y, 50, leftover: :discard)
+  )
+```
+
+## The network
+
+```elixir
+model =
+  Axon.input("state", shape: {nil, 3})
+  |> Axon.dense(8, activation: :relu)
+  |> Axon.dense(6, activation: :tanh)
+  |> Axon.dense(3, activation: :softmax)
+```
+
+Pick a situation with the sliders (or "random sample") and see which command the network
+chooses and which neurons it used for that.
+
+```elixir
+TrainViz.Kino.Graph.new(model,
+  inputs: inputs,
+  outputs: commands,
+  samples: x,
+  labels: class
+)
+```
+
+### Heatmaps
+
+With three inputs, the map uses two as axes and keeps the third fixed at its slider.
+Here: distance horizontal, height vertical; move "speed" to see the maps change.
+
+```elixir
+TrainViz.Kino.Graph.new(model,
+  id: :game_maps,
+  inputs: inputs,
+  outputs: commands,
+  samples: x,
+  labels: class,
+  shape: :square,
+  edges: :border,
+  heatmaps: true,
+  axes: {0, 1}
+)
+```
+
+### Decision map
+
+Which command the network picks at each point of distance × height. Speed has a slider
+inside the widget: move it and watch the "keep going" zone shrink when the runner is faster.
+
+```elixir
+TrainViz.Kino.Decision.new(model, x, y,
+  inputs: inputs,
+  classes: commands,
+  axes: {0, 1}
+)
+```
+
+### Confusion matrix
+
+Which commands the network mixes up. Rows: the right command; columns: what the network
+chose. Click a red cell to see the situations it got wrong, from the most confident to the
+least: they usually sit right on the rule's boundary (distance close to
+`0.25 + 0.3 × speed`, or height close to 0.5).
+
+```elixir
+TrainViz.Kino.Confusion.new(model, x, y,
+  inputs: inputs,
+  classes: commands
+)
+```
+
+### Comparing styles
+
+The same options side by side, all listening to the same training. Copy the combination
+you like into the cell above.
+
+* `activations:` `:plot`, `:name`, `:both` or `false`;
+* `thickness:` maximum edge width, in px (default 3);
+* `edges:` `:center` or `:border` (where the line touches the neuron);
+* `shape:` `:circle` or `:square`.
+
+```elixir
+variants = [
+  [activations: :plot, edges: :center, thickness: 3, shape: :circle],
+  [activations: :name, edges: :border, thickness: 3, shape: :square],
+  [activations: :both, edges: :border, thickness: 2, shape: :circle],
+  [activations: :name, edges: :border, thickness: 1.5, shape: :square]
+]
+
+variants
+|> Enum.with_index()
+|> Enum.map(fn {style, i} ->
+  graph =
+    TrainViz.Kino.Graph.new(
+      model,
+      [id: {:compare, i}, inputs: inputs, outputs: commands, samples: x, labels: class] ++
+        style
+    )
+
+  Kino.Layout.grid([Kino.Markdown.new("`#{inspect(style)}`"), graph], boxed: true)
+end)
+|> Kino.Layout.grid(columns: 2)
+```
+
+```elixir
+TrainViz.Kino.curves()
+```
+
+## Training
+
+```elixir
+slow_down = fn loop ->
+  Axon.Loop.handle_event(loop, :epoch_completed, fn s -> Process.sleep(150); {:continue, s} end)
+end
+
+trained =
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.02), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(every: 10)
+  |> slow_down.()
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 40)
+```
