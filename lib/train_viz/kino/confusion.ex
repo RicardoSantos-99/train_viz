@@ -21,6 +21,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Options:
       * `:classes` (or `:outputs`) — class names;
       * `:inputs` — input names, for the example list (only the first 12 inputs are shown);
+      * `:image` — show the examples of a cell as pictures: guessed when `x` is images,
+        `{h, w}` for flat rows, `false` for none (see `TrainViz.Image`);
       * `:max_samples` — how many samples to use (default 2000);
       * `:run` — only listen to the training attached with this same `run:`;
       * `:id` — listener id (default `:train_viz_confusion`).
@@ -55,6 +57,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             inputs: Keyword.get(opts, :inputs, []),
             samples: shown,
             n_inputs: n_inputs,
+            images: TrainViz.Image.option(x, opts[:image]),
             labels: labels,
             max_history: TrainViz.History.budget(count * 3)
           },
@@ -122,12 +125,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @external_resource Path.join(__DIR__, "confusion.js")
     @external_resource Path.join(__DIR__, "network.js")
+    @external_resource Path.join(__DIR__, "image.js")
     asset "main.js" do
       File.read!(Path.join(__DIR__, "confusion.js"))
     end
 
     asset "network.js" do
       File.read!(Path.join(__DIR__, "network.js"))
+    end
+
+    asset "image.js" do
+      File.read!(Path.join(__DIR__, "image.js"))
     end
   end
 end

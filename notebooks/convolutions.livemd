@@ -1,0 +1,194 @@
+# Inside a convolutional network
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:scidata, "~> 0.1"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+# Convolutions are slow on Nx's default backend (pure Elixir): EXLA compiles them.
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+A dense network sees an image as a long list of numbers: move the digit one pixel and
+every input changes. A convolutional network slides small **filters** over the image
+instead, the same few weights at every position, each filter looking for one pattern (an
+edge, a stroke, a corner). What comes out is a **feature map** per filter: where in the
+image that pattern was found. The next layer slides its filters over those maps, finding
+patterns of patterns.
+
+This notebook trains a small one on handwritten digits and looks inside while it learns:
+what the filters become, what they see in an example, and which digits stay hard.
+
+## The data
+
+MNIST: 28×28 grayscale digits. A subset keeps each epoch to a second or two: 6000 images
+to train, 1000 to test.
+
+```elixir
+{{images, _, shape}, {labels, _, _}} = Scidata.MNIST.download()
+
+# Scidata gives {60000, 1, 28, 28} bytes (channels first); Axon wants channels last.
+all_x =
+  images
+  |> Nx.from_binary(:u8)
+  |> Nx.reshape(shape)
+  |> Nx.transpose(axes: [0, 2, 3, 1])
+  |> Nx.divide(255.0)
+
+all_y = labels |> Nx.from_binary(:u8) |> Nx.new_axis(1) |> Nx.equal(Nx.iota({1, 10})) |> Nx.as_type(:f32)
+
+x = all_x[0..5999]
+y = all_y[0..5999]
+x_test = all_x[50000..50999]
+y_test = all_y[50000..50999]
+
+digits = Enum.map(0..9, &to_string/1)
+{Nx.shape(x), Nx.shape(x_test)}
+```
+
+## The model
+
+Two convolutions of 3×3 filters (8, then 16), each followed by a max pooling that halves
+the image, then a small dense layer and the ten outputs.
+
+```elixir
+model =
+  Axon.input("image", shape: {nil, 28, 28, 1})
+  |> Axon.conv(8, kernel_size: 3, padding: :same, activation: :relu)
+  |> Axon.max_pool(kernel_size: 2)
+  |> Axon.conv(16, kernel_size: 3, padding: :same, activation: :relu)
+  |> Axon.max_pool(kernel_size: 2)
+  |> Axon.flatten()
+  |> Axon.dense(32, activation: :relu)
+  |> Axon.dense(10, activation: :softmax)
+```
+
+## The widgets
+
+Every widget only sees the trainings that happen after it is rendered, so they all come
+first. The curves:
+
+```elixir
+TrainViz.Kino.curves()
+```
+
+The filters and the feature maps, for twelve test digits:
+
+```elixir
+TrainViz.Kino.Conv.new(model, x_test, y: y_test, classes: digits)
+```
+
+The test set's confusion matrix (click a cell to see its digits):
+
+```elixir
+TrainViz.Kino.Confusion.new(model, x_test, y_test, classes: digits)
+```
+
+The examples of the training set the network finds hard:
+
+```elixir
+TrainViz.Kino.Examples.new(model, x, y, samples: 1000, classes: digits)
+```
+
+And how three layers arrange the test digits (hover a point to see its digit):
+
+```elixir
+TrainViz.Kino.Embeddings.new(model, x_test, y_test,
+  samples: 500,
+  classes: digits,
+  layers: ["input", "max_pool_1", "relu_2"]
+)
+```
+
+## Training
+
+```elixir
+model
+|> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.002),
+  log: 0
+)
+|> Axon.Loop.metric(:accuracy)
+|> TrainViz.Axon.attach(
+  model: model,
+  loss: :categorical_cross_entropy,
+  validation: {x_test, y_test}
+)
+|> Axon.Loop.run(Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(y, 64)), Axon.ModelState.empty(),
+  epochs: 12,
+  compiler: EXLA
+)
+
+:ok
+```
+
+## Reading the widgets
+
+**The filters.** Each square of the first row is a filter of the first convolution:
+red where it wants bright pixels, blue where it wants dark ones. Drag the slider to
+*start*: random noise. By the end they have structure. A red band beside a blue band is
+an edge detector (bright on one side, dark on the other); a red band across the middle
+is a stroke detector; a mostly red filter answers to any bright stroke, a little more to
+some directions than others. With eight 3×3 filters and digits drawn in thick white
+strokes they rarely look as clean as textbook pictures, and each run gives a different
+set. Choose *change since start* to see only what training added: mostly red, since
+what matters in MNIST is where the white strokes are.
+
+The second convolution's filters are harder to read: each has one small square per map
+of the first layer, saying how much it weighs each of them. Click a filter: it is drawn
+larger, with two curves over the epochs, the size of its weights and how far they moved
+from the start. The change is fastest in the first epochs, then slows down.
+
+**The feature maps.** Pick a digit. The first row of maps (`relu_0`) is the digit seen
+through each of the first eight filters. They still look like the digit, each lit in
+its own way: an edge detector brighter along one side of the strokes, a stroke detector
+along the strokes of its direction, and dark where the filter finds nothing. After
+pooling (`max_pool_0`) the maps are half the size, keeping the strongest response of
+each 2×2 block. The second convolution's maps (`relu_1`) look less and less like the
+digit: each says where a combination of first-layer patterns was found. The bars at the
+right are the network's prediction for that digit at the epoch of the slider: drag it
+back to *start* to see what the untrained network says. Clicking a filter outlines
+the maps it produces, and clicking a map, its filter.
+
+**The curves.** The test accuracy ends around 95%. The validation loss stops improving
+after six or seven epochs while the training loss keeps falling: with only 6000 images
+the network starts to memorize them. More data, not more epochs, is what would help.
+
+**The confusion matrix.** The test digits are mostly on the diagonal after a few epochs.
+Click an off-diagonal cell: the digits the network got wrong, most confident first. A
+9 whose loop is left open reads as a 7: many errors are
+digits written in a way the 6000 training images do not cover well.
+
+**The hard examples.** The same categories as in the
+[hard examples notebook](hard_examples.livemd), with the digits drawn. *Easy* holds over
+nine in ten of the 1000 followed. *Probably mislabeled* has a couple of dozen: most are
+digits a human would hesitate on too, and a few are real mistakes in MNIST itself. In
+our runs, row 2720 comes first: labeled 3, plainly a 7, and predicted 7 with 99%
+confidence from the first epoch.
+
+**The embeddings.** In `input`, the raw pixels, only the ones stand apart (a single
+stroke is unlike any other digit); the rest overlap. In `relu_2`, the last layer before
+the output, most digits have a region of their own: sixes, threes, fives and sevens are
+plain groups. Ten classes cannot all be apart in two directions, so some still overlap
+in 2D; the 3D view separates more.
+
+The line under the chart says less here than on the spirals: MNIST's pixels are already
+almost separable by a straight cut (about 95% of these 500 test digits), so a linear
+classifier gains only a few points from `input` to `max_pool_1`. What the convolutions
+buy is not separability on these samples but features that hold for new digits.
+
+## What to try
+
+* Fewer filters (`Axon.conv(2, ...)`): the first row has two patterns to describe every
+  digit with, and the accuracy pays.
+* `kernel_size: 5`: larger filters, which draw longer strokes.
+* No pooling: the maps keep their size, the dense layer gets four times wider, and the
+  training is slower for little gain.

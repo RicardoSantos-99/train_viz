@@ -23,6 +23,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:layers` — the layer names to offer (default: every hidden layer, the input and
         the output when it has more than one unit; see `TrainViz.Embeddings.layers/2`);
       * `:classes` — names for the classes, by index;
+      * `:image` — show the hovered example as a picture: guessed when `x` is images,
+        `{h, w}` for flat rows, `false` for none (see `TrainViz.Image`);
       * `:run` — only follow this run;
       * `:id` — listener id (default `:train_viz_embeddings`).
     """
@@ -60,6 +62,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         inputs: inputs(x),
         input_width: x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product(),
         n: Nx.axis_size(x, 0),
+        images: TrainViz.Image.option(x, opts[:image]),
         max: History.budget(Nx.axis_size(x, 0) * 5 * length(layers))
       }
 
@@ -206,6 +209,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @external_resource Path.join(__DIR__, "embeddings.js")
     @external_resource Path.join(__DIR__, "scene3d.js")
     @external_resource Path.join(__DIR__, "network.js")
+    @external_resource Path.join(__DIR__, "image.js")
     asset "main.js" do
       File.read!(Path.join(__DIR__, "embeddings.js"))
     end
@@ -216,6 +220,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     asset "network.js" do
       File.read!(Path.join(__DIR__, "network.js"))
+    end
+
+    asset "image.js" do
+      File.read!(Path.join(__DIR__, "image.js"))
     end
   end
 end

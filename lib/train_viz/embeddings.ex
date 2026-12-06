@@ -27,13 +27,14 @@ defmodule TrainViz.Embeddings do
                   softsign tanh)a
 
   @doc """
-  The layers worth projecting, in order: `[%{name, units, op, output}]`, the input first (named
-  `"input"`). Left out: layers with a single unit, dropout (the same as its input when
+  The layers worth projecting, in order: `[%{name, units, dims, op, output}]`, the input
+  first (named `"input"`); `dims` is the shape of one example's output (`[units]` for a
+  dense layer, `[h, w, channels]` for a convolution). Left out: layers with a single unit, dropout (the same as its input when
   predicting) and a layer whose only use is an activation right after it (the activation
   is shown instead). `x` gives the input shape.
   """
   def layers(model, x) do
-    input = %{name: "input", units: units(Nx.shape(x)), op: :input, output: false}
+    input = %{name: "input", units: units(x), dims: dims(x), op: :input, output: false}
     [input | hidden(model, x)] |> Enum.filter(&(&1.units >= 2))
   end
 
@@ -41,7 +42,13 @@ defmodule TrainViz.Embeddings do
     last = length(layers) - 1
 
     for {%{name: name, units: units, activation: activation}, i} <- Enum.with_index(layers),
-        do: %{name: name, units: units, op: String.to_atom(activation), output: i == last}
+        do: %{
+          name: name,
+          units: units,
+          dims: [units],
+          op: String.to_atom(activation),
+          output: i == last
+        }
   end
 
   defp hidden(model, x) do
@@ -62,11 +69,20 @@ defmodule TrainViz.Embeddings do
     shapes = model |> container(candidates) |> Axon.get_output_shape(template)
 
     for n <- candidates,
-        do: %{name: n.name, units: units(shapes[n.name]), op: n.op, output: n.id == model.output}
+        do: %{
+          name: n.name,
+          units: units(shapes[n.name]),
+          dims: dims(shapes[n.name]),
+          op: n.op,
+          output: n.id == model.output
+        }
   end
 
   defp units(%Nx.Tensor{} = t), do: units(Nx.shape(t))
   defp units(shape), do: shape |> Tuple.delete_at(0) |> Tuple.product()
+
+  defp dims(%Nx.Tensor{} = t), do: dims(Nx.shape(t))
+  defp dims(shape), do: shape |> Tuple.delete_at(0) |> Tuple.to_list()
 
   defp container(model, nodes),
     do: Axon.container(Map.new(nodes, &{&1.name, %{model | output: &1.id}}))
@@ -84,6 +100,13 @@ defmodule TrainViz.Embeddings do
   end
 
   def activations(model, names) do
+    outputs = outputs(model, names)
+    fn params, x -> params |> outputs.(x) |> Map.new(fn {k, t} -> {k, flat(t)} end) end
+  end
+
+  @doc false
+  # As activations/2 for an Axon model, with each output in its own shape.
+  def outputs(model, names) do
     nodes = model |> Topology.named_nodes() |> Enum.filter(&(&1.name in names))
 
     inner =
@@ -95,8 +118,7 @@ defmodule TrainViz.Embeddings do
 
     fn params, x ->
       outputs = if inner, do: inner.(Predict.model_state(params), x), else: %{}
-      outputs = if input?, do: Map.put(outputs, "input", x), else: outputs
-      Map.new(outputs, fn {k, t} -> {k, flat(t)} end)
+      if input?, do: Map.put(outputs, "input", x), else: outputs
     end
   end
 

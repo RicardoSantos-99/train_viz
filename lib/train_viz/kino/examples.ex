@@ -15,7 +15,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     * **Tabs**: one per category, with the examples listed most suspicious first and the
       probability of each one's label epoch by epoch.
     * Clicking an example shows its curve, the class predicted at each epoch and its
-      input values.
+      input values, or the input itself when the examples are images.
 
     It needs the weights in the epoch events (the default of `TrainViz.Axon.attach/2`).
     A new run (`:start` event) starts over, so give it `run:` when several runs train in
@@ -25,6 +25,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:samples` — how many rows of `x` are followed (default 1000), evenly spaced;
       * `:classes` — names for the classes, by index;
       * `:features` — names for the input columns (shown for the selected example);
+      * `:image` — draw the examples as pictures: guessed when `x` is `{n, h, w}` or
+        `{n, h, w, c}` (or channels first), `{h, w}` for flat rows, `false` for none (see
+        `TrainViz.Image`);
       * `:confident`, `:easy` — see `TrainViz.Examples.analyze/4`;
       * `:run` — only follow this run;
       * `:id` — listener id (default `:train_viz_examples`).
@@ -50,7 +53,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         labels: labels,
         classes: classes(labels, Keyword.get(opts, :classes)),
         inputs: inputs(x),
-        features: features(x, Keyword.get(opts, :features))
+        features: features(x, Keyword.get(opts, :features)),
+        images: TrainViz.Image.option(x, opts[:image])
       }
 
       widget =
@@ -218,8 +222,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp round3(v), do: v
 
     @external_resource Path.join(__DIR__, "examples.js")
+    @external_resource Path.join(__DIR__, "image.js")
     asset "main.js" do
       File.read!(Path.join(__DIR__, "examples.js"))
+    end
+
+    asset "image.js" do
+      File.read!(Path.join(__DIR__, "image.js"))
     end
   end
 end

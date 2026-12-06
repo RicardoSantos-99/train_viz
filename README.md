@@ -66,6 +66,14 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   learned. A data map (confidence × variability), one tab per category with each
   example's curve, and `indices/2` and `rows/2` to act on them. On spirals with 10% of the
   labels flipped, eight or nine in ten of the suspects were flipped.
+* `TrainViz.Kino.Conv` and `TrainViz.Conv`: inside a convolutional network. The filters
+  of every convolution as small pictures (red positive, blue negative), epoch by epoch
+  with a slider, or as the change since the start; click one for its size over the
+  epochs. The feature maps of each spatial layer for an example you pick, with the
+  prediction at that epoch; a clicked filter is outlined in the maps it makes.
+* Inputs as images (`TrainViz.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
+  channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
+  (`image: {h, w}` for flat rows), with no dependency.
 * `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
@@ -130,6 +138,9 @@ model
   narrow bowl.
 * `notebooks/hard_examples.livemd`: spirals with 10% wrong labels; the widget finds
   them without being told, and training again without them.
+* `notebooks/convolutions.livemd`: a small CNN on MNIST (through `scidata`, with EXLA):
+  its filters and feature maps, the digits it confuses, the hard and the mislabeled
+  ones, and how its layers arrange the classes.
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
