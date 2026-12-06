@@ -22,6 +22,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       * `:smoothing` — exponential moving average factor, from 0 (none) to 0.99 (default
         0.6), as in TensorBoard. The raw curve shows faintly behind the smoothed one;
       * `:window` — how many points to keep per chart (default 5000);
+      * `:runs` — only these runs (a list of names; default every run);
       * `:id` — listener id (default `:train_viz_compare`).
     """
 
@@ -30,7 +31,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     def new(opts \\ []) do
       TrainViz.Args.options!(
         opts,
-        ~w(metrics smoothing window id)a,
+        ~w(metrics smoothing window runs id)a,
         "TrainViz.Kino.Compare.new/1"
       )
 
@@ -40,15 +41,20 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       window = Keyword.get(opts, :window, 5000)
 
       charts = Map.new(metrics, &{&1, chart(&1)})
-      table = Kino.Frame.new()
+      table = Kino.Frame.new(placeholder: false)
 
       {:ok, state} = Kino.start_child({Agent, fn -> %{} end})
+
+      only = opts[:runs] && MapSet.new(opts[:runs], &to_string/1)
 
       TrainViz.listen(id, fn measurements, meta ->
         name = run_name(Map.get(meta, :run))
         hyper = Map.get(meta, :hyperparams, %{})
 
-        case meta do
+        case if(only == nil or MapSet.member?(only, name), do: meta, else: :skip) do
+          :skip ->
+            :ok
+
           %{type: :step, step: step} ->
             points =
               Agent.get_and_update(state, &record(&1, name, hyper, measurements, step, alpha))

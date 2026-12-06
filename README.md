@@ -215,9 +215,14 @@ Guides: [`guides/without_axon.md`](guides/without_axon.md),
 
 * `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
   notebook; `hyperparams:` records each one's configuration.
-* `TrainViz.record/2` and `TrainViz.replay/2`: save the events of a run to a file and play
-  them back later, at the original pace or instantly, into any widget. `TrainViz.Recorder`
-  also reads recordings for your own analysis.
+* `record:` in `TrainViz.Axon.attach/2` (or `TrainViz.record/2`): every training saved to
+  a folder with what describes it: hyperparameters, model, data fingerprint, backend,
+  versions, git commit, note, tags, and at the end its status, duration, final and best
+  metrics. `TrainViz.Runs` lists them (filters by status, tag, name, hyperparameter),
+  shows where their configurations differ, annotates them and replays them;
+  `TrainViz.Kino.Runs` is the table: sort, filter, overlay curves, and open a run in
+  every widget its events allow. `TrainViz.replay/2` plays any recording back, at the
+  original pace or instantly.
 * `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
   place of a model.
 * `TrainViz.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`

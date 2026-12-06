@@ -38,6 +38,10 @@ if Code.ensure_loaded?(Axon) do
         on this fixed sample. Use a small one (a few hundred rows): it is computed every
         epoch. (`[model:, loss:, sample:]` is also accepted.)
       * `:timing` — measure where the time goes (default `true`; see below).
+      * `:record` — record every run of the loop to disk (see `TrainViz.Runs`): a folder
+        (one file per run, named after `:run` and the time), a `.tvr` file, or
+        `[path: ..., note: ..., tags: [...], data: x, params: false]`. The recording
+        gets the run's name, hyperparameters and `:model`, and stops with the run.
 
     The validation metrics also go into the loop state, as `Axon.Loop.validate/4` does,
     so `Axon.Loop.early_stop("validation_loss")` or `Axon.Loop.reduce_lr_on_plateau/3`
@@ -124,7 +128,8 @@ if Code.ensure_loaded?(Axon) do
           :validation,
           :metrics,
           :gradients,
-          :timing
+          :timing,
+          :record
         ],
         "TrainViz.Axon.attach/2"
       )
@@ -151,7 +156,8 @@ if Code.ensure_loaded?(Axon) do
       gradients = prepare_gradients(opts)
       validation = prepare_validation(opts)
       params? = Keyword.get(opts, :params, true)
-      loop = lifecycle(loop, counter, run, params?)
+      record = prepare_record(opts)
+      loop = lifecycle(loop, counter, run, params?, record)
 
       # Epoch events always go out (with the epoch's metrics); `params: false` only leaves
       # the weights out of them.
@@ -170,12 +176,14 @@ if Code.ensure_loaded?(Axon) do
 
     # A :start event when the loop starts and a :done event when it returns, completed or
     # halted (Axon fires no event at the end, so the output transform is wrapped).
-    defp lifecycle(loop, counter, {run, hyper}, params?) do
+    defp lifecycle(loop, counter, {run, hyper}, params?, record) do
       loop =
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
           # Until the :done event goes out (see done/2 and run/4).
           Process.put({__MODULE__, :running}, %{counter: counter, run: run, hyper: hyper})
+          # A new recording for every run of the loop, started before its first event.
+          if record, do: start_recording(record, run, hyper)
           TrainViz.Control.reset(run)
           # The same loop can be run again: start counting from zero.
           :counters.put(counter, 1, 0)
@@ -218,6 +226,60 @@ if Code.ensure_loaded?(Axon) do
         end)
       else
         loop
+      end
+    end
+
+    # `record: "runs"`, `record: "runs/adam.tvr"` or `record: [path: "runs", note: ...]`.
+    defp prepare_record(opts) do
+      case Keyword.get(opts, :record) do
+        nil ->
+          nil
+
+        false ->
+          nil
+
+        path when is_binary(path) ->
+          {path, model_opt(opts)}
+
+        record when is_list(record) ->
+          TrainViz.Args.options!(
+            record,
+            ~w(path note tags data params git)a,
+            "TrainViz.Axon.attach/2, record:"
+          )
+
+          path =
+            record[:path] ||
+              raise ArgumentError, "record: needs a :path (a folder or a .tvr file)"
+
+          {path, Keyword.delete(record, :path) ++ model_opt(opts)}
+
+        other ->
+          raise ArgumentError,
+                "record: must be a folder, a .tvr file or a keyword list with :path, got: #{inspect(other)}"
+      end
+    end
+
+    defp model_opt(opts), do: if(opts[:model], do: [model: opts[:model]], else: [])
+
+    defp start_recording({path, rec_opts}, run, hyper) do
+      path =
+        if String.ends_with?(path, ".tvr") do
+          path
+        else
+          stamp = DateTime.utc_now() |> Calendar.strftime("%Y%m%d-%H%M%S-%f")
+          Path.join(path, "#{slug(run)}-#{stamp}.tvr")
+        end
+
+      TrainViz.record(path, [run: run, hyperparams: hyper] ++ rec_opts)
+    end
+
+    defp slug(nil), do: "run"
+
+    defp slug(run) do
+      case run |> to_string() |> String.replace(~r/[^A-Za-z0-9._-]+/, "-") |> String.trim("-") do
+        "" -> "run"
+        slug -> slug
       end
     end
 

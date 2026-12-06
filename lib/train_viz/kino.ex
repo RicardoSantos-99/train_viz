@@ -35,7 +35,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         |> Vl.encode_field(:color, "metric", type: :nominal, title: "metric")
         |> Kino.VegaLite.new()
 
-      frame = Kino.Frame.new()
+      frame = Kino.Frame.new(placeholder: false)
       {:ok, state} = Kino.start_child({Agent, fn -> %{} end})
 
       TrainViz.listen(

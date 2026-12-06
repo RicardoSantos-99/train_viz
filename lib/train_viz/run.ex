@@ -1,0 +1,219 @@
+defmodule TrainViz.Run do
+  @moduledoc """
+  One training as a thing to keep: its events in a recording, and what is needed to
+  understand them weeks later.
+
+  `TrainViz.Runs.list/2` returns these; nothing here needs the run's events, so listing
+  a folder of large recordings stays fast.
+
+    * `:key` — unique: the file, the recording session and the run name;
+    * `:name` — the `run:` of the training (`nil` if it had none);
+    * `:path`, `:session` — where it is: a file can hold several recordings;
+    * `:status` — `:completed`, `:halted` (stopped early: early stopping, the Stop
+      button), `:stopped` (the recorder was stopped before the training ended),
+      `:running` (still being recorded, here) or `:interrupted` (the recording ends
+      without an end: the node went down, or the training raised);
+    * `:started_at`, `:ended_at` (`DateTime`), `:duration_ms`;
+    * `:epochs` (completed), `:epochs_planned`, `:steps`;
+    * `:hyperparams` — given to `TrainViz.Axon.attach/2` or `TrainViz.record/2`;
+    * `:metrics` — the last epoch's metrics; `:best` — per metric, `{value, epoch}` of the
+      best epoch (lowest for losses and errors, highest otherwise);
+    * `:history` — `[%{epoch: e, metrics: %{...}}]`, one per epoch (or generation), the
+      numbers only;
+    * `:has` — what the events hold, which decides the analyses a run can be opened
+      in: `:steps`, `:epochs`, `:validation`, `:params`, `:gradients`, `:timing`,
+      `:generations`, `:start`;
+    * `:params` — the number of parameters of the model, when the weights went by;
+    * `:topology` — the model's layers, when the recording was given the model;
+    * `:data` — `%{fingerprint: ..., shapes: [...]}` of the data given as `data:`;
+    * `:backend`, `:compiler`, `:versions` (Elixir, OTP, Nx, Axon, TrainViz);
+    * `:git` — `%{commit: sha, dirty: boolean}` of the folder it was recorded in, if it
+      is a git repository;
+    * `:note`, `:tags`, `:artifacts` (`[%{kind: ..., path: ...}]`) — set when recording
+      or later with `TrainViz.Runs.annotate/2`;
+    * `:events` — how many events the run has.
+  """
+
+  defstruct [
+    :key,
+    :name,
+    :path,
+    :session,
+    :status,
+    :started_at,
+    :ended_at,
+    :duration_ms,
+    :epochs,
+    :epochs_planned,
+    :steps,
+    :params,
+    :topology,
+    :data,
+    :backend,
+    :compiler,
+    :versions,
+    :git,
+    :note,
+    events: 0,
+    hyperparams: %{},
+    metrics: %{},
+    best: %{},
+    history: [],
+    has: [],
+    tags: [],
+    artifacts: []
+  ]
+
+  @doc false
+  # What a run's events add up to, built one event at a time (by the recorder, as it
+  # writes) or from the events of a recording that has no summary.
+  def summary_new, do: %{}
+
+  @doc false
+  def summary_add(acc, t, measurements, meta, has) do
+    name = Map.get(meta, :run)
+    run = Map.get(acc, name, %{first: t, events: 0, history: [], has: MapSet.new()})
+    numbers = for {k, v} <- measurements, is_number(v), into: %{}, do: {to_string(k), v}
+
+    run =
+      %{run | events: run.events + 1, has: Enum.into(has, run.has)}
+      |> Map.put(:last, t)
+      |> put_new_value(:hyperparams, hyperparams(meta))
+      |> step(meta)
+      |> by_type(Map.get(meta, :type), numbers, meta)
+
+    Map.put(acc, name, run)
+  end
+
+  # Everything a run's events say about it.
+  @doc false
+  def has(measurements, meta) do
+    type = Map.get(meta, :type)
+
+    [
+      type == :step && :steps,
+      type == :epoch && :epochs,
+      type == :generation && :generations,
+      type == :start && :start,
+      (is_map(Map.get(meta, :params)) and type in [:epoch, :start]) && :params,
+      Map.has_key?(meta, :gradients) && :gradients,
+      Map.has_key?(meta, :timing) && :timing,
+      Enum.any?(Map.keys(measurements), &String.starts_with?(to_string(&1), "validation_")) &&
+        :validation
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  @doc false
+  # The number of parameters in a nested map of tensors.
+  def count_params(%Nx.Tensor{} = t), do: Nx.size(t)
+
+  def count_params(%{} = map) when not is_struct(map),
+    do: map |> Map.values() |> Enum.map(&count_params/1) |> Enum.sum()
+
+  def count_params(%{data: data}), do: count_params(data)
+  def count_params(_), do: 0
+
+  defp hyperparams(meta) do
+    case Map.get(meta, :hyperparams) do
+      h when is_map(h) and map_size(h) > 0 -> h
+      h when is_list(h) and h != [] -> Map.new(h)
+      _ -> nil
+    end
+  end
+
+  defp put_new_value(run, _key, nil), do: run
+  defp put_new_value(run, key, value), do: Map.put_new(run, key, value)
+
+  defp step(run, meta) do
+    case Map.get(meta, :step) do
+      s when is_integer(s) -> Map.update(run, :steps, s, &max(&1, s))
+      _ -> run
+    end
+  end
+
+  defp by_type(run, :start, _numbers, meta) do
+    run
+    |> put_new_value(:epochs_planned, Map.get(meta, :epochs))
+    |> put_new_value(:params, params_count(meta))
+  end
+
+  # Epochs make the history; a run with generations only (TrainViz.Genetic without a
+  # topology) has its generations instead.
+  defp by_type(run, :epoch, numbers, meta) do
+    run
+    |> Map.put(:history, [%{epoch: Map.get(meta, :epoch), metrics: numbers} | run.history])
+    |> put_new_value(:params, params_count(meta))
+  end
+
+  defp by_type(run, :generation, numbers, meta) do
+    entry = %{epoch: Map.get(meta, :generation), metrics: numbers}
+    Map.update(run, :generations, [entry], &[entry | &1])
+  end
+
+  defp by_type(run, :done, _numbers, meta) do
+    run
+    |> Map.put(:status, Map.get(meta, :status) || :completed)
+    |> Map.put(:done_epoch, Map.get(meta, :epoch))
+  end
+
+  defp by_type(run, _type, _numbers, _meta), do: run
+
+  defp params_count(meta) do
+    case Map.get(meta, :params_count) || Map.get(meta, :params) do
+      n when is_integer(n) -> n
+      %{} = params -> if (n = count_params(params)) > 0, do: n
+      _ -> nil
+    end
+  end
+
+  @doc false
+  # The summary of each run name, as stored at the end of a recording.
+  def summary_finish(acc) do
+    Map.new(acc, fn {name, run} ->
+      history =
+        case run.history do
+          [] -> run |> Map.get(:generations, []) |> Enum.reverse()
+          epochs -> Enum.reverse(epochs)
+        end
+
+      {name,
+       %{
+         status: Map.get(run, :status),
+         first_ms: run.first,
+         last_ms: run.last,
+         events: run.events,
+         epochs: length(history),
+         epochs_planned: Map.get(run, :epochs_planned),
+         steps: Map.get(run, :steps),
+         hyperparams: Map.get(run, :hyperparams, %{}),
+         params: Map.get(run, :params),
+         history: history,
+         has: run.has |> MapSet.to_list() |> Enum.sort()
+       }}
+    end)
+  end
+
+  @doc false
+  # The final and best metrics of a history.
+  def final_and_best([]), do: {%{}, %{}}
+
+  def final_and_best(history) do
+    final = List.last(history).metrics
+
+    best =
+      Enum.reduce(history, %{}, fn %{epoch: e, metrics: m}, best ->
+        Enum.reduce(m, best, fn {k, v}, best ->
+          case best do
+            %{^k => {b, _}} ->
+              if TrainViz.better?(k, v, b), do: Map.put(best, k, {v, e}), else: best
+
+            _ ->
+              Map.put(best, k, {v, e})
+          end
+        end)
+      end)
+
+    {final, best}
+  end
+end

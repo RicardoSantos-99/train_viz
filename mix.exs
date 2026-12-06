@@ -58,7 +58,7 @@ defmodule TrainViz.MixProject do
           TrainViz.Search,
           TrainViz.Sharpness
         ],
-        Recordings: [TrainViz.Recorder]
+        Runs: [TrainViz.Run, TrainViz.Runs, TrainViz.Recorder]
       ]
     ]
   end
