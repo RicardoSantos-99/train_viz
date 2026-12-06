@@ -43,6 +43,11 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   filter-normalized random directions (the neighborhood of a minimum). Several runs
   share the plane, so optimizers can be compared. `TrainViz.Landscape` does the
   computation, usable outside Livebook.
+* `TrainViz.Kino.Embeddings`: what each layer does with the data. The activations of a
+  sample of inputs, projected to 2D or 3D with PCA and colored by class, epoch by epoch,
+  with a slider and ▶; under it, how well a straight cut separates the classes in that
+  layer (a linear probe). Any Axon model, convolutional too. `TrainViz.Embeddings` does
+  the computation.
 * `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
@@ -97,6 +102,8 @@ model
   dropout and a small network compared, and early stopping.
 * `notebooks/loss_landscape.livemd`: SGD, momentum and Adam from the same starting
   point, on the same loss landscape, in 2D and 3D.
+* `notebooks/hidden_layers.livemd`: three tangled spirals, and how each layer bends them
+  until a straight cut separates them.
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate

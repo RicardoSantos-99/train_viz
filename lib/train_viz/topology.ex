@@ -186,6 +186,30 @@ defmodule TrainViz.Topology do
       end
     end
 
+    @doc false
+    # Every node of an Axon model, in the order Axon visits them (parents first), with
+    # the name Axon gives it: [%{id, name, op, parents}].
+    def named_nodes(%Axon{output: output, nodes: nodes}) do
+      {names, _} = name_nodes(output, nodes, {%{}, %{}})
+      {order, _} = visit(output, nodes, {[], MapSet.new()})
+
+      order
+      |> Enum.reverse()
+      |> Enum.map(fn id ->
+        node = nodes[id]
+        %{id: id, name: names[id], op: node.op_name, parents: node.parent}
+      end)
+    end
+
+    defp visit(id, nodes, {_order, seen} = acc) do
+      if MapSet.member?(seen, id) do
+        acc
+      else
+        {order, seen} = Enum.reduce(nodes[id].parent, acc, &visit(&1, nodes, &2))
+        {[id | order], MapSet.put(seen, id)}
+      end
+    end
+
     # Same naming rule as Axon: visit the parents first and count by op_name.
     defp name_nodes(id, nodes, {names, _counts} = acc) do
       if Map.has_key?(names, id) do

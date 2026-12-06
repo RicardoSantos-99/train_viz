@@ -1,0 +1,224 @@
+defmodule TrainViz.PCATest do
+  use ExUnit.Case, async: true
+
+  alias TrainViz.PCA
+
+  test "finds the variance of each component, like an exact decomposition" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(5), shape: {300, 6})
+    x = Nx.multiply(x, Nx.tensor([5.0, 3.0, 1.0, 0.5, 0.2, 0.1]))
+    {scores, explained} = PCA.fit(x, 3)
+
+    centered = Nx.subtract(x, Nx.mean(x, axes: [0]))
+    total = centered |> Nx.pow(2) |> Nx.sum() |> Nx.to_number()
+    {values, _} = centered |> Nx.transpose() |> Nx.dot(centered) |> Nx.to_list() |> PCA.eigh()
+    exact = values |> Enum.sort(:desc) |> Enum.take(3) |> Enum.map(&(&1 / total))
+
+    assert Nx.shape(scores) == {300, 3}
+    for {a, b} <- Enum.zip(explained, exact), do: assert_in_delta(a, b, 1.0e-3)
+  end
+
+  test "pads when the data has fewer dimensions than asked" do
+    x = Nx.tensor([[1.0, 2.0], [2.0, 4.1], [3.0, 5.9], [4.0, 8.0]])
+    {scores, explained} = PCA.fit(x, 3)
+    assert Nx.shape(scores) == {4, 3}
+    assert Enum.at(explained, 2) == 0.0
+    assert_in_delta Enum.sum(explained), 1.0, 1.0e-4
+    assert Nx.to_list(scores[[.., 2]]) == [0.0, 0.0, 0.0, 0.0]
+  end
+
+  test "constant data gives zeros, not an error" do
+    {scores, explained} = PCA.fit(Nx.broadcast(1.0, {5, 4}), 2)
+    assert Nx.to_number(Nx.sum(Nx.abs(scores))) == 0.0
+    assert explained == [0.0, 0.0]
+  end
+
+  test "align undoes a rotation and a reflection" do
+    {a, _} = Nx.Random.normal(Nx.Random.key(1), shape: {50, 2})
+    angle = 0.7
+    rot = Nx.tensor([[:math.cos(angle), -:math.sin(angle)], [:math.sin(angle), :math.cos(angle)]])
+    flipped = a |> Nx.dot(rot) |> Nx.multiply(Nx.tensor([1.0, -1.0]))
+    aligned = PCA.align(flipped, a)
+    assert Nx.to_number(Nx.all_close(aligned, a, atol: 1.0e-4)) == 1
+  end
+
+  test "Jacobi eigenvalues of a small symmetric matrix" do
+    {values, vectors} = PCA.eigh([[2.0, 1.0], [1.0, 2.0]])
+    assert values |> Enum.sort() |> Enum.map(&Float.round(&1, 6)) == [1.0, 3.0]
+    [v1, _] = vectors
+    assert_in_delta abs(Enum.at(v1, 0)), :math.sqrt(0.5), 1.0e-6
+  end
+end
+
+defmodule TrainViz.EmbeddingsTest do
+  use ExUnit.Case, async: true
+
+  alias TrainViz.Embeddings
+
+  defp model do
+    Axon.input("x", shape: {nil, 2})
+    |> Axon.dense(6, activation: :tanh)
+    |> Axon.dropout(rate: 0.2)
+    |> Axon.dense(4)
+    |> Axon.relu()
+    |> Axon.dense(3, activation: :softmax)
+  end
+
+  defp state(model) do
+    {init, _} = Axon.build(model)
+    init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+  end
+
+  test "lists the layers worth projecting, with Axon's names" do
+    x = Nx.iota({10, 2}, type: :f32)
+    layers = Embeddings.layers(model(), x)
+
+    # dense_0 feeds only tanh_0, dropout repeats tanh_0, dense_1 feeds only relu_0.
+    assert Enum.map(layers, &{&1.name, &1.units}) ==
+             [{"input", 2}, {"tanh_0", 6}, {"relu_0", 4}, {"softmax_0", 3}]
+
+    assert Enum.map(layers, & &1.output) == [false, false, false, true]
+  end
+
+  test "single-unit layers are left out" do
+    model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(5, activation: :relu) |> Axon.dense(1)
+    names = model |> Embeddings.layers(Nx.iota({4, 3}, type: :f32)) |> Enum.map(& &1.name)
+    assert names == ["input", "relu_0"]
+  end
+
+  test "activations of inner layers, including a subset" do
+    model = model()
+    x = Nx.iota({7, 2}, type: :f32) |> Nx.divide(10)
+    acts = Embeddings.activations(model, ["input", "tanh_0", "relu_0"]).(state(model), x)
+
+    assert Map.new(acts, fn {k, t} -> {k, Nx.shape(t)} end) ==
+             %{"input" => {7, 2}, "tanh_0" => {7, 6}, "relu_0" => {7, 4}}
+
+    assert Nx.to_number(Nx.reduce_min(acts["relu_0"])) >= 0
+    # Only one layer: the rest of the model's parameters are simply not used.
+    only = Embeddings.activations(model, ["tanh_0"]).(state(model).data, x)
+    assert Map.keys(only) == ["tanh_0"]
+  end
+
+  test "works with a topology" do
+    topology = TrainViz.Topology.new(2, [{3, "tanh"}, {2, "softmax"}])
+
+    params = %{
+      "dense_0" => %{
+        "kernel" => Nx.iota({2, 3}, type: :f32) |> Nx.divide(10),
+        "bias" => Nx.broadcast(0.0, {3})
+      },
+      "dense_1" => %{
+        "kernel" => Nx.iota({3, 2}, type: :f32) |> Nx.divide(10),
+        "bias" => Nx.broadcast(0.0, {2})
+      }
+    }
+
+    layers = Embeddings.layers(topology, Nx.iota({4, 2}, type: :f32))
+    assert Enum.map(layers, & &1.name) == ["input" | Enum.map(topology.layers, & &1.name)]
+
+    acts =
+      Embeddings.activations(topology, Enum.map(layers, & &1.name)).(
+        params,
+        Nx.iota({4, 2}, type: :f32)
+      )
+
+    assert Nx.shape(acts[hd(topology.layers).name]) == {4, 3}
+  end
+
+  test "labels: classes from one-hot or integers, values otherwise" do
+    assert Embeddings.labels(Nx.tensor([[0, 1], [1, 0]])) == {:classes, [1, 0]}
+    assert Embeddings.labels(Nx.tensor([[1.0], [0.0], [1.0]])) == {:classes, [1, 0, 1]}
+    assert {:values, [0.5, 1.25]} = Embeddings.labels(Nx.tensor([0.5, 1.25]))
+  end
+
+  test "linear: a straight cut separates some layers and not others" do
+    # XOR: no line separates it in the input; adding x1·x2 as a feature does.
+    x = Nx.tensor([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]) |> Nx.tile([10, 1])
+    labels = {:classes, List.flatten(List.duplicate([0, 1, 1, 0], 10))}
+    lifted = Nx.concatenate([x, Nx.new_axis(Nx.multiply(x[[.., 0]], x[[.., 1]]), 1)], axis: 1)
+
+    assert Embeddings.linear(x, labels) <= 0.75
+    assert Embeddings.linear(lifted, labels) == 1.0
+
+    # Continuous targets: the R² of a linear fit.
+    values = x |> Nx.sum(axes: [1]) |> Nx.to_list()
+    assert_in_delta Embeddings.linear(x, {:values, values}), 1.0, 1.0e-3
+  end
+
+  test "linear works on layers wider than the samples" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(1), shape: {20, 300})
+    labels = {:classes, List.flatten(List.duplicate([0, 1], 10))}
+    accuracy = Embeddings.linear(x, labels)
+    assert accuracy >= 0.0 and accuracy <= 1.0
+  end
+
+  test "frames are normalized and follow the previous one" do
+    {a, _} = Nx.Random.normal(Nx.Random.key(3), shape: {40, 5})
+    labels = {:classes, List.duplicate([0, 1], 20) |> List.flatten()}
+    first = Embeddings.frame(%{"l" => a}, labels)
+    # The same data, turned around: the next frame must land where the first one was.
+    {q, _} = Nx.Random.normal(Nx.Random.key(4), shape: {5, 5})
+    {u, _, vt} = Nx.LinAlg.svd(q)
+    turned = Nx.dot(a, Nx.dot(u, vt))
+    second = Embeddings.frame(%{"l" => turned}, labels, first)
+
+    rms =
+      first["l"].p2 |> Nx.pow(2) |> Nx.sum(axes: [1]) |> Nx.mean() |> Nx.sqrt() |> Nx.to_number()
+
+    assert_in_delta rms, 1.0, 1.0e-4
+    assert Nx.to_number(Nx.all_close(second["l"].p2, first["l"].p2, atol: 1.0e-2)) == 1
+    assert Nx.to_number(Nx.all_close(second["l"].p3, first["l"].p3, atol: 1.0e-2)) == 1
+    assert first["l"].explained2 <= first["l"].explained3
+  end
+end
+
+defmodule TrainViz.Kino.EmbeddingsTest do
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  setup :configure_livebook_bridge
+
+  test "projects every layer on start and on each epoch, and serves a layer's history" do
+    model =
+      Axon.input("x", shape: {nil, 2})
+      |> Axon.dense(4, activation: :tanh)
+      |> Axon.dense(1, activation: :sigmoid)
+
+    {init, _} = Axon.build(model)
+    state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+    {x, _} = Nx.Random.uniform(Nx.Random.key(2), shape: {30, 2})
+    y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+    widget =
+      TrainViz.Kino.Embeddings.new(model, x, y,
+        samples: 20,
+        classes: ["left", "right"],
+        id: :embeddings_test
+      )
+
+    data = connect(widget)
+    assert data.default == "tanh_0"
+    assert Enum.map(data.layers, & &1.name) == ["input", "tanh_0"]
+    assert data.n == 20
+    assert data.classes == [%{id: 0, name: "left"}, %{id: 1, name: "right"}]
+
+    TrainViz.emit(%{}, %{type: :start, params: state.data})
+
+    assert_broadcast_event(
+      widget,
+      "frame",
+      %{reset: true, layers: %{"tanh_0" => %{epoch: nil}}},
+      2000
+    )
+
+    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
+    assert_broadcast_event(widget, "frame", %{reset: false, layers: %{"input" => frame}}, 2000)
+    assert length(frame.p2) == 40 and length(frame.p3) == 60
+
+    push_event(widget, "history", %{"layer" => "input"})
+    assert_receive {:event, "history", %{layer: "input", frames: [_, _]}, _}, 1000
+
+    TrainViz.stop(:embeddings_test)
+  end
+end

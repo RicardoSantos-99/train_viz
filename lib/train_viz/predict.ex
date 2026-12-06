@@ -80,9 +80,10 @@ defmodule TrainViz.Predict do
     end
   end
 
-  defp model_state(%{__struct__: Axon.ModelState} = state), do: state
+  @doc false
+  def model_state(%{__struct__: Axon.ModelState} = state), do: state
 
-  defp model_state(params) do
+  def model_state(params) do
     if function_exported?(Axon.ModelState, :new, 1),
       do: apply(Axon.ModelState, :new, [params]),
       else: params

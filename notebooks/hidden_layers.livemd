@@ -1,0 +1,108 @@
+# Inside the hidden layers
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## A problem no straight line can solve
+
+Three spiral arms wound into each other. Every point belongs to one arm, and no straight
+line (no linear classifier) can tell the arms apart: they wrap around each other.
+
+```elixir
+per_arm = 120
+{noise, _key} = Nx.Random.normal(Nx.Random.key(4), 0.0, 0.25, shape: {3, per_arm})
+radius = Nx.linspace(0.05, 1.0, n: per_arm)
+
+arms =
+  for k <- 0..2 do
+    angle = Nx.add(Nx.linspace(k * 4.0, (k + 1) * 4.0, n: per_arm), noise[k])
+    Nx.stack([Nx.multiply(radius, Nx.sin(angle)), Nx.multiply(radius, Nx.cos(angle))], axis: 1)
+  end
+
+labels = Nx.concatenate(for k <- 0..2, do: Nx.broadcast(k, {per_arm}))
+{order, _key} = Nx.Random.shuffle(Nx.Random.key(9), Nx.iota({3 * per_arm}))
+
+x = arms |> Nx.concatenate() |> Nx.take(order)
+y = labels |> Nx.take(order) |> Nx.new_axis(1) |> Nx.equal(Nx.tensor([[0, 1, 2]])) |> Nx.as_type(:f32)
+
+data = Stream.zip(Nx.to_batched(x, 32), Nx.to_batched(y, 32))
+```
+
+The network has two hidden layers of 16 neurons and a softmax with one output per arm.
+The output layer is linear followed by a softmax: it can only cut with straight lines
+(planes, in 16 dimensions). So the hidden layers must *bend the data* until the arms can
+be cut straight. That is what we are going to watch.
+
+```elixir
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(16, activation: :tanh)
+  |> Axon.dense(16, activation: :tanh)
+  |> Axon.dense(3, activation: :softmax)
+```
+
+## The widget
+
+Each point is one sample, colored by its arm, as one layer sees it: the 16 values of that
+layer for the sample, projected to 2D (or 3D) with PCA.
+
+* the buttons choose the layer: `input` (the data itself), `tanh_0`, `tanh_1` (the hidden
+  layers) and `softmax_0` (the output);
+* the slider and ▶ go through the epochs; each epoch is turned to match the previous one,
+  so the points move instead of jumping;
+* the line under the chart is the accuracy of a **linear classifier** trained on that
+  layer's values: how close the layer is to the straight cut the next layers need.
+
+```elixir
+TrainViz.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
+```
+
+```elixir
+TrainViz.Kino.curves()
+```
+
+## Training
+
+```elixir
+model
+|> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
+|> Axon.Loop.metric(:accuracy)
+|> TrainViz.Axon.attach()
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 90)
+
+:ok
+```
+
+## What to look for
+
+**`input`**: the spirals themselves, the same at every epoch. A straight cut gets about
+half of the points right: better than the 33% of guessing, far from solving it.
+
+**`tanh_1`**, the last hidden layer (the one selected at first): go to the start and
+press ▶. At first it looks like the input: the weights are small, so the layer is almost
+linear and the arms are still wound around each other. As training goes the layer bends
+them, each arm gathers into its own part of the picture, and the line climbs to 100%.
+The picture is a 2D shadow of 16 values, so it can still look partly wound up at the
+end; the line is about the whole layer, and it says a straight cut now separates the
+arms. Then the output layer only has to draw those straight cuts, which is what it can
+do.
+
+**`tanh_0`**, the first hidden layer: it untangles less, and its line usually stops
+below 100%. Each layer does part of the work, the later ones more.
+
+**Even before training**, the hidden layers are already more separable than the input
+(about 70–80% instead of 50%). Random weights spread 2 inputs over 16 bent features, and
+some straight cuts in that bigger space already work a little: the idea behind "random
+features". Training is what takes it to 100%.
+
+**`softmax_0`**: the output. Its three values add up to 1, so the points lie on a
+triangle. They do not need to reach its corners to be right: it is enough that each arm
+is on its own side of the cuts. The loss keeps pushing them toward the corners, slowly.
+
+The numbers change a little each time (the initial weights are random), but the story
+does not.
