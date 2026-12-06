@@ -90,7 +90,9 @@ defmodule TrainViz.Kino.GradientFlowTest do
     )
     |> Axon.Loop.run(
       Stream.repeatedly(fn -> {x, y} end) |> Stream.take(4),
-      Axon.ModelState.empty(), epochs: 2)
+      Axon.ModelState.empty(),
+      epochs: 2
+    )
 
     assert_broadcast_event(widget, "reset", %{rows: rows, columns: [first]}, 5_000)
     assert length(rows) == 7

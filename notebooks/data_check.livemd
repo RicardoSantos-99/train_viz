@@ -1,0 +1,307 @@
+# Is the data sound?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:scidata, "~> 0.1"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+Most trainings that go wrong were doomed by the data before the first epoch: a missing
+value that turns the loss into NaN, a feature in dollars next to one in fractions, a
+class too rare to matter to the loss, a test set that shares rows with the training
+set and makes the score look better than it is. None of these show up as an error.
+
+`TrainViz.Kino.Data` looks before training. This notebook builds a small table of loan
+applications with the usual accidents in it, trains on it as it is, then lets the check
+say what to fix. At the end, a real dataset (MNIST) for comparison.
+
+## A table with problems
+
+3000 loan applications: age, yearly income in dollars, debt as a fraction of income,
+years employed, number of credit lines and the country (always the same here). About
+one in six applicants defaults; income and debt decide most of it.
+
+Then the accidents, all of them common:
+
+* one age typed as 420 instead of 42;
+* 30 debt values missing (NaN, as a CSV reader gives them);
+* a batch of 150 rows appended twice, and in the second copy 13 labels flipped (the
+  batch was re-labeled by someone else);
+* the whole table shuffled, then split 80/20 into train and test.
+
+```elixir
+n = 3000
+{z, key} = Nx.Random.normal(Nx.Random.key(42), shape: {n, 5})
+
+age = z[[.., 0]] |> Nx.multiply(12) |> Nx.add(40) |> Nx.clip(18, 80) |> Nx.round()
+income = z[[.., 1]] |> Nx.multiply(0.5) |> Nx.add(10.8) |> Nx.exp() |> Nx.round()
+debt = z[[.., 2]] |> Nx.multiply(0.4) |> Nx.add(0.3) |> Nx.clip(0, 2)
+years = z[[.., 3]] |> Nx.multiply(5) |> Nx.add(8) |> Nx.clip(0, 40) |> Nx.round()
+lines = z[[.., 4]] |> Nx.multiply(2) |> Nx.add(4) |> Nx.clip(0, 15) |> Nx.round()
+country = Nx.broadcast(1.0, {n})
+
+# Who defaults: low income, high debt, few years employed, plus noise.
+{noise, _} = Nx.Random.normal(key, shape: {n})
+
+default =
+  income
+  |> Nx.log()
+  |> Nx.multiply(1.2)
+  |> Nx.subtract(Nx.multiply(debt, 3.0))
+  |> Nx.add(Nx.multiply(years, 0.05))
+  |> Nx.subtract(12.2)
+  |> Nx.add(Nx.multiply(noise, 0.5))
+  |> Nx.less(-1.2)
+
+x = Nx.stack([age, income, debt, years, lines, country], axis: 1) |> Nx.as_type(:f32)
+y = Nx.as_type(default, :f32)
+
+# The accidents.
+x = Nx.indexed_put(x, Nx.tensor([[77, 0]]), Nx.tensor([420.0]))
+missing = Enum.map(0..29, &[&1 * 97 + 5, 2])
+x = Nx.indexed_put(x, Nx.tensor(missing), Nx.broadcast(Nx.tensor(:nan, type: :f32), {30}))
+
+relabeled =
+  y[0..149]
+  |> Nx.to_flat_list()
+  |> Enum.with_index()
+  |> Enum.map(fn {v, i} -> if rem(i, 12) == 0, do: 1 - v, else: v end)
+  |> Nx.tensor(type: :f32)
+
+x = Nx.concatenate([x, x[0..149]])
+y = Nx.concatenate([y, relabeled])
+
+{order, _} = Nx.Random.shuffle(Nx.Random.key(7), Nx.iota({3150}))
+x = Nx.take(x, order)
+y = Nx.take(y, order)
+
+{x_train, y_train} = {x[0..2519], y[0..2519]}
+{x_test, y_test} = {x[2520..3149], y[2520..3149]}
+
+features = ~w(age income debt_ratio years_employed credit_lines country)
+classes = ~w(repaid default)
+{Nx.shape(x_train), Nx.shape(x_test)}
+```
+
+## Training on it as it is
+
+A small network, 15 epochs of Adam. The helper returns the last loss and the accuracy
+on the test set.
+
+```elixir
+train = fn x, y, x_test, y_test ->
+  model =
+    Axon.input("x", shape: {nil, Nx.axis_size(x, 1)})
+    |> Axon.dense(16, activation: :relu)
+    |> Axon.dense(1, activation: :sigmoid)
+
+  data = Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(Nx.new_axis(y, 1), 64))
+  optimizer = Polaris.Optimizers.adam(learning_rate: 1.0e-2)
+
+  state =
+    model
+    |> Axon.Loop.trainer(:binary_cross_entropy, optimizer, log: 0)
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 15)
+
+  p = Axon.predict(model, state, x) |> Nx.squeeze(axes: [1])
+  bce = Axon.Losses.binary_cross_entropy(y, p, reduction: :mean) |> Nx.to_number()
+
+  accuracy =
+    Axon.predict(model, state, x_test)
+    |> Nx.squeeze(axes: [1])
+    |> Nx.greater(0.5)
+    |> Nx.equal(y_test)
+    |> Nx.mean()
+    |> Nx.to_number()
+
+  %{training_loss: bce, test_accuracy: Float.round(accuracy, 3)}
+end
+
+train.(x_train, y_train, x_test, y_test)
+```
+
+The loss is NaN and the accuracy looks decent. It is not: it is exactly the share of
+applicants in the test set who repaid. The network says "repaid" to everyone. Nothing
+raised an error.
+
+## The check
+
+```elixir
+TrainViz.Kino.Data.new(x_train, y_train,
+  test: {x_test, y_test},
+  features: features,
+  classes: classes
+)
+```
+
+Most serious first:
+
+* **Test rows also in the training set.** The appended batch was shuffled across both
+  sides: some of its rows are in the test set *and* in training. A model that memorizes
+  gets those right for free, so the test score overstates how it does on new
+  applicants. Open *Duplicates & leakage* to see the pairs.
+* **NaN values in debt_ratio.** One NaN in a batch makes that batch's loss NaN, and from
+  there every weight. That is the NaN above.
+* **Identical rows with different labels.** The re-labeled copies: no model can get
+  both copies of a pair right. Open *Duplicates & leakage*.
+* **Extreme values in age and income.** Age goes up to some twenty standard deviations
+  from its mean: the typo, twice, since its row was in the copied batch (*Outliers*
+  shows both). Income has a long tail: a few very high earners. Click *income* in
+  *Features* to see its histogram, piled up on the left.
+* **Features on very different scales.** Income is in tens of thousands, debt a
+  fraction: the first layer's sums are all income. Even with the NaN filled in, the same
+  network trained on these raw scales still answers "repaid" to everyone, its loss in
+  the hundreds.
+* **Unbalanced classes**, about 5 to 1: with that, "always repaid" is already 83–86%
+  right, which is why the accuracy above looked fine.
+* **country** never changes: it can be dropped.
+
+## Fixing it
+
+In the order the check gives:
+
+```elixir
+rows = fn t ->
+  bin = Nx.to_binary(t)
+  size = div(byte_size(bin), Nx.axis_size(t, 0))
+  for i <- 0..(Nx.axis_size(t, 0) - 1), do: binary_part(bin, i * size, size)
+end
+
+# Leakage: test rows that are also in training go.
+seen = MapSet.new(rows.(x_train))
+keep_test = rows.(x_test) |> Enum.with_index() |> Enum.reject(&MapSet.member?(seen, elem(&1, 0))) |> Enum.map(&elem(&1, 1))
+x_test = Nx.take(x_test, Nx.tensor(keep_test))
+y_test = Nx.take(y_test, Nx.tensor(keep_test))
+
+# Duplicates: identical rows go, both copies when their labels disagree.
+train_rows = rows.(x_train)
+labels = Nx.to_flat_list(y_train)
+
+conflicting =
+  Enum.zip(train_rows, labels)
+  |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  |> Enum.filter(fn {_row, ls} -> length(Enum.uniq(ls)) > 1 end)
+  |> MapSet.new(&elem(&1, 0))
+
+keep =
+  train_rows
+  |> Enum.with_index()
+  |> Enum.reject(&MapSet.member?(conflicting, elem(&1, 0)))
+  |> Enum.uniq_by(&elem(&1, 0))
+  |> Enum.map(&elem(&1, 1))
+
+x_train = Nx.take(x_train, Nx.tensor(keep))
+y_train = Nx.take(y_train, Nx.tensor(keep))
+
+# The age typo: rows with an impossible age go.
+sane = fn x, y ->
+  ok = x[[.., 0]] |> Nx.less_equal(100) |> Nx.to_flat_list() |> Enum.with_index() |> Enum.filter(&(elem(&1, 0) == 1)) |> Enum.map(&elem(&1, 1))
+  {Nx.take(x, Nx.tensor(ok)), Nx.take(y, Nx.tensor(ok))}
+end
+
+{x_train, y_train} = sane.(x_train, y_train)
+{x_test, y_test} = sane.(x_test, y_test)
+
+# Missing debt: the training mean (computed on training only), as is usual.
+debt = x_train[[.., 2]]
+known = Nx.logical_not(Nx.is_nan(debt))
+debt_mean = Nx.select(known, debt, 0.0) |> Nx.sum() |> Nx.divide(Nx.sum(known))
+
+fill = fn x ->
+  d = x[[.., 2]]
+  Nx.put_slice(x, [0, 2], Nx.new_axis(Nx.select(Nx.is_nan(d), debt_mean, d), 1))
+end
+
+# Income: its logarithm, which turns the long tail into a bell. Country: dropped.
+reshape = fn x -> x |> fill.() |> then(&Nx.put_slice(&1, [0, 1], Nx.log(&1[[.., 1..1]]))) |> then(& &1[[.., 0..4]]) end
+x_train = reshape.(x_train)
+x_test = reshape.(x_test)
+
+# Scale: each feature to mean 0 and standard deviation 1, with the training statistics.
+mean = Nx.mean(x_train, axes: [0])
+std = Nx.standard_deviation(x_train, axes: [0])
+x_train = x_train |> Nx.subtract(mean) |> Nx.divide(std)
+x_test = x_test |> Nx.subtract(mean) |> Nx.divide(std)
+
+features = ~w(age log_income debt_ratio years_employed credit_lines)
+{Nx.shape(x_train), Nx.shape(x_test)}
+```
+
+The check again:
+
+```elixir
+TrainViz.Kino.Data.new(x_train, y_train,
+  test: {x_test, y_test},
+  features: features,
+  classes: classes
+)
+```
+
+What is left is the imbalance, which is the problem itself (most people repay), not an
+accident: it calls for watching the recall of *default* rather than the accuracy.
+
+```elixir
+train.(x_train, y_train, x_test, y_test)
+```
+
+Same network, same epochs: the loss is a number and the accuracy is now well above the
+"always repaid" baseline.
+
+## A real dataset
+
+MNIST, all of it: 60,000 training digits and the 10,000 of the test set, as Scidata
+gives them (bytes, 0 to 255).
+
+```elixir
+{{images, _, shape}, {labels, _, _}} = Scidata.MNIST.download()
+{{test_images, _, test_shape}, {test_labels, _, _}} = Scidata.MNIST.download_test()
+
+mnist_x = images |> Nx.from_binary(:u8) |> Nx.reshape(shape)
+mnist_y = labels |> Nx.from_binary(:u8)
+mnist_test_x = test_images |> Nx.from_binary(:u8) |> Nx.reshape(test_shape)
+mnist_test_y = test_labels |> Nx.from_binary(:u8)
+
+TrainViz.Kino.Data.new(mnist_x, mnist_y,
+  test: {mnist_test_x, mnist_test_y},
+  classes: Enum.map(0..9, &to_string/1)
+)
+```
+
+A clean dataset looks like this: no NaN, no two images identical, none of the test
+images copied from training, each digit between 9% and 11.3% of both sets.
+The one note is that the pixels go from 0 to 255: divide by 255 before training, as
+`convolutions.livemd` does.
+
+*Pixels* shows the mean digit of each class, from a sample of the rows: blurry but
+unmistakable, which says each class is drawn consistently. *Outliers* shows the digits
+furthest from their class's mean: mostly very thick strokes, and a few that look more
+like another digit than their label. Few are plainly wrong, but they are the ones a
+model will find hard
+(`hard_examples.livemd` finds them again, from the model's side).
+
+## Using it
+
+`TrainViz.Kino.Data.new(x, y, test: {x_test, y_test}, features: names, classes: names)`
+is the widget; `TrainViz.Data.check/3` takes the same arguments and returns the report
+as a map, for a script or a test that should fail on bad data:
+
+```elixir
+report = TrainViz.Data.check(mnist_x, mnist_y, test: {mnist_test_x, mnist_test_y})
+Enum.map(report.findings, &{&1.level, &1.title})
+```
+
+Statistics, histograms, outliers and mean images come from a sample of the rows (a
+million values' worth, `sample:` to change it); NaN, duplicates, leakage and class
+counts from every row. Duplicates are exact copies, byte for byte: near-duplicates
+(the same photo resized) are not found.
