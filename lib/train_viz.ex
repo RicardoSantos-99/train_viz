@@ -5,7 +5,7 @@ defmodule TrainViz do
   Every event goes to `[:train_viz, :event]` through `:telemetry`, with:
 
     * measurements: a map of numbers (`%{loss: 0.3, accuracy: 0.9}`), possibly empty;
-    * metadata: `%{type: :step | :epoch | :generation, ...}`. Epoch events carry
+    * metadata: `%{type: :start | :step | :epoch | :generation | :done, ...}`. Epoch events carry
       `:params`, a nested map of tensors (layer => %{"kernel" => t, ...}), and their
       measurements may include `"validation_<metric>"` for the held-out set;
       generation events (see `TrainViz.Genetic`) carry `:fitness` and `:diversity`.
@@ -59,6 +59,12 @@ defmodule TrainViz do
     name = to_string(name)
     Enum.any?(["loss", "error", "mse", "mae", "rmse", "perplexity"], &String.contains?(name, &1))
   end
+
+  @doc "Records events to a file. See `TrainViz.Recorder.start/2`."
+  defdelegate record(path, opts \\ []), to: TrainViz.Recorder, as: :start
+
+  @doc "Plays recorded events back. See `TrainViz.Recorder.replay/2`."
+  defdelegate replay(paths, opts \\ []), to: TrainViz.Recorder
 
   @doc "Converts scalar tensors into Elixir numbers."
   def to_numbers(map) do

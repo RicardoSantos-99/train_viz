@@ -33,6 +33,9 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 * `TrainViz.Kino.Generations`: the population generation by generation: every
   individual, quartiles, best, mean, worst, record, the generation's histogram and gene
   diversity.
+* `TrainViz.record/2` and `TrainViz.replay/2`: save the events of a run to a file and play
+  them back later, at the original pace or instantly, into any widget. `TrainViz.Recorder`
+  also reads recordings for your own analysis.
 * `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
   place of a model.
 * `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
@@ -72,7 +75,7 @@ model
 * `notebooks/overfitting.livemd`: a network memorizing noisy data: train × validation,
   dropout and a small network compared, and early stopping.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
-  configurations.
+  configurations, saved to disk and replayed.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients
   and evolving a runner that learns to jump over obstacles.
 

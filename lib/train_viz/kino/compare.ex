@@ -184,7 +184,10 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         |> Vl.encode_field(:stroke_dash, "split",
           type: :nominal,
           title: nil,
-          scale: [domain: ["train", "validation"], range: [[1, 0], [6, 4]]]
+          scale: [domain: ["train", "validation"], range: [[1, 0], [6, 4]]],
+          # The legend would list "validation" even when there is none: dashed is explained
+          # in the moduledoc and in the table's "val" columns.
+          legend: nil
         )
         |> Vl.encode_field(:detail, "split", type: :nominal),
         # Invisible, wide points just for the tooltip: the thin line is hard to hit.

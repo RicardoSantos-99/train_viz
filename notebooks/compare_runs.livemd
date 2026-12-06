@@ -31,6 +31,10 @@ model =
   |> Axon.dense(8, activation: :tanh)
   |> Axon.dense(1, activation: :sigmoid)
 
+# Every run is also saved to disk, to be replayed at the end of the notebook.
+runs_dir = Path.join(System.tmp_dir!(), "train_viz_runs")
+File.rm_rf!(runs_dir)
+
 train = fn optimizer, lr ->
   opt =
     case optimizer do
@@ -38,12 +42,15 @@ train = fn optimizer, lr ->
       :sgd -> Polaris.Optimizers.sgd(learning_rate: lr)
     end
 
+  name = "#{optimizer} #{lr}"
+  TrainViz.record(Path.join(runs_dir, "#{optimizer}-#{lr}.tvr"), run: name, params: false)
+
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, opt, log: 0)
   |> Axon.Loop.metric(:accuracy)
   |> TrainViz.Axon.attach(
     every: 4,
-    run: "#{optimizer} #{lr}",
+    run: name,
     hyperparams: [optimizer: optimizer, lr: lr]
   )
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 15)
@@ -83,3 +90,39 @@ is usually this:
 * **sgd 0.1**: with the same learning rate as Adam, it is still far from converging at the end.
 
 Hover over the curves to see each run's value and its hyperparameters.
+
+## Saving and replaying runs
+
+`TrainViz.record/2` above saved each training to its own file, just the metrics
+(`params: false`); it stops by itself when the run ends. The files can be replayed later,
+in this notebook or another one, without training again: the widgets redraw as if the
+training were happening.
+
+```elixir
+File.ls!(runs_dir)
+```
+
+The dashboard above listens to every run, so we stop it before replaying; otherwise it
+would get every point twice.
+
+```elixir
+TrainViz.stop(:train_viz_compare)
+TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"], id: :replayed)
+```
+
+`speed: 3` replays three times faster than the original training; `:instant` (the
+default) loads everything at once.
+
+```elixir
+TrainViz.replay(Path.join(runs_dir, "*.tvr"), speed: 3)
+```
+
+`TrainViz.Recorder.read/1` gives the raw events, for any analysis of your own:
+
+```elixir
+runs_dir
+|> Path.join("adam-0.1.tvr")
+|> TrainViz.Recorder.read()
+|> Enum.filter(&(&1.metadata.type == :epoch))
+|> Enum.map(&{&1.metadata.epoch, Float.round(&1.measurements["loss"], 4)})
+```
