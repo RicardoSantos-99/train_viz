@@ -101,7 +101,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def handle_cast({:start, params}, ctx) do
-      ctx = assign(ctx, entries: [], waiting: nil)
+      # A new run: what was still being made for the previous one is dropped.
+      with {ref, _epoch, pid} <- ctx.assigns.worker do
+        Process.demonitor(ref, [:flush])
+        Process.exit(pid, :kill)
+      end
+
+      ctx = assign(ctx, entries: [], waiting: nil, worker: nil)
       broadcast_event(ctx, "reset", view(ctx.assigns))
       {:noreply, run(ctx, nil, params)}
     end
@@ -109,7 +115,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def handle_cast({:epoch, epoch, params}, ctx), do: {:noreply, run(ctx, epoch, params)}
 
     @impl true
-    def handle_info({:DOWN, ref, :process, _, reason}, %{assigns: %{worker: {ref, epoch}}} = ctx) do
+    def handle_info(
+          {:DOWN, ref, :process, _, reason},
+          %{assigns: %{worker: {ref, epoch, _}}} = ctx
+        ) do
       entry =
         case reason do
           {:shutdown, {:samples, shown}} -> shown
@@ -146,13 +155,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     # One run at a time; an epoch that ends meanwhile waits, and replaces any that was
     # already waiting.
-    defp run(%{assigns: %{worker: {_, _}}} = ctx, epoch, params),
+    defp run(%{assigns: %{worker: {_, _, _}}} = ctx, epoch, params),
       do: assign(ctx, waiting: {epoch, params})
 
     defp run(ctx, epoch, params) do
       %{fun: fun, image: image} = ctx.assigns
 
-      {_pid, ref} =
+      {pid, ref} =
         spawn_monitor(fn ->
           state = Predict.model_state(params)
 
@@ -168,14 +177,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         end)
 
       broadcast_event(ctx, "busy", %{epoch: epoch})
-      assign(ctx, worker: {ref, epoch})
+      assign(ctx, worker: {ref, epoch, pid})
     end
 
     defp view(a) do
       %{
         entries: Enum.reverse(a.entries),
-        busy: match?({_, _}, a.worker),
-        busy_epoch: with({_, e} <- a.worker, do: e, else: (_ -> nil))
+        busy: match?({_, _, _}, a.worker),
+        busy_epoch: with({_, e, _} <- a.worker, do: e, else: (_ -> nil))
       }
     end
 

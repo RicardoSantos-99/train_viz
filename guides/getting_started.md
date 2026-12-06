@@ -84,6 +84,10 @@ curves:
 |> TrainViz.Axon.attach(run: "adam 0.01", hyperparams: [lr: 0.01])
 ```
 
+Two widgets of the same kind on different runs (say `Kino.curves(run: "adam")` and
+`Kino.curves(run: "sgd")`) live side by side. Creating one again for the same run
+replaces the earlier one, so re-evaluating a cell does not draw twice.
+
 ## Pausing and stopping
 
 `TrainViz.Kino.Progress` shows where the training is, with **Pause** and **Stop**

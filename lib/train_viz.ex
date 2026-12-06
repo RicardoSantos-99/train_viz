@@ -27,24 +27,38 @@ defmodule TrainViz do
   Registers `fun.(measurements, metadata)` as a listener. Reusing the same `id`
   replaces the previous listener (handy when re-evaluating Livebook cells).
 
-  With `run: name`, it only receives events whose `:run` metadata is `name`.
-  That allows widgets for different training runs in the same notebook.
+  With `run: name`, it only receives events whose `:run` metadata is `name`, and the
+  listener is kept per run: listeners with the same `id` and different runs live side
+  by side. That is why two widgets of the same kind, one per run, need no `id:` of
+  their own, while re-evaluating a widget's cell still replaces it.
   """
   def listen(id, fun, opts \\ []) when is_function(fun, 2) do
-    :telemetry.detach(id)
     filter = Keyword.get(opts, :run)
-    :ok = :telemetry.attach(id, @event, &__MODULE__.__dispatch__/4, {fun, filter})
+    handler = if filter == nil, do: id, else: {id, {:run, to_string(filter)}}
+    :telemetry.detach(handler)
+    :ok = :telemetry.attach(handler, @event, &__MODULE__.__dispatch__/4, {fun, filter})
   end
 
-  @doc "Removes the listener registered with `id`."
-  def stop(id), do: :telemetry.detach(id)
+  @doc "Removes the listeners registered with `id`, for every run."
+  def stop(id) do
+    for %{id: handler} <- :telemetry.list_handlers(@event),
+        handler == id or match?({^id, {:run, _}}, handler),
+        do: :telemetry.detach(handler)
+
+    :ok
+  end
 
   @doc false
   def __dispatch__(_event, measurements, metadata, {fun, nil}), do: fun.(measurements, metadata)
 
   def __dispatch__(_event, measurements, metadata, {fun, filter}) do
-    if Map.get(metadata, :run) == filter, do: fun.(measurements, metadata), else: :ok
+    if same_run?(Map.get(metadata, :run), filter), do: fun.(measurements, metadata), else: :ok
   end
+
+  # `run: :good` and `run: "good"` name the same run.
+  defp same_run?(run, run), do: true
+  defp same_run?(nil, _filter), do: false
+  defp same_run?(run, filter), do: to_string(run) == to_string(filter)
 
   @doc """
   Whether `a` is better than `b` for the metric `name`: lower for losses and errors

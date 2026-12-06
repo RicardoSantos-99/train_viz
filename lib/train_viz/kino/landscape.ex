@@ -223,6 +223,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
               {:ok, Landscape.compute(trajectories, opts)}
             rescue
               e -> {:error, Exception.message(e)}
+            catch
+              # An exit (a compiler that went down, a killed process) must not leave the
+              # widget waiting forever.
+              kind, reason -> {:error, Exception.format_banner(kind, reason)}
             end
 
           send(me, {:computed, ref, outcome})

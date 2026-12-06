@@ -98,4 +98,25 @@ defmodule TrainViz.SamplesTest do
     refute_received {:ran, 1}
     refute_received {:ran, 2}
   end
+
+  test "a new run drops what was still being made for the previous one" do
+    widget =
+      Samples.new(
+        fn _, epoch ->
+          if epoch == 0, do: Process.sleep(300)
+          "made for #{inspect(epoch)}"
+        end,
+        id: :samples_test_4
+      )
+
+    connect(widget)
+    params = %{"d" => %{"k" => Nx.tensor(1.0)}}
+    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: params})
+    TrainViz.emit(%{}, %{type: :start, epoch: 0, params: params})
+
+    assert_broadcast_event(widget, "entry", %{entry: %{epoch: nil}}, 2000)
+    ref = widget.ref
+    refute_receive {:runtime_broadcast, _, ^ref, {:event, "entry", _, _}}, 500
+    assert %{entries: [%{epoch: nil}]} = connect(widget)
+  end
 end
