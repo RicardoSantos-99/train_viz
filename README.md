@@ -60,6 +60,12 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   stuck in a local minimum or at a saddle, diverged, or still moving. The widget animates
   the balls on a map or in 3D; click to move the start, slide each learning rate, switch
   the function.
+* `TrainViz.Kino.Examples` and `TrainViz.Examples`: the training examples the network
+  finds hard. Each one is followed epoch by epoch and sorted: probably mislabeled (area
+  under the margin), never learned, forgotten, unstable (forgetting events), easy,
+  learned. A data map (confidence × variability), one tab per category with each
+  example's curve, and `indices/2` and `rows/2` to act on them. On spirals with 10% of the
+  labels flipped, eight or nine in ten of the suspects were flipped.
 * `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
@@ -122,6 +128,8 @@ model
 * `notebooks/optimizers.livemd`: SGD, momentum, Nesterov, RMSprop and Adam racing on
   Rosenbrock's valley, Rastrigin's local minima, a saddle, Himmelblau's four minima and a
   narrow bowl.
+* `notebooks/hard_examples.livemd`: spirals with 10% wrong labels; the widget finds
+  them without being told, and training again without them.
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate

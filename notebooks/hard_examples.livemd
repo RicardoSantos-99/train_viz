@@ -1,0 +1,204 @@
+# Hard examples and wrong labels
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The question
+
+The curves say how training goes on average. They do not say *which* examples the
+network gets wrong, or why. Some examples are hard because they sit on a border between
+classes; some are wrong in the data itself: a mislabeled example is a lie the network is
+asked to learn.
+
+To find them, follow every example through the training. At the end of each epoch,
+record the probability the network gives to the example's label. An example's story over
+the epochs says what kind of example it is.
+
+## Data with lies in it
+
+Three spiral arms, as in the other notebooks. Then 10% of the labels are changed to a
+wrong arm, on purpose, and we keep the list of which ones: the test is whether the
+widget finds them without being told.
+
+```elixir
+spiral = fn per, noise_key, order_key ->
+  {noise, _} = Nx.Random.normal(Nx.Random.key(noise_key), 0.0, 0.25, shape: {3, per})
+  radius = Nx.linspace(0.05, 1.0, n: per)
+
+  arms =
+    for k <- 0..2 do
+      angle = Nx.add(Nx.linspace(k * 4.0, (k + 1) * 4.0, n: per), noise[k])
+      Nx.stack([Nx.multiply(radius, Nx.sin(angle)), Nx.multiply(radius, Nx.cos(angle))], axis: 1)
+    end
+
+  labels = Nx.concatenate(for k <- 0..2, do: Nx.broadcast(k, {per}))
+  {order, _} = Nx.Random.shuffle(Nx.Random.key(order_key), Nx.iota({3 * per}))
+  {arms |> Nx.concatenate() |> Nx.take(order), labels |> Nx.take(order) |> Nx.to_flat_list()}
+end
+
+one_hot = fn labels ->
+  labels |> Nx.tensor() |> Nx.new_axis(1) |> Nx.equal(Nx.tensor([[0, 1, 2]])) |> Nx.as_type(:f32)
+end
+
+{x, true_labels} = spiral.(120, 4, 9)
+n = length(true_labels)
+
+# 10% of the labels moved to another arm.
+{u, _} = Nx.Random.uniform(Nx.Random.key(11), shape: {n})
+{shift, _} = Nx.Random.randint(Nx.Random.key(12), 1, 3, shape: {n})
+flip = u |> Nx.less(0.1) |> Nx.to_flat_list()
+
+labels =
+  for {label, f, s} <- Enum.zip([true_labels, flip, Nx.to_flat_list(shift)]),
+      do: if(f == 1, do: rem(label + s, 3), else: label)
+
+flipped = for {1, i} <- Enum.with_index(flip), do: i
+y = one_hot.(labels)
+
+# A clean validation set, from other noise, to judge the trainings.
+{x_val, val_labels} = spiral.(100, 21, 22)
+y_val = one_hot.(val_labels)
+
+"#{length(flipped)} of #{n} labels are wrong"
+```
+
+## The widget
+
+```elixir
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(32, activation: :tanh)
+  |> Axon.dense(32, activation: :tanh)
+  |> Axon.dense(3, activation: :softmax)
+
+TrainViz.Kino.Examples.new(model, x, y,
+  classes: ["arm 1", "arm 2", "arm 3"],
+  features: ["x", "y"],
+  run: "with wrong labels"
+)
+```
+
+The same analysis, without Kino, to check the answer against the list of wrong labels
+afterwards:
+
+```elixir
+tracker = TrainViz.Examples.track(model, x, y, run: "with wrong labels")
+```
+
+## Training
+
+A Compare widget too, to set this training next to a second one later (it only sees
+the trainings that happen after it is rendered).
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+```
+
+```elixir
+train = fn x, y, run ->
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(
+    run: run,
+    model: model,
+    loss: :categorical_cross_entropy,
+    validation: {x_val, y_val}
+  )
+  |> Axon.Loop.run(Stream.zip(Nx.to_batched(x, 32), Nx.to_batched(y, 32)), Axon.ModelState.empty(),
+    epochs: 80
+  )
+end
+
+train.(x, y, "with wrong labels")
+:ok
+```
+
+## Reading the widget
+
+**The data map** places each example by two numbers over the epochs: the mean
+probability of its label (up) and how much that probability varied (right).
+
+* **Top left, easy**: learned at once and never doubted. Most of the spirals' outer arms.
+* **Right, ambiguous**: the network changed its mind about them along the way. Points
+  near the center, where the arms are close.
+* **Bottom left, hard**: the probability of the label stayed low the whole time. This is
+  where the wrong labels are: their neighbors, with the right label, pull the network
+  toward the true arm, so it keeps saying the true arm, confidently.
+
+**The tabs** sort the examples into categories. Open *Probably mislabeled* and click a
+few: the line (the probability of the given label) stays near 0, and the strip under it
+(the predicted class at each epoch) settles on another arm within the first epochs and
+keeps it to the end. Then
+open *Never learned* or *Unstable* and compare: those are on a border, and their strip
+changes color.
+
+The score behind *Probably mislabeled* is the **area under the margin** (AUM, Pleiss et
+al., 2020): the mean, over the epochs, of how much more the network believes the given
+label than its strongest alternative. A correct but hard example has a margin that
+grows as the network learns it; a wrong label has a margin that stays negative, because
+everything similar to it says otherwise.
+
+## Did it find them?
+
+```elixir
+result = TrainViz.Examples.result(tracker)
+TrainViz.Examples.stop(tracker)
+
+suspects = TrainViz.Examples.indices(result, :mislabeled)
+found = Enum.count(suspects, &(&1 in flipped))
+
+%{
+  suspects: length(suspects),
+  "suspects that were really wrong": found,
+  "wrong labels found": "#{found} of #{length(flipped)}"
+}
+```
+
+In our runs, eight or nine in ten of the suspects really were relabeled, and 28 to 32 of
+the 33 wrong labels were found (the numbers move a little with the random initial
+weights). The few
+false alarms are real points on the border between two arms; the few misses are wrong
+labels that landed near a border, where the wrong arm is not far off.
+
+```elixir
+result |> TrainViz.Examples.rows(category: :mislabeled) |> Kino.DataTable.new(name: "Suspects")
+```
+
+## Cleaning, and training again
+
+The usual next step is to look at the suspects and fix or drop them. Here we drop them
+and train again; the Compare widget above draws it next to the training on the noisy
+labels.
+
+```elixir
+keep = Enum.to_list(0..(n - 1)) -- suspects
+keep = Nx.tensor(keep)
+train.(Nx.take(x, keep), Nx.take(y, keep), "suspects removed")
+:ok
+```
+
+Compare the dashed validation curves (clean data) in the Compare widget. The validation **loss** improves
+clearly, from about 0.13 to between 0.07 and 0.09 in our runs: without the wrong labels
+pulling against it, the network is more confident where it is right. The validation
+**accuracy** barely moves, both around 98–99%: this network is small, it hardly
+memorized the wrong labels (its training accuracy on the noisy labels stays around
+90–95%), and that is exactly why
+their margin stayed negative and AUM could find them.
+
+A bigger network trained for longer memorizes wrong labels (Zhang et al., 2017), and
+then they cost accuracy too. The AUM still sees them, because it averages over the whole
+training, including the epochs before the memorization: such examples land in
+*Probably mislabeled* even when they end up "right".
+
+## The other end: easy examples
+
+The *Easy* tab lists the examples learned in the first epochs and never forgotten.
+Toneva et al. (2019) found that a good part of them can be removed from the training
+set with little loss: the network does not need to see them again to keep them right.
+`TrainViz.Examples.indices(result, :easy)` gives their rows.

@@ -1,0 +1,177 @@
+defmodule TrainViz.ExamplesTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.Examples
+
+  test "observe: probability of the label, margin, prediction, confidence" do
+    probs = Nx.tensor([[0.7, 0.2, 0.1], [0.1, 0.3, 0.6]])
+    obs = Examples.observe(probs, [0, 1])
+
+    assert Enum.map(obs.p, &Float.round(&1, 4)) == [0.7, 0.3]
+    [m0, m1] = obs.margin
+    assert_in_delta m0, :math.log(0.7 / 0.2), 1.0e-5
+    assert_in_delta m1, :math.log(0.3 / 0.6), 1.0e-5
+    assert obs.predicted == [0, 2]
+    assert Enum.map(obs.confidence, &Float.round(&1, 4)) == [0.7, 0.6]
+  end
+
+  # Observations from one spec per example: a list of {predicted, margin, p, confidence},
+  # one per epoch.
+  defp observations(specs) do
+    epochs = specs |> hd() |> length()
+
+    for e <- 0..(epochs - 1) do
+      at = Enum.map(specs, &Enum.at(&1, e))
+
+      %{
+        epoch: e,
+        predicted: Enum.map(at, &elem(&1, 0)),
+        margin: Enum.map(at, &elem(&1, 1)),
+        p: Enum.map(at, &elem(&1, 2)),
+        confidence: Enum.map(at, &elem(&1, 3))
+      }
+    end
+  end
+
+  # Label 0 for every example; right = {0, +m, p, p}, wrong = {1, -m, p, 1 - p}.
+  defp right(m \\ 2.0), do: {0, m, 0.9, 0.9}
+  defp wrong(m \\ 2.0, confidence \\ 0.9), do: {1, -m, 1 - confidence, confidence}
+
+  test "analyze sorts each example into its category" do
+    specs = [
+      # easy: right from the first epoch
+      List.duplicate(right(), 10),
+      # learned: wrong (barely) for five epochs, then right
+      List.duplicate(wrong(0.2, 0.55), 5) ++ List.duplicate(right(), 5),
+      # unstable: right, wrong once, right again
+      [right(), right(), wrong(0.1, 0.52)] ++ List.duplicate(right(), 7),
+      # forgotten: right for a while, wrong (unsure) at the end
+      List.duplicate(right(), 7) ++ List.duplicate(wrong(0.1, 0.45), 3),
+      # never learned: always wrong, never sure
+      List.duplicate(wrong(0.3, 0.4), 10),
+      # mislabeled: always confidently another class
+      List.duplicate(wrong(), 10),
+      # mislabeled too: wrong for eight epochs, memorized in the last two
+      List.duplicate(wrong(), 8) ++ List.duplicate(right(1.0), 2)
+    ]
+
+    result = Examples.analyze(observations(specs), List.duplicate(0, 7), Enum.to_list(100..106))
+
+    assert Enum.map(result.examples, & &1.category) ==
+             [:easy, :learned, :unstable, :forgotten, :never_learned, :mislabeled, :mislabeled]
+
+    [easy, learned, unstable, forgotten, never, _, memorized] = result.examples
+    assert easy.learned_at == 0 and easy.forgets == 0 and easy.correctness == 1.0
+    assert learned.learned_at == 5 and learned.first_right == 5
+    assert unstable.forgets == 1 and unstable.learned_at == 3
+    assert forgotten.forgets == 1 and forgotten.right == false and forgotten.learned_at == nil
+    assert never.first_right == nil
+    assert_in_delta memorized.aum, (-2.0 * 8 + 1.0 * 2) / 10, 1.0e-9
+    assert memorized.right and memorized.learned_at == 8
+    assert easy.index == 100 and length(easy.p) == 10
+    assert result.counts.mislabeled == 2 and result.counts.easy == 1
+    assert result.epochs == Enum.to_list(0..9)
+
+    # Most suspicious first.
+    assert Examples.indices(result, :mislabeled) == [105, 106]
+    assert Examples.indices(result, [:never_learned, :forgotten]) == [104, 103]
+    rows = Examples.rows(result)
+    assert hd(rows)["index"] == 105 and hd(rows)["category"] == "mislabeled"
+    assert length(Examples.rows(result, category: :easy)) == 1
+
+    # A higher bar for "confident" turns the unsure ones into never learned.
+    strict =
+      Examples.analyze(observations(specs), List.duplicate(0, 7), Enum.to_list(0..6),
+        confident: 0.95
+      )
+
+    assert Enum.at(strict.examples, 5).category == :never_learned
+  end
+
+  test "analyze with no epochs yet" do
+    result = Examples.analyze([], [0, 1], [0, 1])
+    assert result.epochs == [] and length(result.examples) == 2
+  end
+
+  test "continuous targets are refused" do
+    assert_raise ArgumentError, ~r/class labels/, fn ->
+      Examples.labels!(Nx.tensor([0.5, 1.25, 3.5]))
+    end
+  end
+
+  test "track follows a real training" do
+    {x, _} = Nx.Random.uniform(Nx.Random.key(1), -1.0, 1.0, shape: {200, 2})
+    y = x[[.., 0]] |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+    model =
+      Axon.input("x", shape: {nil, 2})
+      |> Axon.dense(4, activation: :tanh)
+      |> Axon.dense(1, activation: :sigmoid)
+
+    tracker = Examples.track(model, x, y, samples: 50, run: "examples test")
+
+    model
+    |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.05),
+      log: 0
+    )
+    |> TrainViz.Axon.attach(run: "examples test")
+    |> Axon.Loop.run(
+      Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(y, 20)),
+      Axon.ModelState.empty(), epochs: 6)
+
+    result = Examples.result(tracker)
+    Examples.stop(tracker)
+
+    assert result.epochs == Enum.to_list(0..5)
+    assert length(result.examples) == 50
+    # Evenly spaced rows of the 200.
+    assert hd(result.examples).index == 0 and List.last(result.examples).index == 199
+    # A straight cut: most examples end up right.
+    assert Enum.count(result.examples, & &1.right) >= 40
+  end
+end
+
+defmodule TrainViz.Kino.ExamplesTest do
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  setup :configure_livebook_bridge
+
+  test "sends every example's probability each epoch, and the categories" do
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :softmax)
+    {init, _} = Axon.build(model)
+    state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+    {x, _} = Nx.Random.uniform(Nx.Random.key(3), shape: {30, 2})
+    y = Nx.iota({30}) |> Nx.remainder(3)
+
+    widget =
+      TrainViz.Kino.Examples.new(model, x, y,
+        samples: 12,
+        classes: ["a", "b", "c"],
+        features: ["left", "right"],
+        id: :examples_widget_test
+      )
+
+    data = connect(widget)
+    assert data.n == 12 and length(data.indices) == 12
+    assert data.features == ["left", "right"]
+    assert Enum.map(data.classes, & &1.name) == ["a", "b", "c"]
+    assert data.columns == [] and data.stats == nil
+
+    TrainViz.emit(%{}, %{type: :start})
+    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
+    TrainViz.emit(%{}, %{type: :epoch, epoch: 1, params: state.data})
+
+    assert_broadcast_event(widget, "update", %{columns: [first, _], stats: stats}, 2000)
+    assert first.epoch == 0 and length(first.p) == 12
+    assert stats.epochs == 2 and length(stats.category) == 12
+    assert Enum.sum(Map.values(stats.counts)) == 12
+
+    # A client that connects later gets the whole history.
+    data = connect(widget)
+    assert length(data.columns) == 2 and data.stats.epochs == 2
+
+    TrainViz.stop(:examples_widget_test)
+  end
+end

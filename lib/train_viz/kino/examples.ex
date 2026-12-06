@@ -1,0 +1,225 @@
+if Code.ensure_loaded?(Kino.JS.Live) do
+  defmodule TrainViz.Kino.Examples do
+    @moduledoc """
+    The training examples the network finds hard, live: every example of a sample is
+    followed epoch by epoch and sorted into a category (probably mislabeled, never
+    learned, forgotten, unstable, easy, learned). See `TrainViz.Examples` for what is
+    measured.
+
+        TrainViz.Kino.Examples.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
+
+    * **Data map**: each example at its mean confidence in its label (up) and how much
+      that confidence varied over the epochs (right), as in Swayamdipta et al. (2020).
+      Easy examples gather at the top left, ambiguous ones to the right, and the hard
+      ones, often mislabeled, at the bottom left.
+    * **Tabs**: one per category, with the examples listed most suspicious first and the
+      probability of each one's label epoch by epoch.
+    * Clicking an example shows its curve, the class predicted at each epoch and its
+      input values.
+
+    It needs the weights in the epoch events (the default of `TrainViz.Axon.attach/2`).
+    A new run (`:start` event) starts over, so give it `run:` when several runs train in
+    the same notebook.
+
+    Options:
+      * `:samples` — how many rows of `x` are followed (default 1000), evenly spaced;
+      * `:classes` — names for the classes, by index;
+      * `:features` — names for the input columns (shown for the selected example);
+      * `:confident`, `:easy` — see `TrainViz.Examples.analyze/4`;
+      * `:run` — only follow this run;
+      * `:id` — listener id (default `:train_viz_examples`).
+    """
+
+    use Kino.JS
+    use Kino.JS.Live
+
+    alias TrainViz.Examples
+
+    @flush 200
+    @shown_features 8
+
+    def new(model, x, y, opts \\ []) do
+      id = Keyword.get(opts, :id, :train_viz_examples)
+      TrainViz.Predict.check_input!(model, x)
+      {x, y, indices} = Examples.sample(x, y, Keyword.get(opts, :samples, 1000))
+      labels = Examples.labels!(y)
+
+      client = %{
+        n: length(labels),
+        indices: indices,
+        labels: labels,
+        classes: classes(labels, Keyword.get(opts, :classes)),
+        inputs: inputs(x),
+        features: features(x, Keyword.get(opts, :features))
+      }
+
+      widget =
+        Kino.JS.Live.new(__MODULE__, %{
+          client: client,
+          predict: TrainViz.Predict.build(model),
+          x: x,
+          labels: labels,
+          indices: indices,
+          analysis: Keyword.take(opts, [:confident, :easy])
+        })
+
+      TrainViz.listen(
+        id,
+        fn _measurements, meta ->
+          case meta do
+            %{type: :start} ->
+              Kino.JS.Live.cast(widget, :start)
+
+            %{type: :epoch, params: params} ->
+              Kino.JS.Live.cast(widget, {:epoch, Map.get(meta, :epoch), params})
+
+            _ ->
+              :ok
+          end
+        end,
+        Keyword.take(opts, [:run])
+      )
+
+      widget
+    end
+
+    defp classes(labels, names) do
+      top = Enum.max([1 | labels])
+
+      for i <- 0..top do
+        name = if names && Enum.at(names, i), do: Enum.at(names, i), else: i
+        %{id: i, name: to_string(name)}
+      end
+    end
+
+    defp inputs(x) do
+      n = Nx.axis_size(x, 0)
+      flat = Nx.reshape(x, {n, :auto})
+      width = min(Nx.axis_size(flat, 1), @shown_features)
+
+      flat[[.., 0..(width - 1)]]
+      |> Nx.to_list()
+      |> Enum.map(fn row -> Enum.map(row, &round3/1) end)
+    end
+
+    defp features(x, names) do
+      width = x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product() |> min(@shown_features)
+
+      for i <- 0..(width - 1) do
+        if names && Enum.at(names, i), do: to_string(Enum.at(names, i)), else: "x#{i + 1}"
+      end
+    end
+
+    @impl true
+    def init(opts, ctx) do
+      {:ok,
+       assign(ctx,
+         client: opts.client,
+         predict: opts.predict,
+         x: opts.x,
+         labels: opts.labels,
+         indices: opts.indices,
+         options: opts.analysis,
+         observations: [],
+         pending: [],
+         stats: nil,
+         scheduled: false,
+         error: nil
+       )}
+    end
+
+    @impl true
+    def handle_connect(ctx) do
+      columns = ctx.assigns.observations |> Enum.reverse() |> Enum.map(&column/1)
+
+      {:ok,
+       Map.merge(ctx.assigns.client, %{
+         columns: columns,
+         stats: ctx.assigns.stats,
+         error: ctx.assigns.error
+       }), ctx}
+    end
+
+    @impl true
+    def handle_cast(:start, ctx) do
+      broadcast_event(ctx, "reset", %{})
+      {:noreply, assign(ctx, observations: [], pending: [], stats: nil)}
+    end
+
+    def handle_cast({:epoch, epoch, params}, ctx) do
+      try do
+        obs =
+          params
+          |> ctx.assigns.predict.(ctx.assigns.x)
+          |> Examples.observe(ctx.assigns.labels)
+          |> Map.put(:epoch, epoch)
+
+        ctx =
+          assign(ctx,
+            observations: [obs | ctx.assigns.observations],
+            pending: [obs | ctx.assigns.pending]
+          )
+
+        {:noreply, schedule(ctx)}
+      rescue
+        e ->
+          message = Exception.message(e)
+          broadcast_event(ctx, "error", %{message: message})
+          {:noreply, assign(ctx, error: message)}
+      end
+    end
+
+    @impl true
+    def handle_info(:flush, ctx) do
+      a = ctx.assigns
+      result = Examples.analyze(Enum.reverse(a.observations), a.labels, a.indices, a.options)
+      stats = client_stats(result)
+
+      broadcast_event(ctx, "update", %{
+        columns: a.pending |> Enum.reverse() |> Enum.map(&column/1),
+        stats: stats
+      })
+
+      {:noreply, assign(ctx, pending: [], stats: stats, scheduled: false)}
+    end
+
+    defp schedule(%{assigns: %{scheduled: true}} = ctx), do: ctx
+
+    defp schedule(ctx) do
+      Process.send_after(self(), :flush, @flush)
+      assign(ctx, scheduled: true)
+    end
+
+    defp column(obs),
+      do: %{epoch: obs.epoch, p: Enum.map(obs.p, &round3/1), predicted: obs.predicted}
+
+    # Column by column, which is much smaller than a map per example.
+    defp client_stats(%{examples: examples, counts: counts, epochs: epochs}) do
+      pick = fn key, f -> Enum.map(examples, &f.(Map.fetch!(&1, key))) end
+      id = & &1
+
+      %{
+        epochs: length(epochs),
+        counts: Map.new(counts, fn {k, v} -> {Atom.to_string(k), v} end),
+        category: pick.(:category, &Atom.to_string/1),
+        aum: pick.(:aum, &round3/1),
+        forgets: pick.(:forgets, id),
+        learned_at: pick.(:learned_at, id),
+        first_right: pick.(:first_right, id),
+        right: pick.(:right, id),
+        predicted: pick.(:predicted, id),
+        confidence: pick.(:confidence, &round3/1),
+        mean: pick.(:mean, &round3/1),
+        variability: pick.(:variability, &round3/1)
+      }
+    end
+
+    defp round3(v) when is_float(v), do: Float.round(v, 3)
+    defp round3(v), do: v
+
+    @external_resource Path.join(__DIR__, "examples.js")
+    asset "main.js" do
+      File.read!(Path.join(__DIR__, "examples.js"))
+    end
+  end
+end
