@@ -22,7 +22,9 @@ defmodule TrainViz.AxonTest do
       every: 1,
       run: :test,
       hyperparams: [lr: 0.01],
-      gradients: [model: model, loss: :binary_cross_entropy, sample: {x, y}]
+      model: model,
+      loss: :binary_cross_entropy,
+      gradients: {x, y}
     )
     |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
 
@@ -32,6 +34,52 @@ defmodule TrainViz.AxonTest do
     assert meta.hyperparams == %{lr: 0.01}
     assert Map.keys(g) == Map.keys(p)
     assert Nx.shape(g["dense_0"]["kernel"]) == {2, 3}
+  end
+
+  test "validation adds validation_loss and the training metrics to epoch events" do
+    x = Nx.tensor([[0.1, 0.2], [0.5, -0.3], [-0.4, 0.8], [0.9, 0.1]])
+    y = Nx.tensor([[1.0], [0.0], [1.0], [0.0]])
+
+    model =
+      Axon.input("x", shape: {nil, 2})
+      |> Axon.dense(4, activation: :tanh)
+      |> Axon.dense(1, activation: :sigmoid)
+
+    model
+    |> Axon.Loop.trainer(:binary_cross_entropy, :adam, log: 0)
+    |> Axon.Loop.metric(:accuracy)
+    |> TrainViz.Axon.attach(
+      every: 1,
+      params: false,
+      model: model,
+      loss: :binary_cross_entropy,
+      validation: [{x[0..1], y[0..1]}, {x[2..3], y[2..3]}]
+    )
+    |> Axon.Loop.early_stop("validation_loss", patience: 50)
+    |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 3)
+
+    assert_received {:event, m, %{type: :epoch, epoch: 0, step: _} = meta}
+    refute Map.has_key?(meta, :params)
+    assert is_float(m["validation_loss"]) and m["validation_loss"] > 0
+    assert m["validation_accuracy"] in [0.0, 0.25, 0.5, 0.75, 1.0]
+    assert Map.has_key?(m, "loss")
+  end
+
+  test "custom validation metrics and missing options" do
+    assert [{"acc", _}, {"precision", _}] =
+             TrainViz.Axon.metric_fns([{"acc", fn _, _ -> 1 end}, {:precision, []}], %{})
+
+    assert [{"accuracy", _}] = TrainViz.Axon.metric_fns(:auto, %{"loss" => 0, "accuracy" => 1})
+
+    assert_raise ArgumentError, ~r/:model/, fn ->
+      TrainViz.Axon.attach(Axon.Loop.loop(fn _, s -> s end),
+        validation: {Nx.iota({2, 1}), Nx.iota({2})}
+      )
+    end
+
+    assert_raise ArgumentError, ~r/no :nope/, fn ->
+      TrainViz.Axon.metric_fns([:nope], %{})
+    end
   end
 
   test "a filtered listener ignores other runs" do

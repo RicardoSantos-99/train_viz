@@ -38,7 +38,9 @@ train = fn lr, run ->
   |> TrainViz.Axon.attach(
     every: 4,
     run: run,
-    gradients: [model: model, loss: :binary_cross_entropy, sample: sample]
+    model: model,
+    loss: :binary_cross_entropy,
+    gradients: sample
   )
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
 end

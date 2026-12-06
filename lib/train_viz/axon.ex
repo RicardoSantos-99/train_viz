@@ -5,6 +5,16 @@ if Code.ensure_loaded?(Axon) do
 
         loop |> TrainViz.Axon.attach(every: 10)
 
+    With a held-out set, every epoch also reports the validation loss and metrics, which
+    `TrainViz.Kino.curves/1` draws against the training ones:
+
+        loop
+        |> TrainViz.Axon.attach(
+          model: model,
+          loss: :binary_cross_entropy,
+          validation: {x_val, y_val}
+        )
+
     Options:
       * `:every` — emit metrics every N iterations (default 10). Never on every step.
       * `:params` — emit the parameters at the end of each epoch (default `true`).
@@ -13,11 +23,30 @@ if Code.ensure_loaded?(Axon) do
       * `:hyperparams` — map or keyword list with this run's configuration (learning rate,
         layers...), added to every event; `TrainViz.Kino.Compare` shows it in its table
         and tooltips.
-      * `:gradients` — also emit, at the end of each epoch, the loss gradients computed
-        on a fixed sample of the data. Takes `[model: m, loss: :binary_cross_entropy, sample: {x, y}]`;
-        `:loss` can be the name of an `Axon.Losses` function or a `(y, predicted) -> scalar`
-        function. Use a small sample (a few hundred rows): it is computed every epoch.
+      * `:model` and `:loss` — the model being trained and its loss, needed by
+        `:validation` and `:gradients`. `:loss` is the name of an `Axon.Losses` function
+        or a `(y, predicted) -> scalar` function.
+      * `:validation` — `{x, y}` tensors (or a list of `{x, y}` batches). At the end of
+        each epoch the model is evaluated on them (inference mode: no dropout) and the
+        epoch event gets `"validation_loss"` and one `"validation_<metric>"` per metric.
+      * `:metrics` — validation metrics: names of `Axon.Metrics` functions,
+        `{name, opts}` (e.g. `{:accuracy, sparse: true}`) or `{"label", fun}` with
+        `fun.(y, predicted)`. Default `:auto`: the training metrics that exist in
+        `Axon.Metrics`, with default options.
+      * `:gradients` — `{x, y}`: also emit, at the end of each epoch, the loss gradients
+        on this fixed sample. Use a small one (a few hundred rows): it is computed every
+        epoch. (`[model:, loss:, sample:]` is also accepted.)
+
+    The validation metrics also go into the loop state, as `Axon.Loop.validate/4` does,
+    so `Axon.Loop.early_stop("validation_loss")` or `Axon.Loop.reduce_lr_on_plateau/3`
+    attached **after** this adapter can monitor them.
+
+    Measurements of epoch events are the epoch's training metrics (Axon's running
+    averages) plus the validation ones. If you use `Axon.Loop.validate/4` instead, its
+    `validation_*` metrics show up the same way.
     """
+
+    @batch 1024
 
     def attach(%Axon.Loop{} = loop, opts \\ []) do
       every = Keyword.get(opts, :every, 10)
@@ -31,10 +60,18 @@ if Code.ensure_loaded?(Axon) do
           every: every
         )
 
-      gradients = prepare_gradients(Keyword.get(opts, :gradients))
+      gradients = prepare_gradients(opts)
+      validation = prepare_validation(opts)
 
-      if Keyword.get(opts, :params, true) do
-        Axon.Loop.handle_event(loop, :epoch_completed, &epoch(&1, gradients, run))
+      if Keyword.get(opts, :params, true) || validation || gradients do
+        extras = %{
+          gradients: gradients,
+          validation: validation,
+          params?: Keyword.get(opts, :params, true),
+          counter: counter
+        }
+
+        Axon.Loop.handle_event(loop, :epoch_completed, &epoch(&1, extras, run))
       else
         loop
       end
@@ -57,47 +94,157 @@ if Code.ensure_loaded?(Axon) do
       {:continue, state}
     end
 
-    defp epoch(state, gradients, {run, hyper}) do
+    defp epoch(state, extras, {run, hyper}) do
       meta = %{
         type: :epoch,
         epoch: state.epoch,
-        params: params(state.step_state),
+        step: :counters.get(extras.counter, 1),
         run: run,
         hyperparams: hyper
       }
 
+      meta = if extras.params?, do: Map.put(meta, :params, params(state.step_state)), else: meta
+
       meta =
-        case gradients do
+        case extras.gradients do
           nil -> meta
           fun -> Map.put(meta, :gradients, copy(fun.(state.step_state)))
         end
 
-      TrainViz.emit(TrainViz.to_numbers(state.metrics), meta)
-      {:continue, state}
+      validation = if extras.validation, do: extras.validation.(state), else: %{}
+      TrainViz.emit(Map.merge(TrainViz.to_numbers(state.metrics), validation), meta)
+
+      # Like Axon.Loop.validate/4: handlers attached after this one (early_stop,
+      # reduce_lr_on_plateau, checkpoint) can monitor "validation_loss".
+      metrics = Map.merge(state.metrics, Map.new(validation, fn {k, v} -> {k, Nx.tensor(v)} end))
+      {:continue, %{state | metrics: metrics}}
     end
 
-    # Builds a step_state -> gradients-of-the-loss-with-respect-to-the-parameters function.
-    defp prepare_gradients(nil), do: nil
+    ## Validation
 
-    defp prepare_gradients(opts) do
-      model = Keyword.fetch!(opts, :model)
-      {x, y} = Keyword.fetch!(opts, :sample)
-      loss = loss_function(Keyword.fetch!(opts, :loss))
-      {_init, predict} = Axon.build(model)
+    defp prepare_validation(opts) do
+      case Keyword.get(opts, :validation) do
+        nil ->
+          nil
 
-      fn
-        %{model_state: %Axon.ModelState{} = state} ->
-          Nx.Defn.grad(state.data, fn p -> loss.(y, predict.(%{state | data: p}, x)) end)
+        data ->
+          {model, loss} = model_and_loss!(opts, :validation)
+          {x, y} = join(data)
+          {_init, predict} = Axon.build(model)
+          metrics = Keyword.get(opts, :metrics, :auto)
 
-        _ ->
-          %{}
+          fn %{step_state: step_state, metrics: train_metrics} ->
+            pred = predict_batched(predict, model_state(step_state), x)
+
+            metric_fns(metrics, train_metrics)
+            |> Map.new(fn {label, fun} -> {"validation_" <> label, number(fun.(y, pred))} end)
+            |> Map.put("validation_loss", number(loss.(y, pred)))
+          end
       end
+    end
+
+    defp join({%Nx.Tensor{}, %Nx.Tensor{}} = data), do: data
+
+    defp join(batches) do
+      {xs, ys} = batches |> Enum.to_list() |> Enum.unzip()
+      {Nx.concatenate(xs), Nx.concatenate(ys)}
+    end
+
+    defp predict_batched(predict, state, x) do
+      if Nx.axis_size(x, 0) <= @batch do
+        predict.(state, x)
+      else
+        x
+        |> Nx.to_batched(@batch, leftover: :repeat)
+        |> Enum.map(&predict.(state, &1))
+        |> Nx.concatenate()
+        |> Nx.slice_along_axis(0, Nx.axis_size(x, 0))
+      end
+    end
+
+    @doc false
+    # [{label, fun.(y, predicted)}] for the validation metrics.
+    def metric_fns(:auto, train_metrics) do
+      for {name, _} <- train_metrics,
+          name = to_string(name),
+          name != "loss",
+          fun = axon_metric(name, []),
+          do: {name, fun}
+    end
+
+    def metric_fns(list, _) when is_list(list) do
+      Enum.map(list, fn
+        {label, fun} when is_function(fun, 2) ->
+          {to_string(label), fun}
+
+        {name, opts} when is_atom(name) and is_list(opts) ->
+          {to_string(name), axon_metric!(name, opts)}
+
+        name when is_atom(name) ->
+          {to_string(name), axon_metric!(name, [])}
+
+        other ->
+          raise ArgumentError, "invalid validation metric: #{inspect(other)}"
+      end)
+    end
+
+    defp axon_metric(name, opts) do
+      atom = String.to_existing_atom(name)
+      Code.ensure_loaded(Axon.Metrics)
+
+      if function_exported?(Axon.Metrics, atom, 3) or function_exported?(Axon.Metrics, atom, 2),
+        do: fn y, p ->
+          apply(Axon.Metrics, atom, [y, p | if(opts == [], do: [], else: [opts])])
+        end
+    rescue
+      ArgumentError -> nil
+    end
+
+    defp axon_metric!(name, opts) do
+      axon_metric(to_string(name), opts) ||
+        raise ArgumentError, "Axon.Metrics has no #{inspect(name)} metric"
+    end
+
+    defp number(%Nx.Tensor{} = t), do: t |> Nx.mean() |> Nx.to_number()
+    defp number(n), do: n
+
+    ## Gradients
+
+    # Builds a step_state -> gradients-of-the-loss-with-respect-to-the-parameters function.
+    defp prepare_gradients(opts) do
+      case Keyword.get(opts, :gradients) do
+        nil ->
+          nil
+
+        legacy when is_list(legacy) ->
+          prepare_gradients(Keyword.merge(opts, legacy ++ [gradients: legacy[:sample]]))
+
+        {x, y} ->
+          {model, loss} = model_and_loss!(opts, :gradients)
+          {_init, predict} = Axon.build(model)
+
+          fn
+            %{model_state: %Axon.ModelState{} = state} ->
+              Nx.Defn.grad(state.data, fn p -> loss.(y, predict.(%{state | data: p}, x)) end)
+
+            _ ->
+              %{}
+          end
+      end
+    end
+
+    defp model_and_loss!(opts, option) do
+      model = opts[:model] || raise ArgumentError, "#{inspect(option)} needs the :model option"
+      loss = opts[:loss] || raise ArgumentError, "#{inspect(option)} needs the :loss option"
+      {model, loss_function(loss)}
     end
 
     defp loss_function(name) when is_atom(name),
       do: fn y, predicted -> apply(Axon.Losses, name, [y, predicted, [reduction: :mean]]) end
 
     defp loss_function(fun) when is_function(fun, 2), do: fun
+
+    defp model_state(%{model_state: state}), do: state
 
     # Axon >= 0.7 keeps an %Axon.ModelState{}; older versions, a plain map.
     defp params(%{model_state: %{data: data}}), do: copy(data)

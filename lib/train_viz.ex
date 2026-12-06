@@ -6,7 +6,8 @@ defmodule TrainViz do
 
     * measurements: a map of numbers (`%{loss: 0.3, accuracy: 0.9}`), possibly empty;
     * metadata: `%{type: :step | :epoch | :generation, ...}`. Epoch events carry
-      `:params`, a nested map of tensors (layer => %{"kernel" => t, ...});
+      `:params`, a nested map of tensors (layer => %{"kernel" => t, ...}), and their
+      measurements may include `"validation_<metric>"` for the held-out set;
       generation events (see `TrainViz.Genetic`) carry `:fitness` and `:diversity`.
 
   This way the same visualizer works for a hand-written perceptron, an `Axon.Loop`
@@ -43,6 +44,20 @@ defmodule TrainViz do
 
   def __dispatch__(_event, measurements, metadata, {fun, filter}) do
     if Map.get(metadata, :run) == filter, do: fun.(measurements, metadata), else: :ok
+  end
+
+  @doc """
+  Whether `a` is better than `b` for the metric `name`: lower for losses and errors
+  (`loss`, `error`, `mse`, `mae`...), higher for everything else.
+  """
+  def better?(name, a, b) do
+    if lower_is_better?(name), do: a < b, else: a > b
+  end
+
+  @doc false
+  def lower_is_better?(name) do
+    name = to_string(name)
+    Enum.any?(["loss", "error", "mse", "mae", "rmse", "perplexity"], &String.contains?(name, &1))
   end
 
   @doc "Converts scalar tensors into Elixir numbers."

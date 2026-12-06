@@ -8,6 +8,11 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
         loop |> TrainViz.Axon.attach(run: "adam 0.01", hyperparams: [lr: 0.01])
 
+    When epoch events carry `validation_<metric>` (see the `:validation` option of
+    `TrainViz.Axon.attach/2`), the validation curve of each run is drawn dashed on the same
+    chart, in the run's color, and the table gets its last and best values
+    (`val <metric>` columns).
+
     Listens to **every** run (that is the point of the widget). Each one is identified by
     the `run:` given to `TrainViz.Axon.attach/2`; the `hyperparams:` show up in the table
     and in the tooltip.
@@ -31,10 +36,6 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       charts = Map.new(metrics, &{&1, chart(&1)})
       table = Kino.Frame.new()
 
-      columns =
-        ["run", "hyperparams", "epochs"] ++
-          Enum.flat_map(metrics, &["#{&1} (last)", "#{&1} (best)"])
-
       {:ok, state} = Kino.start_child({Agent, fn -> %{} end})
 
       TrainViz.listen(id, fn measurements, meta ->
@@ -51,11 +52,16 @@ if Code.ensure_loaded?(Kino.VegaLite) do
             end
 
           %{type: :epoch} ->
-            rows =
+            {points, rows, columns} =
               Agent.get_and_update(state, fn s ->
-                s = Map.update(s, name, fresh(hyper), &%{&1 | epochs: &1.epochs + 1})
-                {summary(s, metrics), s}
+                {points, s} = validation(s, name, hyper, measurements, meta, metrics)
+                s = Map.update!(s, name, &%{&1 | epochs: &1.epochs + 1})
+                {{points, summary(s, metrics), columns(s, metrics)}, s}
               end)
+
+            for %{metric: m} = p <- points, c = charts[m] do
+              Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
+            end
 
             # Markdown and not Kino.DataTable: replacing a JS widget every epoch (which may
             # last milliseconds) triggers a race in Livebook's channel and freezes the page.
@@ -69,7 +75,60 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       Kino.Layout.grid(Enum.map(metrics, &charts[&1]) ++ [table])
     end
 
-    defp fresh(hyper), do: %{smooth: %{}, last: %{}, best: %{}, epochs: 0, hyper: hyper}
+    defp fresh(hyper),
+      do: %{smooth: %{}, last: %{}, best: %{}, epochs: 0, hyper: hyper, step: 0}
+
+    @doc false
+    # Validation points of an epoch event (drawn at the run's current step) and the
+    # updated state. Validation values are tracked as "validation_<metric>".
+    def validation(state, name, hyper, measurements, meta, metrics) do
+      current = Map.get(state, name, fresh(hyper))
+      step = Map.get(meta, :step) || current.step
+
+      {points, current} =
+        Enum.flat_map_reduce(metrics, current, fn m, acc ->
+          key = "validation_" <> m
+
+          case Enum.find(measurements, fn {k, v} -> to_string(k) == key and is_number(v) end) do
+            nil ->
+              {[], acc}
+
+            {_, v} ->
+              acc = %{
+                acc
+                | last: Map.put(acc.last, key, v),
+                  best: Map.update(acc.best, key, v, &better(key, &1, v))
+              }
+
+              {[
+                 %{
+                   metric: m,
+                   run: name,
+                   step: step,
+                   raw: v,
+                   smooth: v,
+                   split: "validation",
+                   hyper: describe(hyper)
+                 }
+               ], acc}
+          end
+        end)
+
+      {points, Map.put(state, name, current)}
+    end
+
+    @doc false
+    def columns(state, metrics) do
+      validated = state |> Map.values() |> Enum.flat_map(&Map.keys(&1.last)) |> MapSet.new()
+
+      ["run", "hyperparams", "epochs"] ++
+        Enum.flat_map(metrics, fn m ->
+          val = "validation_" <> m
+
+          ["#{m} (last)", "#{m} (best)"] ++
+            if(val in validated, do: ["val #{m} (last)", "val #{m} (best)"], else: [])
+        end)
+    end
 
     # Updates the moving average, the last and the best value of each metric; returns the
     # points to draw.
@@ -94,11 +153,12 @@ if Code.ensure_loaded?(Kino.VegaLite) do
              step: step,
              raw: v,
              smooth: smooth,
+             split: "train",
              hyper: describe(hyper)
            }, acc}
         end)
 
-      {points, Map.put(state, name, current)}
+      {points, Map.put(state, name, %{current | step: step})}
     end
 
     defp chart(metric) do
@@ -108,23 +168,32 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         |> Vl.encode_field(:color, "run",
           type: :nominal,
           title: "run",
-          scale: [scheme: "category10"]
+          scale: [scheme: "category10"],
+          legend: [label_limit: 220]
         )
 
       Vl.new(width: 560, height: 200, title: metric)
       |> Vl.layers([
         base
+        |> Vl.transform(filter: "datum.split == 'train'")
         |> Vl.mark(:line, opacity: 0.2, stroke_width: 1)
         |> Vl.encode_field(:y, "raw", type: :quantitative, title: nil),
         base
         |> Vl.mark(:line, stroke_width: 2)
-        |> Vl.encode_field(:y, "smooth", type: :quantitative, title: metric),
+        |> Vl.encode_field(:y, "smooth", type: :quantitative, title: metric)
+        |> Vl.encode_field(:stroke_dash, "split",
+          type: :nominal,
+          title: nil,
+          scale: [domain: ["train", "validation"], range: [[1, 0], [6, 4]]]
+        )
+        |> Vl.encode_field(:detail, "split", type: :nominal),
         # Invisible, wide points just for the tooltip: the thin line is hard to hit.
         base
         |> Vl.mark(:point, size: 120, opacity: 0)
         |> Vl.encode_field(:y, "smooth", type: :quantitative)
         |> Vl.encode(:tooltip, [
           [field: "run", type: :nominal, title: "run"],
+          [field: "split", type: :nominal],
           [field: "step", type: :quantitative],
           [field: "smooth", type: :quantitative, title: "#{metric} (smoothed)", format: ".4f"],
           [field: "raw", type: :quantitative, title: metric, format: ".4f"],
@@ -134,19 +203,20 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       |> Kino.VegaLite.new()
     end
 
-    # Lower is better for losses; higher is better for everything else.
-    defp better(m, a, b) do
-      if String.contains?(m, "loss"), do: min(a, b), else: max(a, b)
-    end
+    defp better(m, a, b), do: if(TrainViz.better?(m, b, a), do: b, else: a)
 
     defp summary(state, metrics) do
       for {name, e} <- Enum.sort(state) do
         base = %{"run" => name, "hyperparams" => describe(e.hyper), "epochs" => e.epochs}
 
         Enum.reduce(metrics, base, fn m, acc ->
+          v = "validation_" <> m
+
           acc
           |> Map.put("#{m} (last)", round4(e.last[m]))
           |> Map.put("#{m} (best)", round4(e.best[m]))
+          |> Map.put("val #{m} (last)", round4(e.last[v]))
+          |> Map.put("val #{m} (best)", round4(e.best[v]))
         end)
       end
     end

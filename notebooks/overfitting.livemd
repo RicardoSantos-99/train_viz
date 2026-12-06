@@ -1,0 +1,173 @@
+# Overfitting: training vs validation
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## Data: a noisy circle
+
+The class is 1 inside a circle, but 20% of the labels are flipped on purpose. No model
+can get those right, so the best possible accuracy on new data is about 80%.
+
+We keep only **80 points** for training and set aside **300** the network never trains on:
+the validation set. Comparing both is the only way to know whether the network learned
+the circle or memorized the 80 points, noise included.
+
+```elixir
+key = Nx.Random.key(3)
+{x, key} = Nx.Random.uniform(key, -1.0, 1.0, shape: {400, 2})
+{flip, _key} = Nx.Random.uniform(key, shape: {400})
+
+inside = x |> Nx.pow(2) |> Nx.sum(axes: [1]) |> Nx.less(0.45)
+noisy = Nx.select(Nx.less(flip, 0.2), Nx.logical_not(inside), inside)
+y = noisy |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+{x_train, y_train} = {x[0..79], y[0..79]}
+{x_val, y_val} = {x[100..399], y[100..399]}
+
+data = Stream.zip(Nx.to_batched(x_train, 16), Nx.to_batched(y_train, 16))
+```
+
+## A network too big for 80 points
+
+Two layers of 32 neurons: more than a thousand weights to fit 80 points.
+
+```elixir
+big =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(32, activation: :relu)
+  |> Axon.dense(32, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+The curves now come in two parts:
+
+* **metrics by step**: the training loss and accuracy, as before;
+* **train vs validation**: one chart per metric, by epoch. The dashed rule marks the epoch
+  with the best validation value, and the label counts how many epochs it has not improved.
+
+```elixir
+TrainViz.Kino.curves(run: "big")
+```
+
+The decision map shows the training points. Watch the boundary bend to catch the
+flipped points, which is exactly what it should *not* do.
+
+```elixir
+TrainViz.Kino.Decision.new(big, x_train, y_train, inputs: ["x1", "x2"], classes: ["outside", "inside"], run: "big")
+```
+
+## Training
+
+`validation: {x_val, y_val}` makes the adapter evaluate the network on the held-out set at
+the end of every epoch. It needs the `model:` and the `loss:`; the validation metrics are
+the same as the training ones (`accuracy` here).
+
+```elixir
+big
+|> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
+|> Axon.Loop.metric(:accuracy)
+|> TrainViz.Axon.attach(
+  every: 5,
+  run: "big",
+  model: big,
+  loss: :binary_cross_entropy,
+  validation: {x_val, y_val}
+)
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 150)
+
+:ok
+```
+
+What usually happens (the initial weights are random, so the numbers change a little):
+
+* the **training** loss keeps falling until the end and the accuracy goes above 90%,
+  more than the 80% the noise allows: a sign of memorization;
+* the **validation** loss falls for a few dozen epochs and then rises steadily, ending
+  well above where it started; the validation accuracy stops at about 65–75%;
+* the dashed rule stays early, around epoch 15–40, and the counter keeps growing: every
+  epoch after it only made the network worse on new data.
+
+## Comparing remedies
+
+The same data with three networks:
+
+* **big again**: the one above, trained from scratch;
+* **big + dropout**: the same network turning off 30% of the neurons at random on each
+  step, which makes memorizing harder (validation runs without dropout);
+* **small**: 4 neurons, too few to memorize, maybe too few to learn the circle.
+
+In the comparison, the solid line is training and the dashed one is validation, in the
+color of each run. The table also gets the last and best validation values.
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+```
+
+```elixir
+dropout =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(32, activation: :relu)
+  |> Axon.dropout(rate: 0.3)
+  |> Axon.dense(32, activation: :relu)
+  |> Axon.dropout(rate: 0.3)
+  |> Axon.dense(1, activation: :sigmoid)
+
+small =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(4, activation: :tanh)
+  |> Axon.dense(1, activation: :sigmoid)
+
+for {name, model} <- [{"big again", big}, {"big + dropout", dropout}, {"small", small}] do
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(
+    every: 5,
+    run: name,
+    params: false,
+    model: model,
+    loss: :binary_cross_entropy,
+    validation: {x_val, y_val}
+  )
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 150)
+
+  :ok
+end
+```
+
+Usually:
+
+* **big again**: the largest gap between the solid and the dashed loss;
+* **big + dropout**: the training loss falls more slowly and the validation loss rises
+  much less; the best validation accuracy is about the same, but it holds for longer;
+* **small**: the smallest gap, the two lines stay close. It overfits less, but it is also
+  slower to learn the circle and stops lower: the opposite problem, *underfitting*.
+
+## Stopping at the right time
+
+Since the validation metrics also go into the loop state, Axon's own handlers can use
+them. `early_stop` ends the training when `validation_loss` has not improved for
+`patience` epochs. It has to come **after** `TrainViz.Axon.attach`.
+
+```elixir
+TrainViz.Kino.curves(id: :early_stop_curves, run: "early stop")
+```
+
+```elixir
+big
+|> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
+|> Axon.Loop.metric(:accuracy)
+|> TrainViz.Axon.attach(every: 5, run: "early stop", model: big, loss: :binary_cross_entropy, validation: {x_val, y_val})
+|> Axon.Loop.early_stop("validation_loss", patience: 15)
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 150)
+
+:ok
+```
+
+The training stops about 15 epochs after the dashed rule, instead of going to 150. (It
+also shows up in the comparison above, which listens to every run.)

@@ -21,4 +21,39 @@ defmodule TrainViz.Kino.CompareTest do
 
     TrainViz.stop(:test_compare)
   end
+
+  test "validation values become dashed points at the run's step and new columns" do
+    state = %{}
+
+    {[p], state} =
+      Compare.validation(
+        state,
+        "a",
+        %{},
+        %{"validation_loss" => 0.5, "loss" => 0.4},
+        %{step: 30},
+        ["loss", "accuracy"]
+      )
+
+    assert %{metric: "loss", step: 30, split: "validation", raw: 0.5} = p
+
+    {[], state} = Compare.validation(state, "a", %{}, %{}, %{}, ["loss"])
+    {_, state} = Compare.validation(state, "a", %{}, %{"validation_loss" => 0.7}, %{}, ["loss"])
+
+    assert state["a"].best["validation_loss"] == 0.5
+    assert state["a"].last["validation_loss"] == 0.7
+
+    assert Compare.columns(state, ["loss", "accuracy"]) ==
+             [
+               "run",
+               "hyperparams",
+               "epochs",
+               "loss (last)",
+               "loss (best)",
+               "val loss (last)",
+               "val loss (best)",
+               "accuracy (last)",
+               "accuracy (best)"
+             ]
+  end
 end

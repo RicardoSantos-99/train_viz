@@ -8,8 +8,11 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 
 ## What is there
 
-* `TrainViz.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N steps.
-* `TrainViz.Kino.curves/1`: live metric curves.
+* `TrainViz.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N
+  steps. With `validation: {x, y}` it also evaluates a held-out set every epoch; the
+  `validation_*` metrics go into the loop state too, so `Axon.Loop.early_stop/3` can use them.
+* `TrainViz.Kino.curves/1`: live metric curves by step and, with validation, train ×
+  validation by epoch with the best epoch marked (overfitting at a glance).
 * `TrainViz.Kino.boundary/3`: decision boundary of a linear classifier in 2D.
 * `TrainViz.Kino.Graph`: the network as a graph, built from the Axon model: weights,
   activations for one input, per-neuron heatmaps, named inputs and outputs, epoch
@@ -22,7 +25,8 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 * `TrainViz.Kino.Confusion`: confusion matrix every epoch, with precision, recall and F1
   per class; click a cell to see its examples, most confident errors first.
 * `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
-  TensorBoard-style smoothing and a table with the last and best value of each metric.
+  TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
+  last and best value of each metric.
 * `TrainViz.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`
   emits the population's fitness and the best individual's weights, so every widget
   works; `size/1`, `to_params/2` and `predict/3` treat a genome as a network's weights.
@@ -65,6 +69,8 @@ model
   map, confusion matrix and a comparison of play styles.
 * `notebooks/diagnostics.livemd`: healthy training × a learning rate that is too high,
   with histograms.
+* `notebooks/overfitting.livemd`: a network memorizing noisy data: train × validation,
+  dropout and a small network compared, and early stopping.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
   configurations.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients
