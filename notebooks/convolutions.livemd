@@ -99,7 +99,8 @@ The examples of the training set the network finds hard:
 TrainViz.Kino.Examples.new(model, x, y, samples: 1000, classes: digits)
 ```
 
-And how three layers arrange the test digits (hover a point to see its digit):
+And how three layers arrange the test digits (hover a point to see its digit, click it
+to pick it in the other widgets):
 
 ```elixir
 TrainViz.Kino.Embeddings.new(model, x_test, y_test,
@@ -225,6 +226,17 @@ gradient view, which covers the whole image.
 Drag the slider to *start*: the untrained network gives about 10% to every digit and
 its map is speckled over the stroke. After the first epoch it is already confident,
 and the map has settled on the strokes.
+
+**Linked.** The confusion matrix, the embeddings and the attributions were all given
+`x_test`, so they are linked (`TrainViz.Selection`): a digit picked in one is picked in
+the others. Open an off-diagonal cell of the confusion matrix, say the 9s read as 7s,
+and click one of its digits: *Why this prediction* adds it to its row of digits and
+shows which pixels made it a 7, and the embeddings circle its point, or say that it is
+not among the 500 they project. The other way round, click a point in the embeddings
+whose color does not match its neighbors': the confusion matrix opens the cell that
+digit falls in, with the digit outlined, and the attributions explain it. The hard examples are not linked here: they follow the
+training digits, not `x_test`; given the same tensor, they would open the digit picked,
+in its category's tab.
 
 ## What to try
 

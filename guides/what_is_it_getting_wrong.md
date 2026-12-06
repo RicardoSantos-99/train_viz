@@ -45,6 +45,25 @@ The usual next step is to look at the suspects, fix or drop them, and train agai
 The [confusion matrix](generalizing.md) says which classes are mixed up, and shows the
 examples of each cell.
 
+## One example in every widget
+
+Give the widgets the same tensor and they are linked (`TrainViz.Selection`): an example
+picked in one is picked in the others.
+
+```elixir
+TrainViz.Kino.Confusion.new(model, x_test, y_test, classes: digits)
+TrainViz.Kino.Embeddings.new(model, x_test, y_test, classes: digits)
+TrainViz.Kino.Examples.new(model, x_test, y_test, classes: digits)
+TrainViz.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
+```
+
+Click an error in a confusion cell: Attribution explains it (adding it to its examples
+when it was not one), Embeddings circles its point, Examples opens it in its category.
+Clicking a point of the embeddings or a row of the hard examples works the same way.
+Each widget samples its own rows; an example travels as its row in `x`, and a widget
+that did not sample it says so. Widgets on different tensors are not linked; `link:
+:name` links them anyway, `link: false` keeps one apart.
+
 ## What it produces
 
 For a model that writes, answers or draws, look at its output, epoch after epoch:

@@ -35,6 +35,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:classes` — names for the classes, by index;
       * `:image` — show the hovered example as a picture: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `TrainViz.Image`);
+      * `:link` — see `TrainViz.Selection`: clicking a point (in 2D) picks its example in
+        the other widgets on the same data, and an example picked in them is circled
+        here;
       * `:run` — only follow this run;
       * `:id` — listener id (default `:train_viz_embeddings`).
     """
@@ -49,7 +52,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       id = Keyword.get(opts, :id, :train_viz_embeddings)
       TrainViz.Predict.check_input!(model, x)
-      {x, y} = evenly(x, y, Keyword.get(opts, :samples, 500))
+      link = TrainViz.Selection.link(x, opts)
+      {x, y, indices} = evenly(x, y, Keyword.get(opts, :samples, 500))
 
       layers =
         case Keyword.get(opts, :layers) do
@@ -76,6 +80,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         inputs: inputs(x),
         input_width: x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product(),
         n: Nx.axis_size(x, 0),
+        indices: indices,
+        linked: link != nil,
         images: TrainViz.Image.option(x, opts[:image]),
         max: History.budget(Nx.axis_size(x, 0) * 5 * length(layers))
       }
@@ -87,7 +93,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           labels: labels,
           x: x,
           max: client.max,
-          methods: methods
+          methods: methods,
+          link: link
         })
 
       TrainViz.listen(
@@ -122,15 +129,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       [:pca | Enum.filter(@neighbor, &(&1 in list))]
     end
 
-    # Evenly spaced rows, so data sorted by class still shows every class.
+    # Evenly spaced rows, so data sorted by class still shows every class; with their
+    # rows in `x`.
     defp evenly(x, y, samples) do
       n = Nx.axis_size(x, 0)
 
       if n <= samples do
-        {x, y}
+        {x, y, Enum.to_list(0..(n - 1))}
       else
-        idx = Nx.tensor(for i <- 0..(samples - 1), do: round(i * (n - 1) / (samples - 1)))
-        {Nx.take(x, idx), Nx.take(y, idx)}
+        idx = for i <- 0..(samples - 1), do: round(i * (n - 1) / max(samples - 1, 1))
+        t = Nx.tensor(idx)
+        {Nx.take(x, t), Nx.take(y, t), idx}
       end
     end
 
@@ -162,12 +171,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def init(opts, ctx) do
+      TrainViz.Selection.subscribe(opts.link)
+
       {:ok,
        assign(ctx,
          client: opts.client,
          activations: opts.activations,
          labels: opts.labels,
          x: opts.x,
+         link: opts.link,
          max: opts.max,
          frames: %{},
          previous: nil,
@@ -199,6 +211,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         frames: history(ctx, method, layer)
       })
 
+      {:noreply, ctx}
+    end
+
+    def handle_event("select", %{"row" => row}, ctx) do
+      TrainViz.Selection.publish(ctx.assigns.link, row)
       {:noreply, ctx}
     end
 
@@ -258,6 +275,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
              else: ctx
            )}
       end
+    end
+
+    def handle_info({:train_viz_select, row}, ctx) do
+      broadcast_event(ctx, "select", %{row: row})
+      {:noreply, ctx}
     end
 
     def handle_info(_message, ctx), do: {:noreply, ctx}

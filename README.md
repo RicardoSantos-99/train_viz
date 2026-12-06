@@ -101,6 +101,12 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   rollout; any map large with its tokens, as a matrix or as lines. From weights you have
   (a Bumblebee output, with `TrainViz.Attention.tokens/2` for the labels) or live while
   training, with an epoch slider.
+* Linked widgets (`TrainViz.Selection`): Embeddings, Confusion, Examples and
+  Attribution given the same data follow each other. Click a point, an example of a
+  confusion cell or a row of the hard examples, and the others pick the same row:
+  Examples opens it, Confusion outlines it in its cell, Embeddings circles it and
+  Attribution explains it (adding it to its examples if needed). `link:` names a group
+  or turns it off.
 * Inputs as images (`TrainViz.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
   channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
   (`image: {h, w}` for flat rows), with no dependency.

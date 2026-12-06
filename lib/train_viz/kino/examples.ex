@@ -29,6 +29,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         `{n, h, w, c}` (or channels first), `{h, w}` for flat rows, `false` for none (see
         `TrainViz.Image`);
       * `:confident`, `:easy` — see `TrainViz.Examples.analyze/4`;
+      * `:link` — see `TrainViz.Selection`: clicking an example picks it in the other
+        widgets on the same data, and an example picked in them opens here;
       * `:run` — only follow this run;
       * `:id` — listener id (default `:train_viz_examples`).
     """
@@ -44,6 +46,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       id = Keyword.get(opts, :id, :train_viz_examples)
       TrainViz.Predict.check_input!(model, x)
+      link = TrainViz.Selection.link(x, opts)
       {x, y, indices} = Examples.sample(x, y, Keyword.get(opts, :samples, 1000))
       labels = Examples.labels!(y)
 
@@ -54,7 +57,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         classes: classes(labels, Keyword.get(opts, :classes)),
         inputs: inputs(x),
         features: features(x, Keyword.get(opts, :features)),
-        images: TrainViz.Image.option(x, opts[:image])
+        images: TrainViz.Image.option(x, opts[:image]),
+        linked: link != nil
       }
 
       widget =
@@ -64,6 +68,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           x: x,
           labels: labels,
           indices: indices,
+          link: link,
           analysis: Keyword.take(opts, [:confident, :easy])
         })
 
@@ -116,6 +121,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def init(opts, ctx) do
+      TrainViz.Selection.subscribe(opts.link)
+
       {:ok,
        assign(ctx,
          client: opts.client,
@@ -123,6 +130,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          x: opts.x,
          labels: opts.labels,
          indices: opts.indices,
+         link: opts.link,
          options: opts.analysis,
          observations: [],
          pending: [],
@@ -185,6 +193,19 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       })
 
       {:noreply, assign(ctx, pending: [], stats: stats, scheduled: false)}
+    end
+
+    def handle_info({:train_viz_select, row}, ctx) do
+      broadcast_event(ctx, "select", %{row: row})
+      {:noreply, ctx}
+    end
+
+    def handle_info(_msg, ctx), do: {:noreply, ctx}
+
+    @impl true
+    def handle_event("select", %{"row" => row}, ctx) do
+      TrainViz.Selection.publish(ctx.assigns.link, row)
+      {:noreply, ctx}
     end
 
     defp schedule(%{assigns: %{scheduled: true}} = ctx), do: ctx

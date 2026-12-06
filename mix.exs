@@ -38,7 +38,7 @@ defmodule TrainViz.MixProject do
       extras: Enum.map(@guides, &"guides/#{&1}.md") ++ ["ROADMAP.md"],
       groups_for_extras: [Guides: ~r{guides/}, Project: ["ROADMAP.md"]],
       groups_for_modules: [
-        Widgets: ~r/^TrainViz\.Kino/,
+        Widgets: [~r/^TrainViz\.Kino/, TrainViz.Selection],
         Training: [TrainViz.Axon, TrainViz.Control, TrainViz.Genetic, TrainViz.Topology],
         Analysis: [
           TrainViz.Attention,

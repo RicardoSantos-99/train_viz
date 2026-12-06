@@ -23,7 +23,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:inputs` — input names, for the example list (only the first 12 inputs are shown);
       * `:image` — show the examples of a cell as pictures: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `TrainViz.Image`);
-      * `:max_samples` — how many samples to use (default 2000);
+      * `:max_samples` — how many samples to use (default 2000, the first rows of `x`);
+      * `:link` — see `TrainViz.Selection`: clicking an example picks it in the other
+        widgets on the same data, and an example picked in them is highlighted here;
       * `:run` — only listen to the training attached with this same `run:`;
       * `:id` — listener id (default `:train_viz_confusion`).
     """
@@ -39,6 +41,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       TrainViz.Predict.check_input!(model, x)
       id = Keyword.get(opts, :id, :train_viz_confusion)
+      link = TrainViz.Selection.link(x, opts)
       count = min(Nx.axis_size(x, 0), Keyword.get(opts, :max_samples, 2000))
       x = Nx.slice_along_axis(x, 0, count)
       labels = y |> classes() |> Nx.slice_along_axis(0, count) |> Nx.to_list()
@@ -59,10 +62,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             n_inputs: n_inputs,
             images: TrainViz.Image.option(x, opts[:image]),
             labels: labels,
+            linked: link != nil,
             max_history: TrainViz.History.budget(count * 3)
           },
           predict: TrainViz.Predict.build(model),
-          x: x
+          x: x,
+          link: link
         })
 
       TrainViz.listen(
@@ -95,8 +100,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @impl true
-    def init(%{client: client, predict: predict, x: x}, ctx) do
-      {:ok, assign(ctx, client: client, predict: predict, x: x, history: [], error: nil)}
+    def init(%{client: client, predict: predict, x: x, link: link}, ctx) do
+      TrainViz.Selection.subscribe(link)
+
+      {:ok,
+       assign(ctx, client: client, predict: predict, x: x, link: link, history: [], error: nil)}
     end
 
     @impl true
@@ -122,6 +130,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         broadcast_event(ctx, "error", message)
         {:noreply, assign(ctx, error: message)}
     end
+
+    @impl true
+    def handle_event("select", %{"row" => row}, ctx) do
+      TrainViz.Selection.publish(ctx.assigns.link, row)
+      {:noreply, ctx}
+    end
+
+    @impl true
+    def handle_info({:train_viz_select, row}, ctx) do
+      broadcast_event(ctx, "select", %{row: row})
+      {:noreply, ctx}
+    end
+
+    def handle_info(_msg, ctx), do: {:noreply, ctx}
 
     @external_resource Path.join(__DIR__, "confusion.js")
     @external_resource Path.join(__DIR__, "network.js")

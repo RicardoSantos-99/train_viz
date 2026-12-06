@@ -34,6 +34,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:steps` — points along the path for integrated gradients (default 32);
       * `:output` — `:logits` (default) or `:probabilities`, see
         `TrainViz.Attribution.explainer/2`;
+      * `:link` — see `TrainViz.Selection`: an example picked in another widget on the
+        same data (Embeddings, Confusion, Examples) is explained here, added to the
+        examples if it was not one of them;
       * `:keep` — how many epochs are kept for the slider (default: as many as fit in
         about 4 million weights);
       * `:run` — only follow this run;
@@ -48,6 +51,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, opts \\ []) do
       id = Keyword.get(opts, :id, :train_viz_attribution)
       Predict.check_input!(model, x)
+      link = TrainViz.Selection.link(x, opts)
+      all = %{x: x, y: opts[:y]}
       {x, indices} = pick(x, Keyword.get(opts, :examples, 12))
       y = if y = opts[:y], do: Nx.take(y, Nx.tensor(indices))
       images = Image.option(x, opts[:image])
@@ -70,7 +75,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
         images: images,
         features: features,
-        values: if(!images, do: x |> Nx.reshape({Nx.axis_size(x, 0), :auto}) |> Nx.to_list())
+        values: if(!images, do: x |> Nx.reshape({Nx.axis_size(x, 0), :auto}) |> Nx.to_list()),
+        linked: link != nil
       }
 
       widget =
@@ -80,7 +86,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           options: Keyword.take(opts, [:baseline, :steps]),
           layout: layout,
           x: x,
-          keep: opts[:keep]
+          keep: opts[:keep],
+          link: link,
+          all: all,
+          image: opts[:image]
         })
 
       TrainViz.listen(
@@ -113,6 +122,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def init(opts, ctx) do
+      TrainViz.Selection.subscribe(opts.link)
+
       {:ok,
        assign(ctx,
          client: opts.client,
@@ -121,6 +132,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          layout: opts.layout,
          x: opts.x,
          keep: opts.keep,
+         link: opts.link,
+         all: opts.all,
+         image: opts.image,
          snapshots: [],
          key: 0
        )}
@@ -175,6 +189,58 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       end
 
       {:noreply, ctx}
+    end
+
+    def handle_event("select", %{"row" => row}, ctx) do
+      TrainViz.Selection.publish(ctx.assigns.link, row)
+      {:noreply, ctx}
+    end
+
+    # An example picked in a linked widget: explained here, added first if needed.
+    @impl true
+    def handle_info({:train_viz_select, row}, ctx) do
+      a = ctx.assigns
+      n = Nx.axis_size(a.all.x, 0)
+
+      cond do
+        i = Enum.find_index(a.client.indices, &(&1 == row)) ->
+          broadcast_event(ctx, "select", %{example: i, row: row})
+          {:noreply, ctx}
+
+        row >= 0 and row < n ->
+          {ctx, added} = add(ctx, row)
+
+          broadcast_event(ctx, "select", %{
+            example: length(a.client.indices),
+            row: row,
+            added: added
+          })
+
+          {:noreply, ctx}
+
+        true ->
+          {:noreply, ctx}
+      end
+    end
+
+    def handle_info(_msg, ctx), do: {:noreply, ctx}
+
+    defp add(ctx, row) do
+      a = ctx.assigns
+      xr = a.all.x[row..row]
+      label = if y = a.all.y, do: y[row..row] |> TrainViz.Examples.labels!() |> hd()
+      image = if a.client.images, do: xr |> Image.option(a.image) |> Map.fetch!(:data) |> hd()
+      values = if a.client.values, do: xr |> Nx.flatten() |> Nx.to_list()
+
+      client =
+        a.client
+        |> Map.update!(:indices, &(&1 ++ [row]))
+        |> Map.update!(:labels, &(&1 && &1 ++ [label]))
+        |> Map.update!(:values, &(&1 && &1 ++ [values]))
+        |> Map.update!(:images, &(&1 && %{&1 | data: &1.data ++ [image]}))
+
+      x = Nx.concatenate([a.x, xr])
+      {assign(ctx, client: client, x: x), %{label: label, image: image, values: values}}
     end
 
     defp method("gradient"), do: :gradient
