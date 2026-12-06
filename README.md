@@ -37,6 +37,10 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 * `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
   TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
   last and best value of each metric.
+* `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
+  test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
+  with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
+  is smaller). Works with any Polaris optimizer.
 * `TrainViz.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`
   emits the population's fitness and the best individual's weights, so every widget
   works; `size/1`, `to_params/2` and `predict/3` treat a genome as a network's weights.
@@ -85,6 +89,8 @@ model
   with histograms and the health panel, and a broken run stopped automatically.
 * `notebooks/overfitting.livemd`: a network memorizing noisy data: train × validation,
   dropout and a small network compared, and early stopping.
+* `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
+  checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
   configurations, saved to disk and replayed.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients

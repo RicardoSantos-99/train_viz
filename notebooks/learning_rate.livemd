@@ -1,0 +1,121 @@
+# Finding a learning rate
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The problem
+
+The learning rate is the hyperparameter that matters most and the hardest to guess: too
+small and the network barely moves, too big and it bounces around or blows up. Instead
+of trying values one by one, the **range test** (Leslie Smith, popularized by fastai's
+"LR finder") measures them all in a single short run: it trains for 100 steps while the
+learning rate grows exponentially from 10⁻⁶ to 10, and watches the loss.
+
+```elixir
+{x, _key} = Nx.Random.uniform(Nx.Random.key(7), -1.0, 1.0, shape: {1024, 2})
+y = Nx.multiply(x[[.., 0]], x[[.., 1]]) |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+
+data =
+  Enum.zip(
+    Nx.to_batched(x, 32, leftover: :discard) |> Enum.to_list(),
+    Nx.to_batched(y, 32, leftover: :discard) |> Enum.to_list()
+  )
+
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(16, activation: :tanh)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+## The range test
+
+The chart draws while the test runs. The faint line is the loss of each step; the thick
+one is a moving average. Read it from left to right:
+
+* on the left, the rate is so small that nothing happens: the loss stays flat;
+* then it starts to fall: these rates are learning;
+* the good rates are where it falls fast, before the lowest point;
+* on the right it shoots up: too big. The test stops there by itself.
+
+The suggestion (green rule) is the smaller of two common rules: the rate where the loss
+falls fastest, and the rate of the lowest loss divided by 10. The second protects
+against a loss that only drops right before exploding, which is what happens here: XOR
+needs many steps to be learned, so in 100 steps only the large rates seem to do
+anything.
+
+```elixir
+TrainViz.Kino.lr_finder(run: "adam")
+```
+
+```elixir
+result =
+  TrainViz.LRFinder.run(model, data,
+    loss: :binary_cross_entropy,
+    optimizer: :adam,
+    min: 1.0e-6,
+    max: 10.0,
+    steps: 100,
+    run: "adam"
+  )
+
+Map.take(result, [:suggestion, :steepest, :min_loss])
+```
+
+The model starts from fresh weights and the test keeps nothing: it only measures, in a
+fraction of the time of a real training.
+
+## Checking the suggestion
+
+Now we train for real with the suggested rate, ten times less and ten times more, all on
+the same chart. The suggestion should be among the fastest without being unstable.
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+```
+
+```elixir
+lr = result.suggestion
+
+for {name, rate} <- [{"suggested ÷ 10", lr / 10}, {"suggested", lr}, {"suggested × 10", lr * 10}] do
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: rate), log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(every: 8, run: name, params: false, hyperparams: [lr: Float.round(rate, 5)])
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 12)
+
+  :ok
+end
+```
+
+Usually ÷ 10 is clearly slower, and × 10 learns fast at first but is noisier and ends
+worse or at most similar. The test is a starting point, not an oracle: it is measured over a
+few batches with a rate that keeps changing, so nearby values (2× up or down) are just as
+reasonable.
+
+## Other optimizers
+
+`:optimizer` takes any name from `Polaris.Optimizers` or a function that receives the
+learning-rate schedule, to set other options:
+
+```elixir
+TrainViz.Kino.lr_finder(id: :sgd_finder, run: "sgd")
+```
+
+```elixir
+TrainViz.LRFinder.run(model, data,
+  loss: :binary_cross_entropy,
+  optimizer: &Polaris.Optimizers.sgd(learning_rate: &1, momentum: 0.9),
+  min: 1.0e-5,
+  max: 100.0,
+  run: "sgd"
+)
+|> Map.take([:suggestion])
+```
+
+SGD with momentum usually tolerates larger rates than Adam: compare where each chart
+explodes.
