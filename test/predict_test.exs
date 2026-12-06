@@ -1,0 +1,69 @@
+defmodule TrainViz.PredictTest do
+  use ExUnit.Case, async: true
+  alias TrainViz.Predict
+
+  test "a topology's sigmoid output becomes two probabilities" do
+    topo = TrainViz.Topology.new(2, [{1, :sigmoid}])
+    params = %{"dense_0" => %{"kernel" => Nx.tensor([[1.0], [-1.0]]), "bias" => Nx.tensor([0.0])}}
+    probs = Predict.build(topo).(params, Nx.tensor([[1.0, 0.0], [0.0, 1.0]]))
+
+    assert Nx.shape(probs) == {2, 2}
+    [[a, b], [c, d]] = Nx.to_list(probs)
+    assert_in_delta b, 0.7311, 1.0e-3
+    assert_in_delta a + b, 1.0, 1.0e-6
+    assert_in_delta c, 0.7311, 1.0e-3
+    assert_in_delta c + d, 1.0, 1.0e-6
+  end
+
+  test "linear scores get a softmax, probabilities stay as they are" do
+    scores = Nx.tensor([[1.0, 2.0, 3.0]])
+
+    assert scores |> Predict.probabilities() |> Nx.sum() |> Nx.to_number() |> Float.round(5) ==
+             1.0
+
+    probs = Nx.tensor([[0.2, 0.3, 0.5]])
+    assert Predict.probabilities(probs) == probs
+    # a single score from a linear output is a logit, even inside [0, 1]
+    assert [[_, p]] = Predict.probabilities(Nx.tensor([[0.0]]), :logits) |> Nx.to_list()
+    assert_in_delta p, 0.5, 1.0e-6
+    assert [[_, p]] = Predict.probabilities(Nx.tensor([[3.0]])) |> Nx.to_list()
+    assert_in_delta p, 0.9526, 1.0e-3
+    assert [[_, p]] = Predict.probabilities(Nx.tensor([[0.5]]), :probs) |> Nx.to_list()
+    assert_in_delta p, 0.5, 1.0e-6
+  end
+
+  test "works with a convolutional Axon model and checks the input shape" do
+    model =
+      Axon.input("img", shape: {nil, 6, 6, 1})
+      |> Axon.conv(2, kernel_size: 3, activation: :relu)
+      |> Axon.flatten()
+      |> Axon.dropout(rate: 0.5)
+      |> Axon.dense(3, activation: :softmax)
+
+    {init, _} = Axon.build(model)
+    params = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty()).data
+    x = Nx.iota({5, 6, 6, 1}, type: :f32) |> Nx.divide(180)
+
+    probs = Predict.build(model).(params, x)
+    assert Nx.shape(probs) == {5, 3}
+    # inference mode: no dropout, the same input gives the same output
+    assert probs == Predict.build(model).(params, x)
+
+    assert Predict.check_input!(model, x) == :ok
+    assert_raise ArgumentError, ~r/shape/, fn -> Predict.check_input!(model, Nx.iota({2, 36})) end
+  end
+
+  test "the confusion snapshot rounds probabilities and picks the class" do
+    snap = TrainViz.Kino.Confusion.snapshot(3, Nx.tensor([[0.12345, 0.87655], [0.9, 0.1]]))
+    assert snap == %{epoch: 3, pred: [1, 0], probs: [[0.123, 0.877], [0.9, 0.1]]}
+  end
+
+  test "History thins the older half and keeps the first snapshot" do
+    h = Enum.reduce(1..10, [], &TrainViz.History.push(&2, &1, 8))
+    chrono = Enum.reverse(h)
+    assert hd(chrono) == 1
+    assert List.last(chrono) == 10
+    assert length(chrono) <= 8
+    assert chrono == Enum.sort(chrono)
+  end
+end

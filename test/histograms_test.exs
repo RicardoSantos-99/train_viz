@@ -26,4 +26,69 @@ defmodule TrainViz.Kino.HistogramsTest do
       Histograms.new(model, samples: Nx.iota({3, 3}), id: :t)
     end
   end
+
+  test "summarize computes statistics on all values and samples at fixed positions" do
+    t = Nx.iota({100, 50}, type: :f32)
+    s = Histograms.summarize(t)
+
+    assert s.n == 5000
+    assert_in_delta s.mean, 2499.5, 1.0e-6
+    assert s.absmax == 4999.0
+    assert hd(s.pct) == 0.0 and List.last(s.pct) == 4999.0
+    assert length(s.sample) <= 1024
+    assert Enum.take(s.sample, 2) == [0.0, 5.0]
+    assert s.change == nil
+
+    s2 = Histograms.summarize(Nx.add(t, 1), t)
+    assert s2.change > 0 and s2.change < 1.0e-3
+    # a convolution kernel is just another tensor
+    assert %{n: 54} = Histograms.summarize(Nx.iota({3, 3, 2, 3}))
+  end
+
+  test "activations find dead and saturated neurons" do
+    topo = TrainViz.Topology.new(1, [{2, :relu}, {1, :sigmoid}])
+
+    params = %{
+      "dense_0" => %{"kernel" => Nx.tensor([[1.0, -1.0]]), "bias" => Nx.tensor([0.0, 0.0])},
+      "dense_1" => %{"kernel" => Nx.tensor([[50.0], [0.0]]), "bias" => Nx.tensor([10.0])}
+    }
+
+    [relu, sig] = Histograms.activations(topo, params, Nx.tensor([[1.0], [2.0], [3.0]]))
+    assert relu.dead == [1]
+    assert relu.units == 2
+    assert sig.saturated == [0]
+    assert {sig.lo, sig.hi} == {0.0, 1.0}
+  end
+
+  test "snapshot orders layers, pairs gradients and keeps kernels for the next change" do
+    params = %{
+      "dense_1" => dense(3, 1),
+      "dense_0" => dense(2, 3),
+      "norm" => %{"gamma" => Nx.iota({3})}
+    }
+
+    assigns = %{topology: nil, samples: nil, previous: %{}}
+    {snap, kernels} = Histograms.snapshot(4, params, params, assigns)
+
+    assert snap.epoch == 4
+    assert Enum.map(snap.layers, & &1.name) == ["dense_0", "dense_1"]
+    assert hd(snap.layers).gradients.n == 6
+    assert Map.keys(kernels) == ["dense_0", "dense_1"]
+
+    {snap, _} = Histograms.snapshot(5, params, nil, %{assigns | previous: kernels})
+    assert hd(snap.layers).weights.change == 0.0
+    assert hd(snap.layers).gradients == nil
+  end
+
+  test "a convolutional model has weights but no activations" do
+    model =
+      Axon.input("img", shape: {nil, 4, 4, 1})
+      |> Axon.conv(2, kernel_size: 2)
+      |> Axon.flatten()
+      |> Axon.dense(1)
+
+    w = Histograms.new(model, samples: Nx.iota({2, 4, 4, 1}), id: :test_hist_conv)
+    assert Process.alive?(w.pid)
+    TrainViz.stop(:test_hist_conv)
+  end
 end

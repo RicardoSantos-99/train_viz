@@ -41,6 +41,87 @@ defmodule TrainViz.Topology do
     }
   end
 
+  @doc """
+  The activations of every layer for the inputs `x` (`{samples, inputs}`), with the
+  parameters `params` (`%{"dense_0" => %{"kernel" => t, "bias" => t}, ...}`): a list
+  with one `{samples, units}` tensor per layer, the last being the output.
+  """
+  def forward(topology, params, x) do
+    topology = from(topology)
+    h = Nx.as_type(x, :f32)
+
+    topology.layers
+    |> Enum.map_reduce(h, fn %{name: name, activation: activation}, h ->
+      %{"kernel" => k} = p = Map.fetch!(params, name)
+      z = Nx.dot(h, k)
+      z = if b = p["bias"], do: Nx.add(z, b), else: z
+      a = activate(z, activation)
+      {a, a}
+    end)
+    |> elem(0)
+  end
+
+  @doc false
+  def activate(z, "linear"), do: z
+  def activate(z, "tanh"), do: Nx.tanh(z)
+  def activate(z, "sigmoid"), do: Nx.sigmoid(z)
+  def activate(z, "relu"), do: Nx.max(z, 0)
+  def activate(z, "leaky_relu"), do: Nx.select(Nx.greater(z, 0), z, Nx.multiply(z, 0.01))
+
+  def activate(z, "softmax") do
+    e = Nx.exp(Nx.subtract(z, Nx.reduce_max(z, axes: [-1], keep_axes: true)))
+    Nx.divide(e, Nx.sum(e, axes: [-1], keep_axes: true))
+  end
+
+  def activate(z, name) do
+    if Code.ensure_loaded?(Axon.Activations) do
+      apply(Axon.Activations, String.to_existing_atom(name), [z])
+    else
+      raise ArgumentError, "activation #{name} requires Axon to be installed"
+    end
+  end
+
+  @doc """
+  Like `from/1`, but returns `{:ok, topology}` or `:error` for models that are not a
+  chain of dense layers (convolutions, several inputs...).
+  """
+  def try_from(model) do
+    {:ok, from(model)}
+  rescue
+    ArgumentError -> :error
+  end
+
+  @doc """
+  The layers of `params` that have a `"kernel"` (dense, convolution...), as
+  `[{name, %{"kernel" => t, ...}}]`, in the given `order` of names or, without one, in
+  natural order (`dense_2` before `dense_10`).
+  """
+  def kernel_layers(params, order \\ nil) do
+    layers = for {name, %{"kernel" => %Nx.Tensor{}} = p} <- params, do: {to_string(name), p}
+
+    case order do
+      nil ->
+        Enum.sort_by(layers, fn {name, _} -> natural_order(name) end)
+
+      names ->
+        by_name = Map.new(layers)
+        known = for n <- names, p = by_name[to_string(n)], do: {to_string(n), p}
+        rest = Enum.reject(layers, fn {n, _} -> n in Enum.map(names, &to_string/1) end)
+        known ++ Enum.sort_by(rest, fn {name, _} -> natural_order(name) end)
+    end
+  end
+
+  @doc false
+  def natural_order(name) do
+    Regex.split(~r/(\d+)/, to_string(name), include_captures: true, trim: true)
+    |> Enum.map(fn s ->
+      case Integer.parse(s) do
+        {n, ""} -> {0, n}
+        _ -> {1, s}
+      end
+    end)
+  end
+
   @doc "Accepts a ready topology or an Axon model."
   def from(%{input: %{units: _}, layers: [_ | _]} = topology), do: topology
 

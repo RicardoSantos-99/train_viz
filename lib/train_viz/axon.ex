@@ -41,8 +41,10 @@ if Code.ensure_loaded?(Axon) do
     so `Axon.Loop.early_stop("validation_loss")` or `Axon.Loop.reduce_lr_on_plateau/3`
     attached **after** this adapter can monitor them.
 
-    Besides `:step` and `:epoch`, the adapter emits `%{type: :start}` when the loop
-    starts and `%{type: :done, status: :completed | :halted}` when it returns.
+    Besides `:step` and `:epoch`, the adapter emits `%{type: :start, epochs: n}` when the
+    loop starts and `%{type: :done, status: :completed | :halted}` when it returns. On
+    every iteration it checks `TrainViz.Control`, so the run can be paused, resumed or
+    stopped from outside (see `TrainViz.Kino.Progress`).
 
     Measurements of epoch events are the epoch's training metrics (Axon's running
     averages) plus the validation ones. If you use `Axon.Loop.validate/4` instead, its
@@ -85,9 +87,27 @@ if Code.ensure_loaded?(Axon) do
     # halted (Axon fires no event at the end, so the output transform is wrapped).
     defp lifecycle(%Axon.Loop{output_transform: output} = loop, counter, {run, hyper}) do
       loop =
-        Axon.Loop.handle_event(loop, :started, fn state ->
-          TrainViz.emit(%{}, %{type: :start, epoch: state.epoch, run: run, hyperparams: hyper})
+        loop
+        |> Axon.Loop.handle_event(:started, fn state ->
+          TrainViz.Control.reset(run)
+
+          TrainViz.emit(%{}, %{
+            type: :start,
+            epoch: state.epoch,
+            epochs: state.max_epoch,
+            iterations: if(state.max_iteration > 0, do: state.max_iteration),
+            run: run,
+            hyperparams: hyper
+          })
+
           {:continue, state}
+        end)
+        # Stop and pause requests (TrainViz.Control, the buttons of TrainViz.Kino.Progress).
+        |> Axon.Loop.handle_event(:iteration_completed, fn state ->
+          case TrainViz.Control.check(run) do
+            :stop -> {:halt_loop, state}
+            :continue -> {:continue, state}
+          end
         end)
 
       done = fn state ->

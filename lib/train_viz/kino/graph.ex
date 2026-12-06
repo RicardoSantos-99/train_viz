@@ -50,7 +50,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS
     use Kino.JS.Live
 
-    @max_history 500
     @max_samples 1000
 
     def new(model_or_opts \\ [], opts \\ [])
@@ -165,22 +164,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       case order do
         nil ->
-          Enum.sort_by(dense, &natural_order(&1.name))
+          Enum.sort_by(dense, &TrainViz.Topology.natural_order(&1.name))
 
         names ->
           by_name = Map.new(dense, &{&1.name, &1})
           for n <- names, l = by_name[to_string(n)], do: l
       end
-    end
-
-    defp natural_order(name) do
-      Regex.split(~r/(\d+)/, name, include_captures: true, trim: true)
-      |> Enum.map(fn s ->
-        case Integer.parse(s) do
-          {n, ""} -> {0, n}
-          _ -> {1, s}
-        end
-      end)
     end
 
     @impl true
@@ -195,8 +184,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def handle_cast({:snapshot, epoch, layers}, ctx) do
       snap = %{epoch: epoch, layers: layers}
       broadcast_event(ctx, "snapshot", snap)
-      {:noreply, update(ctx, :history, &Enum.take([snap | &1], @max_history))}
+      max = TrainViz.History.budget(numbers(layers))
+      {:noreply, update(ctx, :history, &TrainViz.History.push(&1, snap, max))}
     end
+
+    defp numbers(layers),
+      do: Enum.sum(for l <- layers, do: length(List.flatten(l.kernel)) + length(l.bias || []))
 
     @external_resource Path.join(__DIR__, "graph.js")
     @external_resource Path.join(__DIR__, "network.js")

@@ -11,14 +11,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         errors, the most confident come first (they are the most interesting);
       * the epoch slider goes back in time.
 
-    Predictions are computed in the browser with each epoch's weights, over `x`.
-    To measure generalization, pass a validation set instead of the training data.
+    Works with any Axon model whose output is one probability (binary) or one score per
+    class: dense, convolutional, with dropout or normalization. Predictions are computed
+    with Nx at the end of each epoch, outside the training process, over `x`. To measure
+    generalization, pass a validation set instead of the training data.
 
     `y` can be the class index (`{n}` or `{n, 1}`) or one-hot (`{n, classes}`).
 
     Options:
       * `:classes` (or `:outputs`) — class names;
-      * `:inputs` — input names, for the example list;
+      * `:inputs` — input names, for the example list (only the first 12 inputs are shown);
       * `:max_samples` — how many samples to use (default 2000);
       * `:run` — only listen to the training attached with this same `run:`;
       * `:id` — listener id (default `:train_viz_confusion`).
@@ -27,35 +29,44 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS
     use Kino.JS.Live
 
-    @max_history 500
+    @shown_inputs 12
 
     def new(model, x, y, opts \\ []) do
-      topology = TrainViz.Topology.from(model)
-      n = topology.input.units
+      model =
+        if is_map(model) and not is_struct(model), do: TrainViz.Topology.from(model), else: model
+
+      TrainViz.Predict.check_input!(model, x)
       id = Keyword.get(opts, :id, :train_viz_confusion)
-
-      unless match?({_, ^n}, Nx.shape(x)) do
-        raise ArgumentError, "x must have shape {samples, #{n}}, got: #{inspect(Nx.shape(x))}"
-      end
-
-      order = Enum.map(topology.layers, & &1.name)
       count = min(Nx.axis_size(x, 0), Keyword.get(opts, :max_samples, 2000))
+      x = Nx.slice_along_axis(x, 0, count)
+      labels = y |> classes() |> Nx.slice_along_axis(0, count) |> Nx.to_list()
+      flat = Nx.reshape(x, {count, :auto})
+      n_inputs = Nx.axis_size(flat, 1)
+
+      shown =
+        flat
+        |> Nx.slice_along_axis(0, min(n_inputs, @shown_inputs), axis: 1)
+        |> Nx.to_list()
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
-          topology: topology,
-          classes: Keyword.get(opts, :classes, Keyword.get(opts, :outputs)),
-          inputs: Keyword.get(opts, :inputs, []),
-          samples: x |> Nx.slice_along_axis(0, count) |> Nx.to_list(),
-          labels: y |> classes() |> Nx.slice_along_axis(0, count) |> Nx.to_list()
+          client: %{
+            classes: Keyword.get(opts, :classes, Keyword.get(opts, :outputs)),
+            inputs: Keyword.get(opts, :inputs, []),
+            samples: shown,
+            n_inputs: n_inputs,
+            labels: labels,
+            max_history: TrainViz.History.budget(count * 3)
+          },
+          predict: TrainViz.Predict.build(model),
+          x: x
         })
 
       TrainViz.listen(
         id,
         fn
           _measurements, %{type: :epoch, params: params} = meta ->
-            layers = TrainViz.Kino.Graph.layers(params, order)
-            Kino.JS.Live.cast(widget, {:snapshot, Map.get(meta, :epoch), layers})
+            Kino.JS.Live.cast(widget, {:params, Map.get(meta, :epoch), params})
 
           _, _ ->
             :ok
@@ -70,19 +81,43 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def classes(%Nx.Tensor{shape: {_, k}} = y) when k > 1, do: Nx.argmax(y, axis: 1)
     def classes(%Nx.Tensor{} = y), do: y |> Nx.flatten() |> Nx.round() |> Nx.as_type(:s32)
 
-    @impl true
-    def init(opts, ctx), do: {:ok, assign(ctx, opts: opts, history: [])}
-
-    @impl true
-    def handle_connect(ctx) do
-      {:ok, %{opts: ctx.assigns.opts, history: Enum.reverse(ctx.assigns.history)}, ctx}
+    @doc false
+    # The snapshot sent to the browser: predicted class and probabilities of each sample.
+    def snapshot(epoch, probs) do
+      %{
+        epoch: epoch,
+        pred: probs |> Nx.argmax(axis: 1) |> Nx.to_list(),
+        probs: probs |> Nx.to_list() |> Enum.map(fn row -> Enum.map(row, &Float.round(&1, 3)) end)
+      }
     end
 
     @impl true
-    def handle_cast({:snapshot, epoch, layers}, ctx) do
-      snap = %{epoch: epoch, layers: layers}
+    def init(%{client: client, predict: predict, x: x}, ctx) do
+      {:ok, assign(ctx, client: client, predict: predict, x: x, history: [], error: nil)}
+    end
+
+    @impl true
+    def handle_connect(ctx) do
+      payload = %{
+        opts: ctx.assigns.client,
+        history: Enum.reverse(ctx.assigns.history),
+        error: ctx.assigns.error
+      }
+
+      {:ok, payload, ctx}
+    end
+
+    @impl true
+    def handle_cast({:params, epoch, params}, ctx) do
+      snap = snapshot(epoch, ctx.assigns.predict.(params, ctx.assigns.x))
       broadcast_event(ctx, "snapshot", snap)
-      {:noreply, update(ctx, :history, &Enum.take([snap | &1], @max_history))}
+      max = ctx.assigns.client.max_history
+      {:noreply, update(ctx, :history, &TrainViz.History.push(&1, snap, max))}
+    rescue
+      e ->
+        message = "could not predict: " <> Exception.message(e)
+        broadcast_event(ctx, "error", message)
+        {:noreply, assign(ctx, error: message)}
     end
 
     @external_resource Path.join(__DIR__, "confusion.js")

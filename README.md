@@ -22,8 +22,13 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   mouse.
 * `TrainViz.Kino.Histograms`: per-layer distributions every epoch: weights (now × start
   and percentiles over time), gradients and activations, with dead and saturated neurons.
+  Statistics are computed on the server, so it works for any size of layer, convolutions
+  included.
 * `TrainViz.Kino.Confusion`: confusion matrix every epoch, with precision, recall and F1
-  per class; click a cell to see its examples, most confident errors first.
+  per class; click a cell to see its examples, most confident errors first. Predictions
+  run on the server with Nx, so any Axon classifier works (convolutional too).
+* `TrainViz.Kino.Progress`: epoch out of total, steps per second, elapsed and remaining
+  time, latest metrics, and **Pause** / **Stop** buttons (`TrainViz.Control`).
 * `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
   TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
   last and best value of each metric.
@@ -67,7 +72,8 @@ model
 ## Notebooks
 
 * `notebooks/milestone1_perceptron.livemd`: a perceptron, curves and boundary.
-* `notebooks/network_as_graph.livemd`: XOR with the graph and heatmaps.
+* `notebooks/network_as_graph.livemd`: XOR with the graph, heatmaps and the progress
+  panel (pause and stop).
 * `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
   map, confusion matrix and a comparison of play styles.
 * `notebooks/diagnostics.livemd`: healthy training × a learning rate that is too high,

@@ -178,24 +178,7 @@ defmodule TrainViz.Genetic do
     |> elem(0)
   end
 
-  defp activate(z, "linear"), do: z
-  defp activate(z, "tanh"), do: Nx.tanh(z)
-  defp activate(z, "sigmoid"), do: Nx.sigmoid(z)
-  defp activate(z, "relu"), do: Nx.max(z, 0)
-  defp activate(z, "leaky_relu"), do: Nx.select(Nx.greater(z, 0), z, Nx.multiply(z, 0.01))
-
-  defp activate(z, "softmax") do
-    e = Nx.exp(Nx.subtract(z, Nx.reduce_max(z, axes: [-1], keep_axes: true)))
-    Nx.divide(e, Nx.sum(e, axes: [-1], keep_axes: true))
-  end
-
-  defp activate(z, name) do
-    if Code.ensure_loaded?(Axon.Activations) do
-      apply(Axon.Activations, String.to_existing_atom(name), [z])
-    else
-      raise ArgumentError, "activation #{name} requires Axon to be installed"
-    end
-  end
+  defp activate(z, name), do: Topology.activate(z, name)
 
   defp copy(%Nx.Tensor{} = t), do: Nx.backend_copy(t, Nx.BinaryBackend)
   defp copy(%{} = m), do: Map.new(m, fn {k, v} -> {k, copy(v)} end)

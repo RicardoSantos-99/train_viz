@@ -72,6 +72,15 @@ TrainViz.Kino.curves()
 
 ## Training
 
+The progress panel shows the epoch, the speed, the time left and the latest metrics.
+**Pause** holds the training where it is, so you can look at the graph calmly (the
+widgets keep working); **Stop** ends it at the next step, and `Axon.Loop.run` returns the
+weights it had reached.
+
+```elixir
+TrainViz.Kino.Progress.new()
+```
+
 ```elixir
 # Just for the demo: without the pause, training ends before there is anything to see.
 slow_down = fn loop ->

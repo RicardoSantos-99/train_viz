@@ -34,8 +34,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS
     use Kino.JS.Live
 
-    @max_history 500
-
     def new(model, x, y, opts \\ []) do
       topology = TrainViz.Topology.from(model)
       n = topology.input.units
@@ -101,8 +99,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def handle_cast({:snapshot, epoch, layers}, ctx) do
       snap = %{epoch: epoch, layers: layers}
       broadcast_event(ctx, "snapshot", snap)
-      {:noreply, update(ctx, :history, &Enum.take([snap | &1], @max_history))}
+      max = TrainViz.History.budget(numbers(layers))
+      {:noreply, update(ctx, :history, &TrainViz.History.push(&1, snap, max))}
     end
+
+    defp numbers(layers),
+      do: Enum.sum(for l <- layers, do: length(List.flatten(l.kernel)) + length(l.bias || []))
 
     @external_resource Path.join(__DIR__, "decision.js")
     @external_resource Path.join(__DIR__, "network.js")
