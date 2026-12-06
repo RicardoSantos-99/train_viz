@@ -1,0 +1,160 @@
+# Optimizers, racing
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The idea
+
+A network's loss has thousands of dimensions, so the way an optimizer moves through it
+cannot be watched directly. A function of two variables can be: `f(x, y)` is a surface,
+the optimizer is a ball, and its path shows what it does with the shape of the ground.
+
+The optimizers here are Polaris's, the same that train Axon models, and the gradients
+come from `Nx.Defn`, as in a real training. Each one starts from the same point:
+
+* **SGD** steps straight down the slope: `p ← p − lr · ∇f`;
+* **Momentum** keeps a velocity, the sum of the past gradients (each one weighing 0.9 of
+  the previous), and steps along it: it speeds up on long slopes and smooths zigzags;
+* **Nesterov** is momentum that measures the gradient where the velocity is about to take
+  it, so it brakes before it overshoots;
+* **RMSprop** divides each coordinate's step by the recent size of its gradient: steep
+  directions get small steps, flat ones big steps;
+* **Adam** is both: momentum, and steps scaled per coordinate.
+
+## Rosenbrock: the curved valley
+
+A long valley shaped like a banana: falling into it is easy, but its floor slopes very
+gently toward the minimum at (1, 1), and its walls are steep. The colors are on a log
+scale (the walls go up to thousands, the floor is near zero).
+
+The race plays by itself; ▶ plays it again and the slider goes to any step. Click the map
+to start everyone from another point, or move a learning-rate slider: the race runs
+again. The buttons switch the function.
+
+```elixir
+TrainViz.Kino.Race.new(
+  :rosenbrock,
+  [sgd: 1.0e-3, momentum: 1.0e-3, nesterov: 1.0e-3, rmsprop: 0.01, adam: 0.05],
+  steps: 1000
+)
+```
+
+What happens, with these learning rates:
+
+* everyone reaches the valley within a few dozen steps; the race is along its floor;
+* **Nesterov** wins easily, around step 235; **momentum** gets there around step 750,
+  overshooting and swinging along the floor; **Adam** just before the end;
+* **SGD** has crawled only a short way along the floor after 1000 steps: on the floor the
+  slope is tiny, and so is its step;
+* **RMSprop** bounces from wall to wall: its steps do not shrink with the gradient, so
+  with a constant learning rate it never settles.
+
+Now double the learning rates of SGD and momentum (slider to 0.002). SGD then reaches
+the minimum, around step 500. Momentum **diverges** within a few steps: its velocity
+adds up about ten steps' worth of gradient (1 / (1 − 0.9)), so the same learning rate
+is ten times stronger, and against the steep walls that flings it off the map. A
+learning rate that is fine for one optimizer can be far too big for another.
+
+## Rastrigin: a field of local minima
+
+A bowl covered in bumps, with a local minimum in every dip; the global minimum is at
+(0, 0).
+
+```elixir
+TrainViz.Kino.Race.new(:rastrigin, sgd: 0.002, momentum: 0.002, rmsprop: 0.05, adam: 0.1)
+```
+
+Everyone stops in the first dip, around (4, 3), with `f ≈ 25`; RMSprop keeps bouncing
+inside it. A gradient only knows the ground under the ball, and here every direction
+goes up.
+
+Raise Adam's learning rate to about 0.8: it jumps out of the dip and lands in another,
+at (5, 2), which is *worse* (`f ≈ 29`). A large learning rate is a way out of a
+minimum, not a way to the best one. Networks escape bad minima mostly because their
+landscapes have few of them in high dimension (most critical points are saddles), not
+because of the optimizer.
+
+## The saddle: barely moving at first
+
+`x² + y⁴/4 − y²/2`: a pass between two valleys, at (0, 0), with the minima at (0, ±1).
+The start is almost on the ridge, 0.001 away from it.
+
+```elixir
+TrainViz.Kino.Race.new(:saddle, sgd: 0.01, momentum: 0.01, rmsprop: 0.01, adam: 0.01)
+```
+
+**SGD** and **momentum** slide along the ridge down to the pass. There the gradient along
+`y` is tiny (it grows with the distance from the ridge), and SGD steps in proportion to
+it: at the end it has only begun to leave the pass. Momentum builds up speed along `y`
+and gets out around step 120.
+
+**RMSprop** and **Adam** never go to the pass. They divide each coordinate's step by the
+size of its own gradient, so the tiny gradient along `y` gets a step as large as the one
+along `x`: they head diagonally for the minimum from the first step (RMSprop arrives
+around step 190, Adam around step 340, slowed by its smaller steps near the end).
+
+This is the picture behind the plateaus of real training curves: long stretches where
+the loss barely moves, then a drop. In high dimension those plateaus are usually saddles.
+
+## Himmelblau: which minimum
+
+Four minima, all with `f = 0`. The start is near the middle.
+
+```elixir
+TrainViz.Kino.Race.new(:himmelblau, sgd: 0.01, momentum: 0.01, rmsprop: 0.05, adam: 0.1)
+```
+
+SGD and momentum go to the bottom left minimum, (−3.78, −3.28); RMSprop and Adam to the
+top left one, (−2.81, 3.13). Same start, same function, different answers: the rule of
+the optimizer, not only the ground, decides where training ends. Click around the map:
+each minimum has its region of starts, and the regions are not the same for each
+optimizer.
+
+## Your own function
+
+Any function of two tensors written with Nx works. A narrow bowl: twenty times steeper
+along `y` than along `x`, like a network whose weights have very different scales.
+
+```elixir
+narrow =
+  TrainViz.Race.function(
+    fn x, y -> Nx.add(Nx.pow(x, 2), Nx.multiply(20, Nx.pow(y, 2))) end,
+    x: {-2, 2},
+    y: {-2, 2},
+    minima: [{0, 0}],
+    start: {-1.8, 0.8},
+    name: "narrow bowl"
+  )
+
+TrainViz.Kino.Race.new(narrow, [sgd: 0.045, momentum: 0.01, adam: 0.05], steps: 150)
+```
+
+SGD, at a learning rate just under the one where it diverges along `y` (0.05), zigzags
+across the bowl: each step overshoots the steep direction. Momentum swings wide, back
+and forth. Adam scales each coordinate by its own gradient and curves smoothly into
+the minimum. This is what "adaptive" means in adaptive optimizers.
+
+SGD still arrives first here, because a bowl is the easy case: the zigzag dies out. Make
+the bowl narrower (`100` instead of `20`) and SGD's learning rate has to drop below 0.01
+to stay stable, which makes it crawl along `x` (it no longer arrives in 150 steps); Adam
+arrives at the same step as before, and momentum, whose velocity along `x` keeps
+growing while the swings along `y` cancel out, arrives even sooner.
+
+## Without the widget
+
+`TrainViz.Race.run/3` gives the same race as data.
+
+```elixir
+race = TrainViz.Race.run(:rosenbrock, [sgd: 1.0e-3, nesterov: 1.0e-3], steps: 1000)
+
+for r <- race.runs, do: {r.name, r.status, r.at, r.final}
+```
+
+The same behaviors show up on a real network in the loss landscape notebook: SGD,
+momentum and Adam from the same initial weights, on a slice of a loss with a hundred
+dimensions.

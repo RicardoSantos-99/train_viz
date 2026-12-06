@@ -54,6 +54,12 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   widget draws each trial as it runs, colored by rank: in 3D (one hyperparameter per
   axis), as parallel coordinates or as one slice per hyperparameter, with the trials
   table, a rough importance of each hyperparameter, and each trial's curve on click.
+* `TrainViz.Race.run/3` and `TrainViz.Kino.Race`: an optimizer race on a 2D function
+  (Rosenbrock, Himmelblau, Rastrigin, Beale, a saddle, or your own), with Polaris's
+  optimizers and `Nx.Defn` gradients. Each run is judged: reached a minimum (and when),
+  stuck in a local minimum or at a saddle, diverged, or still moving. The widget animates
+  the balls on a map or in 3D; click to move the start, slide each learning rate, switch
+  the function.
 * `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
@@ -113,6 +119,9 @@ model
 * `notebooks/hyperparameter_search.livemd`: 30 trials of learning rate, width and
   weight decay on the spirals, half of them stopped early; the good region in 3D, and the
   best configuration against a default.
+* `notebooks/optimizers.livemd`: SGD, momentum, Nesterov, RMSprop and Adam racing on
+  Rosenbrock's valley, Rastrigin's local minima, a saddle, Himmelblau's four minima and a
+  narrow bowl.
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate

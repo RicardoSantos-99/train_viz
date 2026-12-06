@@ -370,12 +370,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @external_resource Path.join(__DIR__, "landscape.js")
     @external_resource Path.join(__DIR__, "scene3d.js")
+    @external_resource Path.join(__DIR__, "contour.js")
     asset "main.js" do
       File.read!(Path.join(__DIR__, "landscape.js"))
     end
 
     asset "scene3d.js" do
       File.read!(Path.join(__DIR__, "scene3d.js"))
+    end
+
+    asset "contour.js" do
+      File.read!(Path.join(__DIR__, "contour.js"))
     end
   end
 end
