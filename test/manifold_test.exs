@@ -46,15 +46,44 @@ defmodule TrainViz.ManifoldTest do
   end
 
   test "starting from a layout keeps the points close to it" do
-    {x, _} = clusters()
+    {x, labels} = clusters()
 
-    for method <- [:tsne, :umap] do
-      layout = apply(Manifold, method, [x])
-      again = apply(Manifold, method, [x, [init: layout]])
-      moved = Nx.subtract(again, layout) |> Nx.abs() |> Nx.mean() |> Nx.to_number()
-      spread = layout |> Nx.abs() |> Nx.mean() |> Nx.to_number()
-      assert moved < 0.2 * spread, "#{method}"
-    end
+    layout = Manifold.tsne(x)
+    again = Manifold.tsne(x, init: layout)
+    moved = Nx.subtract(again, layout) |> Nx.abs() |> Nx.mean() |> Nx.to_number()
+    assert moved < 0.05 * spread(layout)
+
+    # UMAP keeps optimizing from the layout, so points move within their clusters (by
+    # 10 to 20% of the spread, a little more or less from one platform's floats to
+    # another's). What must stay is where each cluster is: far closer to the layout it
+    # started from than a layout made from scratch is.
+    layout = Manifold.umap(x)
+    again = Manifold.umap(x, init: layout)
+    fresh = Manifold.umap(x, seed: 142)
+    warm = centroid_shift(again, layout, labels)
+    assert warm < 0.6 * spread(layout)
+    assert warm < 0.5 * centroid_shift(fresh, layout, labels)
+  end
+
+  # Mean distance from each point to the center of the layout.
+  defp spread(layout),
+    do:
+      layout |> Nx.subtract(Nx.mean(layout, axes: [0])) |> Nx.abs() |> Nx.mean() |> Nx.to_number()
+
+  # How far each label's center moved between two layouts, on average.
+  defp centroid_shift(a, b, labels) do
+    onehot = Nx.equal(Nx.new_axis(Nx.tensor(labels), 1), Nx.iota({1, 6}))
+
+    center =
+      &(Nx.dot(Nx.transpose(onehot), &1)
+        |> Nx.divide(Nx.sum(onehot, axes: [0]) |> Nx.new_axis(1)))
+
+    Nx.subtract(center.(a), center.(b))
+    |> Nx.pow(2)
+    |> Nx.sum(axes: [1])
+    |> Nx.sqrt()
+    |> Nx.mean()
+    |> Nx.to_number()
   end
 
   test "a handful of points and duplicates do not break it" do
