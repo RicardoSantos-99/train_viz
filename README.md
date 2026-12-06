@@ -27,6 +27,11 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 * `TrainViz.Kino.Confusion`: confusion matrix every epoch, with precision, recall and F1
   per class; click a cell to see its examples, most confident errors first. Predictions
   run on the server with Nx, so any Axon classifier works (convolutional too).
+* `TrainViz.Kino.Health`: a panel of training problems as they appear (NaN, divergence,
+  spikes, noisy loss, plateau, overfitting, exploding/vanishing gradients, dead ReLUs,
+  updates too big, frozen layers), each with when it started and what to try; `halt_on:`
+  stops the run on the chosen ones. The rules live in `TrainViz.Health`, usable outside
+  Livebook.
 * `TrainViz.Kino.Progress`: epoch out of total, steps per second, elapsed and remaining
   time, latest metrics, and **Pause** / **Stop** buttons (`TrainViz.Control`).
 * `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
@@ -77,7 +82,7 @@ model
 * `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
   map, confusion matrix and a comparison of play styles.
 * `notebooks/diagnostics.livemd`: healthy training × a learning rate that is too high,
-  with histograms.
+  with histograms and the health panel, and a broken run stopped automatically.
 * `notebooks/overfitting.livemd`: a network memorizing noisy data: train × validation,
   dropout and a small network compared, and early stopping.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate

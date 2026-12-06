@@ -17,7 +17,8 @@ if Code.ensure_loaded?(Axon) do
 
     Options:
       * `:every` — emit metrics every N iterations (default 10). Never on every step.
-      * `:params` — emit the parameters at the end of each epoch (default `true`).
+      * `:params` — include the parameters in the epoch events (default `true`; `false`
+        keeps only the metrics, for widgets that do not need the weights).
       * `:run` — name of this training run, added to every event; widgets created with
         the same `run:` only listen to this run.
       * `:hyperparams` — map or keyword list with this run's configuration (learning rate,
@@ -46,8 +47,13 @@ if Code.ensure_loaded?(Axon) do
     every iteration it checks `TrainViz.Control`, so the run can be paused, resumed or
     stopped from outside (see `TrainViz.Kino.Progress`).
 
-    Measurements of epoch events are the epoch's training metrics (Axon's running
-    averages) plus the validation ones. If you use `Axon.Loop.validate/4` instead, its
+    The `"loss"` in the events is the mean loss of the interval: of the last `:every`
+    steps in step events and of the epoch in epoch events. (Axon's own log shows the mean
+    since the start of training, which lags far behind late in a run.) Other training
+    metrics are Axon's running averages over the epoch.
+
+    Measurements of epoch events are the epoch's training metrics plus the validation
+    ones. If you use `Axon.Loop.validate/4` instead, its
     `validation_*` metrics show up the same way.
     """
 
@@ -69,18 +75,16 @@ if Code.ensure_loaded?(Axon) do
       validation = prepare_validation(opts)
       loop = lifecycle(loop, counter, run)
 
-      if Keyword.get(opts, :params, true) || validation || gradients do
-        extras = %{
-          gradients: gradients,
-          validation: validation,
-          params?: Keyword.get(opts, :params, true),
-          counter: counter
-        }
+      # Epoch events always go out (with the epoch's metrics); `params: false` only leaves
+      # the weights out of them.
+      extras = %{
+        gradients: gradients,
+        validation: validation,
+        params?: Keyword.get(opts, :params, true),
+        counter: counter
+      }
 
-        Axon.Loop.handle_event(loop, :epoch_completed, &epoch(&1, extras, run))
-      else
-        loop
-      end
+      Axon.Loop.handle_event(loop, :epoch_completed, &epoch(&1, extras, run))
     end
 
     # A :start event when the loop starts and a :done event when it returns, completed or
@@ -90,6 +94,10 @@ if Code.ensure_loaded?(Axon) do
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
           TrainViz.Control.reset(run)
+          # The same loop can be run again: start counting from zero.
+          :counters.put(counter, 1, 0)
+          Process.delete({__MODULE__, {counter, :step}})
+          Process.delete({__MODULE__, {counter, :epoch}})
 
           TrainViz.emit(%{}, %{
             type: :start,
@@ -132,7 +140,9 @@ if Code.ensure_loaded?(Axon) do
     defp step(state, counter, every, {run, hyper}) do
       :counters.add(counter, 1, every)
 
-      TrainViz.emit(TrainViz.to_numbers(state.metrics), %{
+      metrics = state.metrics |> TrainViz.to_numbers() |> interval_loss(state, {counter, :step})
+
+      TrainViz.emit(metrics, %{
         type: :step,
         epoch: state.epoch,
         step: :counters.get(counter, 1),
@@ -161,13 +171,37 @@ if Code.ensure_loaded?(Axon) do
         end
 
       validation = if extras.validation, do: extras.validation.(state), else: %{}
-      TrainViz.emit(Map.merge(TrainViz.to_numbers(state.metrics), validation), meta)
+
+      metrics =
+        state.metrics |> TrainViz.to_numbers() |> interval_loss(state, {extras.counter, :epoch})
+
+      TrainViz.emit(Map.merge(metrics, validation), meta)
 
       # Like Axon.Loop.validate/4: handlers attached after this one (early_stop,
       # reduce_lr_on_plateau, checkpoint) can monitor "validation_loss".
       metrics = Map.merge(state.metrics, Map.new(validation, fn {k, v} -> {k, Nx.tensor(v)} end))
       {:continue, %{state | metrics: metrics}}
     end
+
+    # Axon's trainer keeps "loss" as a running average since the *start of training*
+    # (its counter `i` is never reset), so late in training it barely moves and lags far
+    # behind the real loss. From two readings, (i₀, L₀) and (i₁, L₁), the mean of the
+    # batch losses in between is (i₁·L₁ − i₀·L₀) / (i₁ − i₀): that is what we report, for
+    # the last `every` steps in step events and for the epoch in epoch events. The
+    # previous reading lives in the training process's dictionary, one per attach.
+    @doc false
+    def interval_loss(metrics, %{step_state: %{i: i, loss: loss}}, key) do
+      i = Nx.to_number(i)
+      total = Nx.to_number(loss) * i
+      {i0, total0} = Process.get({__MODULE__, key}, {0, 0.0})
+      Process.put({__MODULE__, key}, {i, total})
+
+      if i > i0 and is_number(total) and is_number(total0),
+        do: Map.put(metrics, "loss", (total - total0) / (i - i0)),
+        else: metrics
+    end
+
+    def interval_loss(metrics, _state, _key), do: metrics
 
     ## Validation
 

@@ -1,0 +1,141 @@
+defmodule TrainViz.HealthTest do
+  use ExUnit.Case, async: true
+  alias TrainViz.Health
+
+  defp steps(state, values, from \\ 1) do
+    values
+    |> Enum.with_index(from)
+    |> Enum.reduce(state, fn {v, i}, s ->
+      Health.observe(s, %{"loss" => v}, %{type: :step, step: i, epoch: 0})
+    end)
+  end
+
+  defp epochs(state, rows) do
+    Enum.reduce(rows, state, fn {e, m}, s -> Health.observe(s, m, %{type: :epoch, epoch: e}) end)
+  end
+
+  defp ids(state), do: state |> Health.alerts() |> Enum.filter(& &1.active) |> Enum.map(& &1.id)
+
+  test "a healthy decreasing loss raises nothing" do
+    s = Health.new() |> steps(for i <- 1..100, do: 1.0 / i + 0.01 * :math.sin(i))
+    assert ids(s) == []
+  end
+
+  test "NaN is critical and says where it started" do
+    s =
+      Health.new()
+      |> steps([0.7, 0.6])
+      |> Health.observe(%{"loss" => :nan}, %{type: :step, step: 3})
+
+    assert [%{id: "nan", level: "critical", since: "step 3"}] = Health.alerts(s)
+  end
+
+  test "divergence, then recovery leaves the alert inactive" do
+    s = Health.new() |> steps([1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 8.0])
+    assert "diverging" in ids(s)
+    s = steps(s, [0.9], 8)
+    refute "diverging" in ids(s)
+    assert [%{id: "diverging", active: false, since: "step 7 (epoch 0)"}] = Health.alerts(s)
+  end
+
+  test "repeated spikes and a noisy flat loss" do
+    calm = List.duplicate([0.50, 0.52, 0.49, 0.51], 8) |> List.flatten()
+    s = Health.new() |> steps(calm ++ [3.0] ++ calm ++ [3.0] ++ calm ++ [3.0])
+    assert "spikes" in ids(s)
+
+    noisy = for i <- 1..80, do: if(rem(i, 2) == 0, do: 0.3, else: 1.0)
+    assert "noisy" in ids(Health.new() |> steps(noisy))
+  end
+
+  test "plateau and overfitting by epoch" do
+    flat = for e <- 0..7, do: {e, %{"loss" => 0.4}}
+    assert "plateau" in ids(Health.new() |> epochs(flat))
+
+    rows =
+      for {e, t, v} <- [
+            {0, 0.6, 0.6},
+            {1, 0.5, 0.5},
+            {2, 0.45, 0.55},
+            {3, 0.4, 0.6},
+            {4, 0.35, 0.7}
+          ],
+          do: {e, %{"loss" => t, "validation_loss" => v}}
+
+    s = Health.new() |> epochs(rows)
+    assert [%{id: "overfitting", since: "epoch 4", detail: detail}] = Health.alerts(s)
+    assert detail =~ "best at epoch 1"
+  end
+
+  test "gradients, weights and dead neurons" do
+    topo = TrainViz.Topology.new(1, [{2, :relu}, {1, :sigmoid}])
+
+    k = fn w ->
+      %{
+        "dense_0" => %{"kernel" => Nx.tensor([w]), "bias" => Nx.tensor([0.0, 0.0])},
+        "dense_1" => %{"kernel" => Nx.tensor([[1.0], [1.0]]), "bias" => Nx.tensor([0.0])}
+      }
+    end
+
+    s = Health.new(model: topo, samples: Nx.tensor([[1.0], [2.0]]))
+
+    s =
+      Health.observe(s, %{}, %{
+        type: :epoch,
+        epoch: 0,
+        params: k.([-1.0, -1.0]),
+        gradients: k.([1.0e-9, 1.0e-9])
+      })
+
+    assert "dead" in ids(s)
+    assert "vanishing" in ids(s)
+
+    s =
+      Health.observe(s, %{}, %{
+        type: :epoch,
+        epoch: 1,
+        params: k.([5.0, 5.0]),
+        gradients: k.([1.0e4, 1.0])
+      })
+
+    assert "exploding" in ids(s)
+    assert "big_updates" in ids(s)
+    refute "dead" in ids(s)
+
+    s =
+      Health.observe(s, %{}, %{
+        type: :epoch,
+        epoch: 2,
+        params: k.([:nan, 1.0]) |> put_in(["dense_0", "kernel"], Nx.tensor([[:nan, 1.0]]))
+      })
+
+    assert "nan_weights" in ids(s)
+    # sorted: critical first
+    assert hd(Health.alerts(s)).level == "critical"
+  end
+
+  test "frozen layers" do
+    p = %{"d" => %{"kernel" => Nx.tensor([[1.0]])}}
+
+    s =
+      Enum.reduce(0..4, Health.new(), fn e, s ->
+        Health.observe(s, %{}, %{type: :epoch, epoch: e, params: p})
+      end)
+
+    assert "frozen" in ids(s)
+  end
+end
+
+defmodule TrainViz.Kino.HealthTest do
+  use ExUnit.Case, async: false
+
+  test "the widget stops the run on the alerts in halt_on" do
+    w = TrainViz.Kino.Health.new(id: :test_health, halt_on: [:nan], run: "h")
+    TrainViz.Control.reset("h")
+    TrainViz.emit(%{"loss" => 0.5}, %{type: :step, step: 1, run: "h"})
+    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 2, run: "h"})
+    :sys.get_state(w.pid)
+    assert TrainViz.Control.status("h") == :stop
+    TrainViz.Control.reset("h")
+    TrainViz.stop(:test_health)
+  end
+end

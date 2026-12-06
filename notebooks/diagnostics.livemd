@@ -57,8 +57,12 @@ How to read it:
 * **activations**: few or no dead neurons. One or two dead in a layer of 16 happens even
   in good training; the problem is when the count keeps going up.
 
+On top, the **health panel** reads the same events and lists the usual problems as they
+appear. In a healthy run it should stay green.
+
 ```elixir
 Kino.Layout.grid([
+  TrainViz.Kino.Health.new(model: model, samples: x, run: :good, id: :health_good),
   TrainViz.Kino.Histograms.new(model, samples: x, run: :good, id: :hist_good),
   TrainViz.Kino.curves(run: :good, id: :curves_good)
 ])
@@ -75,8 +79,13 @@ they exceed 25% of the layer): ReLU units that started outputting zero for every
 and no longer learn (the gradient going through them is zero). Accuracy gets stuck well
 below the healthy run.
 
+The health panel puts names on it: dead neurons from the first epochs, then vanishing
+gradients, a loss that stops improving and layers that no longer change, each with when it
+started and what to try.
+
 ```elixir
 Kino.Layout.grid([
+  TrainViz.Kino.Health.new(model: model, samples: x, run: :high, id: :health_high),
   TrainViz.Kino.Histograms.new(model, samples: x, run: :high, id: :hist_high),
   TrainViz.Kino.curves(run: :high, id: :curves_high)
 ])
@@ -84,4 +93,31 @@ Kino.Layout.grid([
 
 ```elixir
 train.(1.0, :high)
+```
+
+## Stopping a training that went wrong
+
+`halt_on:` makes the health panel stop the training (through `TrainViz.Control`) as soon
+as one of the listed problems shows up. Here SGD with a learning rate of 20: the first
+epoch already kills most ReLUs, the panel says so and the loop ends there instead of
+running 20 epochs for nothing.
+
+```elixir
+TrainViz.Kino.Health.new(
+  model: model,
+  samples: x,
+  run: :broken,
+  id: :health_broken,
+  halt_on: [:nan, :diverging, :exploding, :dead]
+)
+```
+
+```elixir
+state =
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 20.0), log: 0)
+  |> TrainViz.Axon.attach(every: 4, run: :broken, model: model, loss: :binary_cross_entropy, gradients: sample)
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
+
+:ok
 ```

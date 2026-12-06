@@ -92,4 +92,18 @@ defmodule TrainViz.AxonTest do
     refute_received {:filtered, :b}
     TrainViz.stop(:test_filter)
   end
+
+  test "reports the mean loss of each interval, not Axon's mean since the start" do
+    key = make_ref()
+    state = fn i, loss -> %{step_state: %{i: Nx.tensor(i), loss: Nx.tensor(loss)}} end
+
+    # 5 batches averaging 0.6, then 5 more averaging 0.4: Axon says 0.5 at the end
+    assert %{"loss" => a} = TrainViz.Axon.interval_loss(%{"loss" => 0.6}, state.(5, 0.6), key)
+    assert_in_delta a, 0.6, 1.0e-6
+    assert %{"loss" => b} = TrainViz.Axon.interval_loss(%{"loss" => 0.5}, state.(10, 0.5), key)
+    assert_in_delta b, 0.4, 1.0e-6
+
+    # without the trainer's step state, the metrics pass through
+    assert TrainViz.Axon.interval_loss(%{"x" => 1}, %{step_state: %{}}, key) == %{"x" => 1}
+  end
 end
