@@ -13,6 +13,11 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   features, scales, outliers, duplicates (and those whose labels disagree), test rows
   copied from training, train/test drift; for images, the pixel range and the mean image
   of each class. What deserves attention comes first, with what to do about it.
+* `TrainViz.Kino.Performance` and `TrainViz.Performance`: where the time of a training
+  goes, from timings the Axon adapter takes at every step: the steps themselves, waiting
+  for the next batch, TrainViz's own events, validation, gradients and weight copies
+  after each epoch; steps and samples per second, compile time, memory, and the
+  bottleneck named with what to try.
 * `TrainViz.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N
   steps. With `validation: {x, y}` it also evaluates a held-out set every epoch; the
   `validation_*` metrics go into the loop state too, so `Axon.Loop.early_stop/3` can use them.
@@ -146,6 +151,9 @@ model
   (a typo, missing values, a batch appended twice, a leaky split): trained as it is, the
   loss is NaN; the check says what to fix, and the same network then learns. MNIST for
   comparison.
+* `notebooks/performance.livemd`: a CNN on MNIST whose data augmentation, run in the
+  data stream without a compiler, leaves it waiting 97% of the time; the same compiled,
+  over twenty times faster; a validation set too large for short epochs; batch sizes.
 * `notebooks/milestone1_perceptron.livemd`: a perceptron, curves and boundary.
 * `notebooks/network_as_graph.livemd`: XOR with the graph, heatmaps and the progress
   panel (pause and stop).

@@ -1,0 +1,183 @@
+defmodule TrainViz.PerformanceTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.Performance
+
+  defp step(step, compute, data, overhead \\ 0.0, steps \\ 10),
+    do: %{
+      type: :step,
+      epoch: 0,
+      step: step,
+      timing: %{steps: steps, compute: compute, data: data, overhead: overhead, first_step: 3.0}
+    }
+
+  defp epoch(n, timing),
+    do: %{
+      type: :epoch,
+      epoch: n,
+      timing:
+        Map.merge(
+          %{
+            steps: 100,
+            compute: 1.0,
+            data: 0.1,
+            overhead: 0.01,
+            seconds: 1.11,
+            params: 0.001,
+            gradients: nil,
+            validation: nil,
+            memory: 1
+          },
+          timing
+        )
+    }
+
+  defp ids(perf), do: perf |> Performance.summary() |> Map.fetch!(:findings) |> Enum.map(& &1.id)
+
+  test "names the bottleneck" do
+    p = Performance.new(batch_size: 32)
+    assert %{rate: nil, findings: []} = Performance.summary(p)
+
+    # Steps only, before an epoch ends: 10 steps take 0.1 s of compute and 0.3 s waiting.
+    p = Performance.observe(p, step(10, 0.1, 0.3))
+    s = Performance.summary(p)
+    assert s.window == "the last 10 steps"
+    assert_in_delta s.rate, 25.0, 1.0e-9
+    assert_in_delta s.samples, 800.0, 1.0e-9
+    assert_in_delta s.shares.data, 0.75, 1.0e-9
+    assert hd(s.findings).id == "data"
+    # The first step (3 s) is 75 times a normal one: compiling.
+    assert "compile" in ids(p)
+
+    # An epoch whose validation takes as long as its steps.
+    p = Performance.observe(p, epoch(0, %{validation: 1.2}))
+    s = Performance.summary(p)
+    assert s.window == "epoch 0"
+    assert hd(s.findings).id == "after_epoch"
+    assert hd(s.findings).detail =~ "the validation"
+
+    # A healthy epoch: the steps are the limit.
+    p = Performance.observe(p, epoch(1, %{}))
+    assert ids(p) |> hd() == "compute"
+
+    # TrainViz's own events.
+    p = Performance.observe(p, epoch(2, %{compute: 1.0, data: 0.0, overhead: 0.3, seconds: 1.3}))
+    assert hd(ids(p)) == "overhead"
+
+    # A new run starts over, keeping the batch size.
+    p = Performance.observe(p, %{type: :start})
+    assert p.epochs == [] and p.batch_size == 32
+  end
+
+  test "keeps a long run within its budget by merging neighbours" do
+    p =
+      Enum.reduce(1..1500, Performance.new(), fn i, p ->
+        Performance.observe(p, step(i, 0.1, 0.0))
+      end)
+
+    assert length(p.intervals) <= 600
+    assert p.intervals |> Enum.map(& &1.steps) |> Enum.sum() == 15_000
+    assert List.last(p.intervals).step == 1500
+  end
+
+  describe "the adapter's timing" do
+    setup do
+      test = self()
+      id = {:perf_test, make_ref()}
+
+      :telemetry.attach(id, [:train_viz, :event], &__MODULE__.forward/4, test)
+      on_exit(fn -> :telemetry.detach(id) end)
+      :ok
+    end
+
+    def forward(_event, _measurements, meta, test), do: send(test, {:meta, meta})
+
+    test "splits steps into compute and waiting for data; epochs into steps and after" do
+      {x, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {200, 4})
+      y = Nx.sum(x, axes: [1], keep_axes: true) |> Nx.greater(2) |> Nx.as_type(:f32)
+      model = Axon.input("x", shape: {nil, 4}) |> Axon.dense(1, activation: :sigmoid)
+
+      # Each batch takes 4 ms to arrive.
+      data =
+        Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(y, 20))
+        |> Stream.map(fn b ->
+          Process.sleep(4)
+          b
+        end)
+
+      model
+      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+      |> TrainViz.Axon.attach(
+        every: 5,
+        model: model,
+        loss: :binary_cross_entropy,
+        validation: {x, y}
+      )
+      |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 2)
+
+      metas = collect([])
+      steps = Enum.filter(metas, &(&1.type == :step))
+      epochs = Enum.filter(metas, &(&1.type == :epoch))
+
+      assert [%{timing: %{steps: 5} = t} | _] = steps
+      assert t.data >= 5 * 0.004
+      assert t.compute > 0 and is_number(t.first_step)
+
+      assert [%{timing: e0}, %{timing: e1}] = epochs
+      # The first step of the run is left out of the counts.
+      assert e0.steps == 9 and e1.steps == 10
+      assert e1.data >= 10 * 0.004
+      assert e1.seconds >= e1.compute + e1.data
+      assert e1.validation > 0 and e1.gradients == nil and is_number(e1.params)
+      assert e1.memory > 0
+
+      # Off on request.
+      model
+      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+      |> TrainViz.Axon.attach(every: 5, timing: false)
+      |> Axon.Loop.run(
+        Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(y, 20)),
+        Axon.ModelState.empty(),
+        epochs: 1
+      )
+
+      refute Enum.any?(collect([]), &Map.has_key?(&1, :timing))
+    end
+
+    defp collect(acc) do
+      receive do
+        {:meta, meta} -> collect([meta | acc])
+      after
+        50 -> Enum.reverse(acc)
+      end
+    end
+  end
+
+  describe "widget" do
+    import Kino.Test
+
+    setup :configure_livebook_bridge
+
+    test "shows the summary as events come" do
+      widget = TrainViz.Kino.Performance.new(batch_size: 8, id: :perf_widget_test)
+      assert %{status: "waiting", summary: %{rate: nil}} = connect(widget)
+
+      TrainViz.emit(%{}, %{type: :start, epochs: 1})
+      assert_broadcast_event(widget, "state", %{status: "running"}, 2000)
+
+      TrainViz.emit(%{}, step(10, 0.1, 0.3))
+
+      assert_broadcast_event(
+        widget,
+        "state",
+        %{summary: %{rate: rate, findings: [_ | _]}, intervals: [_]},
+        2000
+      )
+
+      assert_in_delta rate, 25.0, 1.0e-9
+
+      TrainViz.emit(%{}, epoch(0, %{validation: 0.5}))
+      assert_broadcast_event(widget, "state", %{epochs: [%{validation: 0.5}]}, 2000)
+    end
+  end
+end

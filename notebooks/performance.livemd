@@ -1,0 +1,183 @@
+# Is it fast enough?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:scidata, "~> 0.1"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+A training that takes an hour may need an hour of computation, or ten minutes of it
+and fifty of waiting: for the next batch, for a validation pass, for copies nobody
+looks at. From the outside both look the same.
+
+`TrainViz.Axon.attach/2` times every step from Axon's own events and
+`TrainViz.Kino.Performance` shows where the time goes: the steps themselves (compute),
+the gaps between them (getting the next batch), TrainViz's own events, and the work
+after each epoch. This notebook trains the same small convolutional network on MNIST
+several ways and lets the widget say what is slow each time.
+
+## Data and model
+
+10,000 MNIST digits to train on, the 10,000 of the test set for validation, and the
+small convolutional network of `convolutions.livemd`.
+
+```elixir
+{{images, _, _}, {labels, _, _}} = Scidata.MNIST.download()
+{{test_images, _, _}, {test_labels, _, _}} = Scidata.MNIST.download_test()
+
+to_x = fn bytes, n -> bytes |> Nx.from_binary(:u8) |> Nx.reshape({n, 28, 28, 1}) |> Nx.divide(255.0) end
+to_y = fn bytes -> bytes |> Nx.from_binary(:u8) |> Nx.new_axis(1) |> Nx.equal(Nx.iota({1, 10})) |> Nx.as_type(:f32) end
+
+x = to_x.(binary_part(images, 0, 10_000 * 784), 10_000)
+y = to_y.(binary_part(labels, 0, 10_000))
+x_test = to_x.(test_images, 10_000)
+y_test = to_y.(test_labels)
+
+model =
+  Axon.input("x", shape: {nil, 28, 28, 1})
+  |> Axon.conv(8, kernel_size: 3, activation: :relu)
+  |> Axon.max_pool(kernel_size: 2)
+  |> Axon.conv(16, kernel_size: 3, activation: :relu)
+  |> Axon.max_pool(kernel_size: 2)
+  |> Axon.flatten()
+  |> Axon.dense(10, activation: :softmax)
+
+batches = fn x, y, size ->
+  Stream.zip(Nx.to_batched(x, size, leftover: :discard), Nx.to_batched(y, size, leftover: :discard))
+end
+
+# One widget per run, shown before the run starts.
+train = fn name, data, opts ->
+  TrainViz.Kino.Performance.new(run: name, batch_size: opts[:batch_size]) |> Kino.render()
+
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3), log: 0)
+  |> TrainViz.Axon.attach([run: name, every: 10, model: model, loss: :categorical_cross_entropy] ++ Keyword.get(opts, :attach, []))
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: Keyword.get(opts, :epochs, 3))
+
+  Kino.nothing()
+end
+```
+
+## Waiting for data
+
+Data augmentation: each batch shifted by up to two pixels and given a little noise, so
+the network never sees exactly the same image twice. Written as a `defn`, but called
+here the way it often ends up being called: inside the data stream, on the default
+backend, without a compiler.
+
+```elixir
+defmodule Augment do
+  import Nx.Defn
+
+  # A random shift of up to 2 pixels (the same for the whole batch) and a little noise.
+  defn batch(x, key) do
+    {dx, key} = Nx.Random.randint(key, 0, 5)
+    {dy, key} = Nx.Random.randint(key, 0, 5)
+    {noise, _key} = Nx.Random.normal(key, 0.0, 0.05, shape: Nx.shape(x))
+
+    x
+    |> Nx.pad(0.0, [{0, 0, 0}, {2, 2, 0}, {2, 2, 0}, {0, 0, 0}])
+    |> Nx.slice([0, dy, dx, 0], [Nx.axis_size(x, 0), 28, 28, 1])
+    |> Nx.add(noise)
+  end
+end
+
+uncompiled =
+  batches.(x, y, 64)
+  |> Stream.with_index()
+  |> Stream.map(fn {{bx, by}, i} ->
+    bx = Nx.backend_transfer(bx, Nx.BinaryBackend)
+    {Nx.Defn.jit_apply(&Augment.batch/2, [bx, Nx.Random.key(i)], compiler: Nx.Defn.Evaluator), by}
+  end)
+
+train.("augmented, uncompiled", uncompiled, batch_size: 64)
+```
+
+Nearly all of each step is amber: the network computes a batch in a couple of
+milliseconds, then waits some eighty for the next one. The GPU (or here, the CPU's
+vector units) sits idle almost all the time; a faster model or a larger machine would
+change nothing.
+
+## The same augmentation, compiled
+
+`Nx.Defn.jit/1` compiles the augmentation with EXLA, like the model:
+
+```elixir
+augment = Nx.Defn.jit(&Augment.batch/2)
+
+compiled =
+  batches.(x, y, 64)
+  |> Stream.with_index()
+  |> Stream.map(fn {{bx, by}, i} -> {augment.(bx, Nx.Random.key(i)), by} end)
+
+train.("augmented, compiled", compiled, batch_size: 64)
+```
+
+The same three epochs, over twenty times faster. The steps are now most of the time;
+about a quarter still goes between them, taking each batch from the tensor and
+augmenting it. That is small enough that the widget calls the computation the limit.
+
+## Work after each epoch
+
+Now a different setup, common while iterating on a model: short epochs of 3000
+digits, and the whole test set (10,000) as validation after each one.
+
+```elixir
+short = batches.(x[0..2999], y[0..2999], 64)
+
+train.("validation on 10,000", short, batch_size: 64, attach: [validation: {x_test, y_test}])
+```
+
+The green part is the validation: every epoch, the model predicts 10,000 digits to
+report one number. Two thousand rows estimate the same number for a fifth of the cost,
+with a standard error only about twice as large (√5):
+
+```elixir
+train.("validation on 2,000", short, batch_size: 64, attach: [validation: {x_test[0..1999], y_test[0..1999]}])
+```
+
+## Larger batches
+
+On a parallel device a larger batch costs less than proportionally more time per step,
+so more samples go through per second:
+
+```elixir
+train.("batch 64", batches.(x, y, 64), batch_size: 64)
+```
+
+```elixir
+train.("batch 256", batches.(x, y, 256), batch_size: 256)
+```
+
+Compare the *samples / s* tiles: on this CPU, about 40% more with batches of 256. On a
+GPU the gap is typically larger. A larger batch is not free, though: four times fewer updates per epoch, which
+usually means more epochs or a higher learning rate for the same result
+(`sharp_minima.livemd` looks at another difference).
+
+## Reading it
+
+* **Mostly blue (compute)**: nothing around the steps is in the way. Faster means a
+  compiler (EXLA), larger batches, a smaller model or a faster device.
+* **Amber (between steps)**: the data pipeline. Build the batches before training,
+  move decoding and augmentation into a compiled `defn`. A slow handler of your own on
+  `:iteration_completed` shows up here too.
+* **Purple (TrainViz)**: this library's step events; raise `every:`.
+* **After each epoch**: validation (a smaller set, or every few epochs), gradients (a
+  smaller `gradients:` sample), copying the weights (`params: false` if no widget needs
+  them).
+
+The first step is shown apart: it compiles the model, seconds for large models with
+EXLA. On a GPU, a step can return before its computation ends; part of the compute may
+then show up between steps.

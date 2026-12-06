@@ -28,7 +28,7 @@ defmodule TrainViz.MixProject do
   end
 
   @guides ~w(getting_started before_training is_it_learning generalizing something_broken
-             learning_rate_and_optimizers how_is_it_learning hyperparameters
+             is_it_fast_enough learning_rate_and_optimizers how_is_it_learning hyperparameters
              what_is_it_getting_wrong convolutions why_this_prediction record_and_replay
              without_axon)
 
@@ -53,6 +53,7 @@ defmodule TrainViz.MixProject do
           TrainViz.Landscape,
           TrainViz.LRFinder,
           TrainViz.Manifold,
+          TrainViz.Performance,
           TrainViz.Race,
           TrainViz.Search,
           TrainViz.Sharpness

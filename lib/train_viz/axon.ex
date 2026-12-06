@@ -37,6 +37,7 @@ if Code.ensure_loaded?(Axon) do
       * `:gradients` — `{x, y}`: also emit, at the end of each epoch, the loss gradients
         on this fixed sample. Use a small one (a few hundred rows): it is computed every
         epoch. (`[model:, loss:, sample:]` is also accepted.)
+      * `:timing` — measure where the time goes (default `true`; see below).
 
     The validation metrics also go into the loop state, as `Axon.Loop.validate/4` does,
     so `Axon.Loop.early_stop("validation_loss")` or `Axon.Loop.reduce_lr_on_plateau/3`
@@ -57,6 +58,23 @@ if Code.ensure_loaded?(Axon) do
     steps in step events and of the epoch in epoch events. (Axon's own log shows the mean
     since the start of training, which lags far behind late in a run.) Other training
     metrics are Axon's running averages over the epoch.
+
+    ## Timing
+
+    Step and epoch events carry `meta.timing`, read by `TrainViz.Kino.Performance`
+    (seconds, from `System.monotonic_time/0` at Axon's events; nothing is added to the
+    measurements, so curves are not affected):
+
+      * `steps`, `compute` (the training steps themselves, from `:iteration_started` to
+        `:iteration_completed`), `data` (between one step and the next: getting the next
+        batch, and other handlers), `overhead` (this adapter's step events), and
+        `first_step` (the very first step, which compiles the model; left out of the
+        others). In step events, for the interval since the previous one; in epoch events,
+        for the epoch;
+      * in epoch events only: `seconds` (the epoch's steps, start to end), then the work
+        done after them: `params` (copying the weights for the event), `gradients`,
+        `validation`; and `memory`, the BEAM's (`:erlang.memory(:total)`; tensors on a
+        device such as a GPU are not in it).
 
     Measurements of epoch events are the epoch's training metrics plus the validation
     ones. If you use `Axon.Loop.validate/4` instead, its
@@ -99,9 +117,17 @@ if Code.ensure_loaded?(Axon) do
       hyper = Map.new(Keyword.get(opts, :hyperparams, %{}))
       run = {run, hyper}
       counter = :counters.new(1, [])
+      timing? = Keyword.get(opts, :timing, true)
+
+      # The timing handlers come before the others of this adapter, so that the time
+      # of a step does not include what they do.
+      loop = if timing?, do: timing(loop, counter), else: loop
 
       loop =
-        Axon.Loop.handle_event(loop, :iteration_completed, &step(&1, counter, every, run),
+        Axon.Loop.handle_event(
+          loop,
+          :iteration_completed,
+          &step(&1, counter, every, run, timing?),
           every: every
         )
 
@@ -116,7 +142,8 @@ if Code.ensure_loaded?(Axon) do
         gradients: gradients,
         validation: validation,
         params?: params?,
-        counter: counter
+        counter: counter,
+        timing?: timing?
       }
 
       loop
@@ -214,22 +241,135 @@ if Code.ensure_loaded?(Axon) do
     end
 
     # The first iteration of training is skipped: Axon still reports the loss as 0.0 there.
-    defp step(%{epoch: 0, iteration: 0} = state, _, _, _), do: {:continue, state}
+    defp step(%{epoch: 0, iteration: 0} = state, _, _, _, _), do: {:continue, state}
 
-    defp step(state, counter, every, {run, hyper}) do
+    defp step(state, counter, every, {run, hyper}, timing?) do
+      began = now()
       :counters.add(counter, 1, every)
 
       metrics = state.metrics |> TrainViz.to_numbers() |> interval_loss(state, {counter, :step})
 
-      TrainViz.emit(metrics, %{
+      meta = %{
         type: :step,
         epoch: state.epoch,
         step: :counters.get(counter, 1),
         run: run,
         hyperparams: hyper
-      })
+      }
+
+      meta = if timing?, do: Map.put(meta, :timing, take_timing(counter, :interval)), else: meta
+      TrainViz.emit(metrics, meta)
+      if timing?, do: overhead(counter, now() - began)
 
       {:continue, state}
+    end
+
+    ## Timing
+
+    # Where the time of training goes, measured from Axon's events: the step itself
+    # (from :iteration_started to :iteration_completed), the time between steps (getting
+    # the next batch, other handlers) and this adapter's own events. Kept in the training
+    # process's dictionary, per attach; in nanoseconds until reported, in seconds after.
+    defp timing(loop, counter) do
+      key = {__MODULE__, counter, :timing}
+
+      loop
+      |> Axon.Loop.handle_event(:started, fn state ->
+        Process.put(key, %{
+          first: nil,
+          started: nil,
+          last_end: nil,
+          interval: zero(),
+          epoch: zero(),
+          epoch_start: now()
+        })
+
+        {:continue, state}
+      end)
+      |> Axon.Loop.handle_event(:epoch_started, fn state ->
+        t = now()
+        update_timing(counter, &%{&1 | last_end: t, epoch: zero(), epoch_start: t})
+        {:continue, state}
+      end)
+      |> Axon.Loop.handle_event(:iteration_started, fn state ->
+        t = now()
+
+        update_timing(counter, fn m ->
+          gap = if m.last_end, do: t - m.last_end, else: 0
+          %{m | started: t, interval: add(m.interval, :gap, gap), epoch: add(m.epoch, :gap, gap)}
+        end)
+
+        {:continue, state}
+      end)
+      |> Axon.Loop.handle_event(:iteration_completed, fn state ->
+        t = now()
+
+        update_timing(counter, fn
+          %{started: nil} = m ->
+            m
+
+          # The first step compiles the model: kept apart from the others.
+          %{first: nil} = m ->
+            %{m | first: t - m.started, last_end: t}
+
+          m ->
+            d = t - m.started
+
+            %{
+              m
+              | last_end: t,
+                interval: m.interval |> add(:compute, d) |> add(:steps, 1),
+                epoch: m.epoch |> add(:compute, d) |> add(:steps, 1)
+            }
+        end)
+
+        {:continue, state}
+      end)
+    end
+
+    defp zero, do: %{compute: 0, gap: 0, overhead: 0, steps: 0}
+    defp add(acc, key, v), do: Map.update!(acc, key, &(&1 + v))
+    defp now, do: System.monotonic_time()
+    defp seconds(native), do: System.convert_time_unit(native, :native, :nanosecond) / 1.0e9
+
+    defp update_timing(counter, fun) do
+      key = {__MODULE__, counter, :timing}
+
+      case Process.get(key) do
+        nil -> :ok
+        m -> Process.put(key, fun.(m))
+      end
+    end
+
+    defp overhead(counter, d) do
+      update_timing(counter, fn m ->
+        %{m | interval: add(m.interval, :overhead, d), epoch: add(m.epoch, :overhead, d)}
+      end)
+    end
+
+    # The interval's (or epoch's) times in seconds, and the accumulators reset (the
+    # interval's only: the epoch's are reset when the next epoch starts).
+    defp take_timing(counter, which) do
+      case Process.get({__MODULE__, counter, :timing}) do
+        nil ->
+          nil
+
+        m ->
+          acc = Map.fetch!(m, which)
+          overhead = min(acc.overhead, acc.gap)
+
+          report = %{
+            steps: acc.steps,
+            compute: seconds(acc.compute),
+            # What this adapter did between steps is not waiting for data.
+            data: seconds(acc.gap - overhead),
+            overhead: seconds(overhead),
+            first_step: m.first && seconds(m.first)
+          }
+
+          if which == :interval, do: update_timing(counter, &%{&1 | interval: zero()})
+          report
+      end
     end
 
     defp epoch(state, extras, {run, hyper}) do
@@ -241,15 +381,46 @@ if Code.ensure_loaded?(Axon) do
         hyperparams: hyper
       }
 
-      meta = if extras.params?, do: Map.put(meta, :params, params(state.step_state)), else: meta
+      wall = now()
+      epoch_timing = extras.timing? && take_timing(extras.counter, :epoch)
+
+      epoch_start =
+        extras.timing? &&
+          get_in(Process.get({__MODULE__, extras.counter, :timing}), [:epoch_start])
+
+      {t_params, meta} =
+        timed(fn ->
+          if extras.params?, do: Map.put(meta, :params, params(state.step_state)), else: meta
+        end)
+
+      {t_gradients, meta} =
+        timed(fn ->
+          case extras.gradients do
+            nil -> meta
+            fun -> Map.put(meta, :gradients, copy(fun.(state.step_state)))
+          end
+        end)
+
+      {t_validation, validation} =
+        timed(fn -> if extras.validation, do: extras.validation.(state), else: %{} end)
 
       meta =
-        case extras.gradients do
-          nil -> meta
-          fun -> Map.put(meta, :gradients, copy(fun.(state.step_state)))
+        if epoch_timing do
+          Map.put(
+            meta,
+            :timing,
+            Map.merge(epoch_timing, %{
+              # The epoch's steps, from its start to its end, then what comes after them.
+              seconds: if(epoch_start, do: seconds(wall - epoch_start)),
+              params: extras.params? && t_params,
+              gradients: extras.gradients && t_gradients,
+              validation: extras.validation && t_validation,
+              memory: :erlang.memory(:total)
+            })
+          )
+        else
+          meta
         end
-
-      validation = if extras.validation, do: extras.validation.(state), else: %{}
 
       metrics =
         state.metrics |> TrainViz.to_numbers() |> interval_loss(state, {extras.counter, :epoch})
@@ -412,6 +583,12 @@ if Code.ensure_loaded?(Axon) do
       do: fn y, predicted -> apply(Axon.Losses, name, [y, predicted, [reduction: :mean]]) end
 
     defp loss_function(fun) when is_function(fun, 2), do: fun
+
+    defp timed(fun) do
+      t = now()
+      result = fun.()
+      {seconds(now() - t), result}
+    end
 
     defp model_state(%{model_state: state}), do: state
 
