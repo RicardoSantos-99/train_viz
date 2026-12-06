@@ -1,0 +1,193 @@
+# Hyperparameter search
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The question
+
+Which learning rate? How many neurons? How much weight decay? Each choice changes the
+result, and they interact, so they cannot be tuned one at a time with confidence.
+
+The simplest method that works well is **random search** (Bergstra and Bengio, 2012):
+draw configurations at random from ranges you consider reasonable, train each one, and
+keep the best. It is a Monte Carlo method: with enough trials the good region of the space
+shows up, and you can *see* it, because every trial becomes a point.
+
+## Data
+
+Three spiral arms wound into each other, as in the hidden layers notebook. This time part
+of the data is held out: the search judges each configuration by its **validation loss**,
+the loss on points it never trained on. Judging by the training loss would reward
+memorizing the training points.
+
+```elixir
+per_arm = 120
+{noise, _key} = Nx.Random.normal(Nx.Random.key(4), 0.0, 0.25, shape: {3, per_arm})
+radius = Nx.linspace(0.05, 1.0, n: per_arm)
+
+arms =
+  for k <- 0..2 do
+    angle = Nx.add(Nx.linspace(k * 4.0, (k + 1) * 4.0, n: per_arm), noise[k])
+    Nx.stack([Nx.multiply(radius, Nx.sin(angle)), Nx.multiply(radius, Nx.cos(angle))], axis: 1)
+  end
+
+labels = Nx.concatenate(for k <- 0..2, do: Nx.broadcast(k, {per_arm}))
+{order, _key} = Nx.Random.shuffle(Nx.Random.key(9), Nx.iota({3 * per_arm}))
+
+x = arms |> Nx.concatenate() |> Nx.take(order)
+y = labels |> Nx.take(order) |> Nx.new_axis(1) |> Nx.equal(Nx.tensor([[0, 1, 2]])) |> Nx.as_type(:f32)
+
+{x_train, y_train} = {x[0..259], y[0..259]}
+{x_val, y_val} = {x[260..359], y[260..359]}
+data = Stream.zip(Nx.to_batched(x_train, 32), Nx.to_batched(y_train, 32))
+```
+
+## One training, as a function of the configuration
+
+The search calls this function once per trial, with a configuration and a run name.
+`TrainViz.Axon.attach/2` with that run name is how the search follows the trial: it reads
+the validation loss of every epoch, and it can stop the trial early.
+
+```elixir
+train = fn config, run, epochs ->
+  model =
+    Axon.input("x", shape: {nil, 2})
+    |> Axon.dense(config.units, activation: :tanh)
+    |> Axon.dense(config.units, activation: :tanh)
+    |> Axon.dense(3, activation: :softmax)
+
+  optimizer = Polaris.Optimizers.adamw(learning_rate: config.lr, decay: config.decay)
+
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, optimizer, log: 0)
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(
+    run: run,
+    hyperparams: config,
+    params: false,
+    model: model,
+    loss: :categorical_cross_entropy,
+    validation: {x_val, y_val}
+  )
+  |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: epochs)
+end
+```
+
+## The space
+
+Three hyperparameters, each with a range:
+
+* `lr`, the learning rate, from 0.0001 to 0.3 **on a log scale**: each decade gets the
+  same share of the trials. On a linear scale, 90% of them would fall above 0.03;
+* `units`, neurons per hidden layer, from 4 to 64, also on a log scale (4 → 8 is as big a
+  step as 32 → 64);
+* `decay`, the weight decay of AdamW, from 0.00001 to 0.1.
+
+```elixir
+space = %{
+  lr: {:log, 1.0e-4, 0.3},
+  units: {:log_int, 4, 64},
+  decay: {:log, 1.0e-5, 0.1}
+}
+```
+
+## The widget
+
+Render it before the search starts. Each trial appears as a hollow point when it starts
+and fills in when it ends, colored by its rank: bright for the best, dark for the worst.
+
+```elixir
+TrainViz.Kino.Search.new()
+```
+
+## The search
+
+30 trials, 30 epochs each, 4 at a time. Two options make it cheaper:
+
+* `sampler: :latin` (Latin hypercube): each range is cut into 30 slices and each slice is
+  used exactly once, so even with few trials no part of a range is left empty. Pure
+  random sampling (the default) can leave gaps and clumps;
+* `prune: :median` (the median stopping rule): once 40% of its epochs are done, a trial
+  whose validation loss is worse than the median of the other trials at the same epoch
+  is stopped. Most bad configurations are obvious early, so this saves about half of the
+  time.
+
+```elixir
+result =
+  TrainViz.Search.run(space, fn config, run -> train.(config, run, 30) end,
+    trials: 30,
+    sampler: :latin,
+    max_concurrency: 4,
+    prune: :median,
+    prune_warmup: 0.4
+  )
+
+result.best.config
+```
+
+```elixir
+result |> TrainViz.Search.rows() |> Kino.DataTable.new(name: "Trials")
+```
+
+## What to look for
+
+**3D**: the bright points gather at one end of the `lr` axis: the high learning rates,
+from about 0.03 to 0.3. Along `units` and `decay` they spread over the whole range. Turn
+the cube (drag) until `lr` is horizontal: the bright points form a band, not a ball. That
+shape is the answer: in this range, the learning rate decides, and the other two barely
+matter.
+
+**What mattered** says the same thing as a number: `lr` near 1, the others near 0. It is
+a rank correlation, so it sees a hyperparameter that matters monotonically (the larger
+the better, or the smaller), and it misses interactions; the pictures do not.
+
+**Slices**: the validation loss against each hyperparameter. Against `lr` it falls from
+about 1.0 (lr 0.0001: barely moves in 30 epochs) to below 0.1. Against `units` and
+`decay` it is a cloud with no direction.
+
+**Parallel coordinates**: one line per trial. The bright lines all cross the `lr` axis
+near the top and the other axes anywhere. With more hyperparameters, this is the view
+that still works when 3D cannot show them all.
+
+**Pruned trials** (faded): most of them stopped at epoch 12, the warmup. They are almost
+all at low learning rates, where the loss was still high: the rule stopped them because
+they were clearly losing, not because they were unlucky.
+
+Two lessons that go beyond this notebook:
+
+* **Search on a log scale** for anything that spans decades. A linear range from 0.0001
+  to 0.3 would spend almost every trial above 0.03.
+* **A range that has its best at one end is too narrow.** Here the best trials sit at the
+  top of the `lr` range, so the next search should extend it (to 1.0, say) and fix
+  `units` and `decay`, which did not matter.
+
+## The best configuration against a default
+
+The search ran 30 epochs per trial. Here the best configuration trains longer, next to a
+typical default (Adam's learning rate of 0.001, 16 units, little decay).
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+```
+
+```elixir
+default = %{lr: 1.0e-3, units: 16, decay: 1.0e-4}
+
+train.(default, "default", 60)
+train.(result.best.config, "best of the search", 60)
+:ok
+```
+
+The default ends the 60 epochs at about 55% validation accuracy, still learning slowly;
+the best configuration reaches about 99% long before the end. That gap is what 30 small
+trainings, most of them stopped early, bought.
+
+Look at the best run's dashed curve too: near the end its validation loss creeps up
+while the training loss goes to almost zero. That is the start of overfitting (see the
+overfitting notebook): with the learning rate settled, `early_stop` on the validation loss
+is the next thing to add.

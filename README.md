@@ -48,6 +48,12 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   with a slider and ▶; under it, how well a straight cut separates the classes in that
   layer (a linear probe). Any Axon model, convolutional too. `TrainViz.Embeddings` does
   the computation.
+* `TrainViz.Search.run/3` and `TrainViz.Kino.Search`: hyperparameter search. Ranges on
+  a linear or log scale and choices, sampled at random (Monte Carlo), by Latin hypercube
+  or Halton; trials in parallel; the median stopping rule stops the bad ones early. The
+  widget draws each trial as it runs, colored by rank: in 3D (one hyperparameter per
+  axis), as parallel coordinates or as one slice per hyperparameter, with the trials
+  table, a rough importance of each hyperparameter, and each trial's curve on click.
 * `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
@@ -104,6 +110,9 @@ model
   point, on the same loss landscape, in 2D and 3D.
 * `notebooks/hidden_layers.livemd`: three tangled spirals, and how each layer bends them
   until a straight cut separates them.
+* `notebooks/hyperparameter_search.livemd`: 30 trials of learning rate, width and
+  weight decay on the spirals, half of them stopped early; the good region in 3D, and the
+  best configuration against a default.
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
