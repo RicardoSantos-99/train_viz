@@ -76,6 +76,17 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   with a slider, or as the change since the start; click one for its size over the
   epochs. The feature maps of each spatial layer for an example you pick, with the
   prediction at that epoch; a clicked filter is outlined in the maps it makes.
+* `TrainViz.Kino.Attribution` and `TrainViz.Attribution`: which inputs pushed one
+  prediction. Integrated gradients (checked for completeness), gradient × input or the
+  plain gradient, for the class you pick, drawn over the image or as signed bars per
+  feature, at any epoch.
+* `TrainViz.Kino.GradientFlow`: the gradient of every layer, epoch by epoch, as a
+  heatmap on a log scale, and the relative weight update per layer: vanishing,
+  exploding and dead gradients show where and since when.
+* `TrainViz.Kino.Attention` and `TrainViz.Attention`: the attention weights of a
+  transformer for one input, every head of every layer, the mean of the heads and the
+  rollout; any map large with its tokens, as a matrix or as lines. From weights you have
+  (Bumblebee's `output_attentions`) or live while training, with an epoch slider.
 * Inputs as images (`TrainViz.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
   channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
   (`image: {h, w}` for flat rows), with no dependency.
@@ -151,7 +162,13 @@ model
   them without being told, and training again without them.
 * `notebooks/convolutions.livemd`: a small CNN on MNIST (through `scidata`, with EXLA):
   its filters and feature maps, the digits it confuses, the hard and the mislabeled
-  ones, and how its layers arrange the classes (PCA, t-SNE and UMAP).
+  ones, how its layers arrange the classes (PCA, t-SNE and UMAP), and which pixels
+  pushed each prediction.
+* `notebooks/gradient_flow.livemd`: the same ten-layer network with sigmoids, whose
+  gradient fades by five orders of magnitude toward the input and never learns, and with
+  ReLUs.
+* `notebooks/attention.livemd`: a two-layer transformer written with Axon learning to
+  reverse a sequence of digits, and the anti-diagonal its attention draws.
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate

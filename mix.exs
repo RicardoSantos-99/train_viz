@@ -29,7 +29,8 @@ defmodule TrainViz.MixProject do
 
   @guides ~w(getting_started is_it_learning generalizing something_broken
              learning_rate_and_optimizers how_is_it_learning hyperparameters
-             what_is_it_getting_wrong convolutions record_and_replay without_axon)
+             what_is_it_getting_wrong convolutions why_this_prediction record_and_replay
+             without_axon)
 
   defp docs do
     [
@@ -40,6 +41,8 @@ defmodule TrainViz.MixProject do
         Widgets: ~r/^TrainViz\.Kino/,
         Training: [TrainViz.Axon, TrainViz.Control, TrainViz.Genetic, TrainViz.Topology],
         Analysis: [
+          TrainViz.Attention,
+          TrainViz.Attribution,
           TrainViz.Blocks,
           TrainViz.Conv,
           TrainViz.Embeddings,

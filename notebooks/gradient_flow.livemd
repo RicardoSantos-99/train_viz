@@ -1,0 +1,164 @@
+# Gradient flow: where a deep network stops learning
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+Backpropagation sends the error from the output back to the input, one layer at a
+time. At each layer the gradient is multiplied by that layer's weights and by the slope
+of its activation. A sigmoid's slope is at most 0.25: ten of them in a row can shrink
+the gradient by orders of magnitude before it reaches the first layers, which then
+barely change. This is the *vanishing gradient* problem, and it is why deep networks use
+ReLU, careful initializations and normalization layers.
+
+`TrainViz.Kino.GradientFlow` draws it: one row per layer, one column per epoch, the color
+the size of the gradient on a log scale. Here the same ten-layer network is trained
+twice on the same data, once with sigmoids and once with ReLUs.
+
+## The data
+
+Two interleaved spirals: no straight line separates them, so the network needs its
+depth.
+
+```elixir
+n = 1000
+key = Nx.Random.key(0)
+t = Nx.linspace(0.25, 3.0 * :math.pi(), n: n)
+{noise, key} = Nx.Random.normal(key, 0.0, 0.03, shape: {2 * n, 2})
+arm = Nx.stack([Nx.multiply(t, Nx.cos(t)), Nx.multiply(t, Nx.sin(t))], axis: 1) |> Nx.divide(5)
+
+x = Nx.concatenate([arm, Nx.negate(arm)]) |> Nx.add(noise)
+y = Nx.concatenate([Nx.broadcast(0.0, {n, 1}), Nx.broadcast(1.0, {n, 1})])
+
+{order, _} = Nx.Random.shuffle(key, Nx.iota({2 * n}))
+x = Nx.take(x, order)
+y = Nx.take(y, order)
+
+# A fixed sample to measure the gradients on at the end of each epoch.
+sample = {x[0..255], y[0..255]}
+:ok
+```
+
+## The models
+
+Ten dense layers of 32 units, then one output. Only the activation changes.
+
+```elixir
+deep = fn activation ->
+  Enum.reduce(1..10, Axon.input("x", shape: {nil, 2}), fn i, acc ->
+    acc
+    |> Axon.dense(32, name: "dense_#{i}")
+    |> Axon.activation(activation)
+  end)
+  |> Axon.dense(1, activation: :sigmoid, name: "output")
+end
+
+sigmoid_model = deep.(:sigmoid)
+relu_model = deep.(:relu)
+:ok
+```
+
+## The widgets
+
+The sigmoid network: its gradient flow, its health checks and its curves.
+
+```elixir
+Kino.Layout.grid([
+  TrainViz.Kino.GradientFlow.new(sigmoid_model, run: :sigmoid, id: :flow_sigmoid),
+  TrainViz.Kino.Health.new(model: sigmoid_model, run: :sigmoid, id: :health_sigmoid),
+  TrainViz.Kino.curves(run: :sigmoid, id: :curves_sigmoid)
+])
+```
+
+The ReLU network:
+
+```elixir
+Kino.Layout.grid([
+  TrainViz.Kino.GradientFlow.new(relu_model, run: :relu, id: :flow_relu),
+  TrainViz.Kino.curves(run: :relu, id: :curves_relu)
+])
+```
+
+## Training
+
+```elixir
+train = fn model, run ->
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
+    log: 0
+  )
+  |> TrainViz.Axon.attach(
+    run: run,
+    model: model,
+    loss: :binary_cross_entropy,
+    gradients: sample
+  )
+  |> Axon.Loop.run(Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(y, 64)), Axon.ModelState.empty(),
+    epochs: 20
+  )
+end
+
+train.(sigmoid_model, :sigmoid)
+train.(relu_model, :relu)
+:ok
+```
+
+## Reading the widgets
+
+**The sigmoid network.** The rows are the layers, the input side at the top, and each
+column an epoch. The bottom row (`output`) is bright: around 10⁻² there. Going up, every
+layer is darker than the one below, and `dense_1`, the first, ends near 10⁻⁷: about
+five orders of magnitude less than the output. Hover a cell for its value. The loss
+curve is flat at 0.693, which is ln 2: the network says 50% for every point and never
+gets better than a coin. The health widget names the layers whose gradient is over
+10,000 times below the largest.
+
+The gradient is only half of the problem. Measured on the same network, the outputs of
+its layers vary less and less from one input to the next: by about 0.09 after the
+first layer, 0.003 after the fifth, 0.000002 after the tenth. The sigmoids squash the
+differences between inputs as they go up, the same way they squash the gradient as it
+comes down, so the output is the same for every point.
+
+**The update ratio** (the second button) is how much each layer's weights changed in the
+epoch, relative to their size. Here it tells another story: the first layers change
+*more* than the last ones. The reason is the optimizer: Adam divides each step by the
+recent size of that weight's gradient, so a gradient 10⁵ times smaller still gives a
+step of about the same size. The first layers move, but in directions that a gradient
+of 10⁻⁷ does not point well, and the layers above them flatten whatever changes anyway.
+With plain SGD (see below) the update rows follow the gradient rows: the first layer
+changes by less than 10⁻⁷ of its size per epoch, and is in effect frozen.
+
+**The ReLU network.** The same ten layers, and the rows have about the same color from
+top to bottom: a ReLU passes the gradient through unchanged where it is active, so
+depth does not shrink it. The columns tell the story of the training instead: dim at
+the start, brightest while the loss is falling fastest (epochs 3 to 6), then fading as
+the loss approaches zero and there is little error left to send back. The network
+separates the spirals.
+
+## What to try
+
+* `Polaris.Optimizers.sgd(learning_rate: 0.1)` for both networks: the sigmoid network's
+  update ratio now fades toward the top like its gradient. The ReLU network still
+  learns, much more slowly (about 65% after 20 epochs in our runs).
+* `:tanh` instead of `:sigmoid`: its slope is up to 1 instead of 0.25, and it is centered
+  on zero. In our runs the fade is gone: the rows are within a factor of three of each
+  other, and the network separates the spirals.
+* Add `Axon.layer_norm()` after each dense layer of the sigmoid network: it starts as
+  faded as before, but within five epochs the gradient reaches the first layers. It
+  only gets to about 65% in 20 epochs: it helps, it is not a cure.
+* `learning_rate: 1.0e-1` with the ReLU network: not an explosion but the opposite.
+  After a few epochs every row turns black, the gradient exactly zero: the large steps
+  pushed the ReLUs to output zero for every input, and a ReLU at zero passes no
+  gradient back. The network is dead and stays at 50%.

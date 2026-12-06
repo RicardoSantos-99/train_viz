@@ -110,6 +110,13 @@ TrainViz.Kino.Embeddings.new(model, x_test, y_test,
 )
 ```
 
+And which pixels pushed each prediction (pick a digit; red pushed toward the class,
+blue away from it):
+
+```elixir
+TrainViz.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
+```
+
 ## Training
 
 ```elixir
@@ -198,6 +205,26 @@ The line under the chart says less here than on the spirals: MNIST's pixels are 
 almost separable by a straight cut (about 95% of these 500 test digits), so a linear
 classifier gains only a few points from `input` to `max_pool_1`. What the convolutions
 buy is not separability on these samples but features that hold for new digits.
+
+**Why this prediction.** Pick a digit: the map beside it says which pixels pushed the
+network toward its answer, red toward and blue away. With *Integrated gradients* (the
+default) the red follows the strokes, with blue patches where a piece of stroke argues
+for another digit. The note under the map checks the method's promise: the
+attributions add up to how much the class score grew from a black image to this one
+(20.01 against 19.92 for our first 3; the small gap is the 32-step approximation).
+
+*Gradient* is the classic saliency map: how much the score would move if one pixel
+changed a little. It is noisy and covers the black background too, which integrated
+gradients cannot do: they measure each pixel against the black baseline, so a pixel
+that is black in the image gets nothing, however much it matters. A 3 that would read
+as an 8 if its left side were closed shows that limit: click the 8 bar to explain
+class 8, and the integrated gradients only mark the strokes that are there (red on
+the curves an 8 shares, blue on the loose ends). For what is missing, look at the
+gradient view, which covers the whole image.
+
+Drag the slider to *start*: the untrained network gives about 10% to every digit and
+its map is speckled over the stroke. After the first epoch it is already confident,
+and the map has settled on the strokes.
 
 ## What to try
 

@@ -1,0 +1,203 @@
+# Attention: watching a tiny transformer learn to reverse
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+In a transformer, every position builds its next representation from a weighted mix of
+all the positions. The weights are the *attention*: for each position (the *query*), a
+row of numbers adding up to 1 that says how much it takes from each position (the
+*keys*). They are computed from the input, so they change with every sentence, and they
+are one of the few places where a transformer's working can be read directly.
+
+Here a transformer small enough to train in a minute learns one job: reverse a sequence
+of eight digits (`3 1 4 1 5 9 2 6` → `6 2 9 5 1 4 1 3`). To write the digit at position
+*i*, the network has to fetch the digit at position 7 − *i*. If attention does that, the
+maps should end up as an anti-diagonal. `TrainViz.Kino.Attention` shows whether they do,
+epoch by epoch.
+
+## The data
+
+```elixir
+seq = 8
+vocab = 10
+
+make = fn key, count ->
+  {x, key} = Nx.Random.randint(key, 0, vocab, shape: {count, seq})
+  y = Nx.reverse(x, axes: [1])
+  # One-hot targets, one per position: {count, 8, 10}.
+  {x, Nx.equal(Nx.new_axis(y, -1), Nx.iota({1, 1, vocab})), key}
+end
+
+{x, y, key} = make.(Nx.Random.key(0), 1024)
+{x_test, y_test, _} = make.(key, 256)
+:ok
+```
+
+## The model
+
+Two transformer layers of two heads each, written with Axon's building blocks. The
+attention weights are a layer of their own (`layer_1_attention`, `layer_2_attention`),
+so a second model that ends there can read them: `Axon.container/1` puts both in one
+output, and since it is built from the same layers it uses the same parameters.
+
+```elixir
+defmodule Tiny do
+  import Nx.Defn
+
+  # softmax(q·kᵀ / √d) for each head: {batch, heads, queries, keys}.
+  defn weights(q, k, opts \\ []) do
+    opts = keyword!(opts, heads: 2, mode: :inference)
+    q = split(q, opts[:heads])
+    k = split(k, opts[:heads])
+    scores = Nx.dot(q, [3], [0, 1], k, [3], [0, 1]) / Nx.sqrt(Nx.axis_size(q, 3))
+    Axon.Activations.softmax(scores, axis: -1)
+  end
+
+  # Each head's weighted mix of the values, the heads joined again.
+  defn mix(weights, v, opts \\ []) do
+    opts = keyword!(opts, heads: 2, mode: :inference)
+    {b, n, d} = Nx.shape(v)
+
+    Nx.dot(weights, [3], [0, 1], split(v, opts[:heads]), [2], [0, 1])
+    |> Nx.transpose(axes: [0, 2, 1, 3])
+    |> Nx.reshape({b, n, d})
+  end
+
+  defnp split(t, heads) do
+    {b, n, d} = Nx.shape(t)
+    t |> Nx.reshape({b, n, heads, div(d, heads)}) |> Nx.transpose(axes: [0, 2, 1, 3])
+  end
+
+  def layer(x, name, d) do
+    q = Axon.dense(x, d, name: "#{name}_query")
+    k = Axon.dense(x, d, name: "#{name}_key")
+    v = Axon.dense(x, d, name: "#{name}_value")
+    attention = Axon.layer(&weights/3, [q, k], name: "#{name}_attention", heads: 2)
+
+    mixed =
+      Axon.layer(&mix/3, [attention, v], name: "#{name}_mix", heads: 2)
+      |> Axon.dense(d, name: "#{name}_out")
+
+    x = x |> Axon.add(mixed) |> Axon.layer_norm(name: "#{name}_norm")
+
+    ff =
+      x
+      |> Axon.dense(4 * d, activation: :relu, name: "#{name}_ff_in")
+      |> Axon.dense(d, name: "#{name}_ff_out")
+
+    {x |> Axon.add(ff) |> Axon.layer_norm(name: "#{name}_ff_norm"), attention}
+  end
+end
+
+d = 32
+tokens = Axon.input("digits", shape: {nil, seq})
+positions = Axon.param("positions", {seq, d})
+
+x0 =
+  tokens
+  |> Axon.embedding(vocab, d, name: "embedding")
+  |> then(&Axon.layer(fn e, p, _opts -> Nx.add(e, p) end, [&1, positions], name: "position"))
+
+{x1, attention_1} = Tiny.layer(x0, "layer_1", d)
+{x2, attention_2} = Tiny.layer(x1, "layer_2", d)
+
+model = x2 |> Axon.dense(vocab, name: "next") |> Axon.softmax()
+attention_model = Axon.container({attention_1, attention_2})
+:ok
+```
+
+## The widgets
+
+The curves, and the attention for six test sequences (the buttons above the maps pick
+one; the tokens are the digits):
+
+```elixir
+TrainViz.Kino.curves()
+```
+
+```elixir
+TrainViz.Kino.Attention.new(attention_model, x_test[0..5], tokens: Nx.to_list(x_test[0..5]))
+```
+
+## Training
+
+```elixir
+accuracy = fn y_true, y_pred ->
+  Nx.equal(Nx.argmax(y_true, axis: -1), Nx.argmax(y_pred, axis: -1)) |> Nx.mean()
+end
+
+model
+|> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
+  log: 0
+)
+|> TrainViz.Axon.attach(
+  model: model,
+  loss: :categorical_cross_entropy,
+  validation: {x_test, y_test},
+  metrics: [{"accuracy", accuracy}]
+)
+|> Axon.Loop.run(Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(y, 64)), Axon.ModelState.empty(),
+  epochs: 12
+)
+
+:ok
+```
+
+## Reading the widgets
+
+**The curves.** The validation accuracy counts every position of the 256 test
+sequences. It stays near 10% for the first epochs, one digit in ten, as good as a
+guess, then climbs and reaches 100% between epochs 7 and 11 in our runs.
+
+**The maps.** Each small square is one head for the selected sequence: its rows are
+the positions writing the output, its columns the positions they read from. Drag the
+slider to *start*, the untrained network: every map is noise, each row spread over all
+eight positions. Around epoch 4 a diagonal starts to show in the second layer, from the
+bottom left to the top right. By the end, in one head of the second layer (in some
+runs both), each row puts over 0.95 of its weight on one cell: position 0 reads
+position 7, position 1 reads position 6, and so on. That is the reversal itself,
+learned from examples. Click that map and choose *Lines*: each digit on the left joined
+to the one it copies on the right, the lines crossing in the middle. Hover a digit for
+its weights.
+
+The first layer stays close to uniform in our runs, about 1/8 on each position: the
+second layer does the whole job, and the first barely matters. Its maps look busy only
+because each map is scaled to its own largest weight. Choose *0 to 1* to color by the
+weight itself: the first layer goes pale, the second keeps its dark diagonal.
+
+The other sequences (the buttons at the top) give almost the same maps: reversing only
+needs positions, never the digits, and the network attends by position.
+
+**The rollout** multiplies the layers' maps (heads averaged, plus the residual
+connection counted as half of each position keeping itself). Here it draws an X: the
+second layer's anti-diagonal, and a diagonal that comes from the residual assumption,
+not from anything the network does. Rollout is a rough summary for deep models with
+many heads; on a model this small the heads themselves say more.
+
+## What to try
+
+* Sorting instead of reversing: `y = Nx.sort(x, axis: 1)`. Where a position should look
+  now depends on the digits, so the maps differ from one sequence to the next (two to
+  three times more in our runs), and no single diagonal appears. It is a harder task:
+  about 84% after 12 epochs.
+* One layer: drop the second `Tiny.layer` and read the attention from the first. It still
+  reaches 100%, and its two heads share the anti-diagonal between them.
+* No positions: take out the `position` layer. Self-attention cannot tell positions
+  apart without them: the maps depend only on the digits, and the accuracy stops
+  around 30% (better than 10% only because the answer is always one of the eight digits
+  in the input).
+* Longer sequences (`seq = 16`) or more heads (`heads: 4` in both `Axon.layer` calls),
+  and the widget scales the maps down to fit.

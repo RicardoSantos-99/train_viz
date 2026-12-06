@@ -113,6 +113,25 @@ defmodule TrainViz.HealthTest do
     assert hd(Health.alerts(s)).level == "critical"
   end
 
+  test "vanishing relative to the layer that gets the most gradient" do
+    grads = fn first ->
+      %{
+        "dense_0" => %{"kernel" => Nx.tensor([[first]])},
+        "dense_1" => %{"kernel" => Nx.tensor([[0.1]])},
+        "dense_2" => %{"kernel" => Nx.tensor([[0.5]])}
+      }
+    end
+
+    s = Health.observe(Health.new(), %{}, %{type: :epoch, epoch: 0, gradients: grads.(2.0e-6)})
+    alert = s |> Health.alerts() |> Enum.find(&(&1.id == "vanishing"))
+
+    assert alert.detail =~
+             "In dense_0 the gradient norm is over 10,000 times smaller than in dense_2"
+
+    s = Health.observe(Health.new(), %{}, %{type: :epoch, epoch: 0, gradients: grads.(1.0e-3)})
+    refute "vanishing" in ids(s)
+  end
+
   test "with many layers, alerts name blocks" do
     params =
       for i <- 0..11, part <- ~w(query output), into: %{} do

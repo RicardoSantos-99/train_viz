@@ -15,7 +15,7 @@ defmodule TrainViz.Health do
   | `overfitting` | warning  | validation got worse for 3+ epochs while training improved    |
   | `dead`        | warning  | half or more of a ReLU layer outputs zero for every sample    |
   | `big_updates` | warning  | an epoch changed a layer's weights by more than 50%           |
-  | `vanishing`   | warning  | a layer's gradient norm is practically zero                   |
+  | `vanishing`   | warning  | a layer's gradient norm is practically zero, or 10⁴× below the largest |
   | `plateau`     | info     | the training loss improved less than 0.5% in 5 epochs        |
   | `frozen`      | info     | a layer's weights stopped changing for 3 epochs               |
 
@@ -272,7 +272,16 @@ defmodule TrainViz.Health do
             (is_number(first[n]) and first[n] > 0 and g > 100 * first[n]),
           do: n
 
-    vanishing = for n <- names, g = norms[n], finite?(g) and g < 1.0e-7, do: n
+    # Practically zero, or 10⁴ times below the layer that gets the most: the error
+    # barely reaches these layers, whatever the scale of the loss.
+    largest = names |> Enum.map(&norms[&1]) |> Enum.filter(&finite?/1) |> Enum.max(fn -> 0.0 end)
+    top = Enum.find(names, &(norms[&1] == largest))
+
+    vanishing =
+      for n <- names,
+          g = norms[n],
+          finite?(g) and (g < 1.0e-7 or g < largest * 1.0e-4),
+          do: n
 
     state =
       if exploding != [] do
@@ -296,11 +305,23 @@ defmodule TrainViz.Health do
         "warning",
         where,
         "Vanishing gradients",
-        "In #{layers_text(state, vanishing, names)} the gradient norm is practically zero: these layers no longer learn.",
+        vanishing_text(state, vanishing, names, norms, top),
         "Common with saturated sigmoid/tanh or dead ReLUs in deep networks. Try ReLU-family activations, normalization layers or a different initialization."
       )
     else
       resolve(state, "vanishing")
+    end
+  end
+
+  defp vanishing_text(state, vanishing, names, norms, top) do
+    where = layers_text(state, vanishing, names)
+    smallest = vanishing |> Enum.map(&norms[&1]) |> Enum.min()
+
+    if norms[top] * 1.0e-4 > max(smallest, 1.0e-30) and norms[top] > 1.0e-7 do
+      "In #{where} the gradient norm is over 10,000 times smaller than in #{top} " <>
+        "(#{fmt(smallest)} against #{fmt(norms[top])}): the error barely reaches these layers."
+    else
+      "In #{where} the gradient norm is practically zero: these layers no longer learn."
     end
   end
 

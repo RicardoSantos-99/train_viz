@@ -385,9 +385,16 @@ if Code.ensure_loaded?(Axon) do
           {model, loss} = model_and_loss!(opts, :gradients)
           {_init, predict} = Axon.build(model)
 
+          # The sample goes in as an argument: captured in the closure, its tensors would
+          # clash with the traced ones under a compiler such as EXLA.
+          grad =
+            Nx.Defn.jit(fn state, x, y ->
+              Nx.Defn.grad(state.data, fn p -> loss.(y, predict.(%{state | data: p}, x)) end)
+            end)
+
           fn
             %{model_state: %Axon.ModelState{} = state} ->
-              Nx.Defn.grad(state.data, fn p -> loss.(y, predict.(%{state | data: p}, x)) end)
+              grad.(state, x, y)
 
             _ ->
               %{}
