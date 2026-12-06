@@ -12,6 +12,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     line under the chart is the accuracy of a linear classifier on that layer, epoch by
     epoch (`TrainViz.Embeddings.linear/2`): the same story as a number.
 
+    PCA keeps the large distances, so it shows whether the classes are far apart, but
+    it can flatten clusters into each other. With `projections: [:tsne, :umap]` the
+    widget also lays the points out with t-SNE or UMAP (`TrainViz.Manifold`), which keep
+    the neighborhoods instead: a button switches between them. Those take a second or
+    more per layer and epoch, so they are computed apart from the training and epochs
+    that arrive meanwhile are skipped; each epoch starts from the previous layout, so
+    the points stay where they were.
+
     Works with any Axon model (dense, convolutional...) and with
     `TrainViz.Topology`. It needs the weights in the epoch events (the default of
     `TrainViz.Axon.attach/2`). A new run (`:start` event) starts over, so give it `run:`
@@ -22,6 +30,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         spaced so sorted data still has every class;
       * `:layers` — the layer names to offer (default: every hidden layer, the input and
         the output when it has more than one unit; see `TrainViz.Embeddings.layers/2`);
+      * `:projections` — `[:pca]` (default), or with `:tsne` and/or `:umap` as well
+        (2D only);
       * `:classes` — names for the classes, by index;
       * `:image` — show the hovered example as a picture: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `TrainViz.Image`);
@@ -32,7 +42,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS
     use Kino.JS.Live
 
-    alias TrainViz.{Embeddings, History}
+    alias TrainViz.{Embeddings, History, Manifold, PCA}
+
+    @neighbor [:tsne, :umap]
 
     def new(model, x, y, opts \\ []) do
       id = Keyword.get(opts, :id, :train_viz_embeddings)
@@ -53,10 +65,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       if layers == [], do: raise(ArgumentError, "no layer to project")
       names = Enum.map(layers, & &1.name)
       labels = Embeddings.labels(y)
+      methods = methods(Keyword.get(opts, :projections, [:pca]))
 
       client = %{
         layers: Enum.map(layers, &Map.take(&1, [:name, :units, :op])),
         default: default_layer(layers),
+        methods: methods,
         labels: %{kind: elem(labels, 0), values: elem(labels, 1)},
         classes: class_names(labels, Keyword.get(opts, :classes)),
         inputs: inputs(x),
@@ -72,7 +86,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           activations: Embeddings.activations(model, names),
           labels: labels,
           x: x,
-          max: client.max
+          max: client.max,
+          methods: methods
         })
 
       TrainViz.listen(
@@ -91,6 +106,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       widget
+    end
+
+    defp methods(list) do
+      list = List.wrap(list)
+      unknown = list -- [:pca | @neighbor]
+
+      if unknown != [],
+        do:
+          raise(
+            ArgumentError,
+            "unknown projections #{inspect(unknown)}, use :pca, :tsne or :umap"
+          )
+
+      [:pca | Enum.filter(@neighbor, &(&1 in list))]
     end
 
     # Evenly spaced rows, so data sorted by class still shows every class.
@@ -142,7 +171,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          max: opts.max,
          frames: %{},
          previous: nil,
-         error: nil
+         error: nil,
+         generation: 0,
+         neighbor: Map.new(opts.methods -- [:pca], &{&1, idle()})
        )}
     end
 
@@ -159,36 +190,155 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @impl true
-    def handle_event("history", %{"layer" => layer}, ctx) do
-      send_event(ctx, ctx.origin, "history", %{layer: layer, frames: history(ctx, layer)})
+    def handle_event("history", %{"layer" => layer} = params, ctx) do
+      method = Map.get(params, "method", "pca")
+
+      send_event(ctx, ctx.origin, "history", %{
+        layer: layer,
+        method: method,
+        frames: history(ctx, method, layer)
+      })
+
       {:noreply, ctx}
     end
 
     @impl true
     def handle_cast({type, epoch, params}, ctx) do
-      ctx = if type == :start, do: assign(ctx, frames: %{}, previous: nil), else: ctx
+      ctx = if type == :start, do: restart(ctx), else: ctx
 
       try do
         acts = ctx.assigns.activations.(params, ctx.assigns.x)
         frame = Embeddings.frame(acts, ctx.assigns.labels, ctx.assigns.previous)
         shown = Map.new(frame, fn {layer, f} -> {layer, client_frame(epoch, f)} end)
+        frames = push(ctx.assigns.frames, "pca", shown, ctx.assigns.max)
+        broadcast_event(ctx, "frame", %{reset: type == :start, method: "pca", layers: shown})
+        ctx = assign(ctx, frames: frames, previous: frame, error: nil)
 
-        frames =
-          Enum.reduce(shown, ctx.assigns.frames, fn {layer, f}, acc ->
-            Map.update(acc, layer, [f], &History.push(&1, f, ctx.assigns.max))
-          end)
+        # t-SNE and UMAP: started now if idle, otherwise the newest epoch waits its turn.
+        job = %{
+          generation: ctx.assigns.generation,
+          epoch: epoch,
+          acts: acts,
+          linear: Map.new(frame, fn {layer, f} -> {layer, f.linear} end)
+        }
 
-        broadcast_event(ctx, "frame", %{reset: type == :start, layers: shown})
-        {:noreply, assign(ctx, frames: frames, previous: frame, error: nil)}
+        {:noreply, Enum.reduce(Map.keys(ctx.assigns.neighbor), ctx, &queue(&2, &1, job))}
       rescue
-        e ->
-          message = Exception.message(e)
-          broadcast_event(ctx, "error", %{message: message})
-          {:noreply, assign(ctx, error: message)}
+        e -> {:noreply, failed(ctx, Exception.message(e))}
       end
     end
 
-    defp history(ctx, layer), do: ctx.assigns.frames |> Map.get(layer, []) |> Enum.reverse()
+    # A t-SNE or UMAP job ended.
+    @impl true
+    def handle_info({:DOWN, ref, :process, _pid, reason}, ctx) do
+      case Enum.find(ctx.assigns.neighbor, fn {_, n} -> n.ref == ref end) do
+        nil ->
+          {:noreply, ctx}
+
+        {method, state} ->
+          ctx = put_neighbor(ctx, method, %{state | ref: nil, pid: nil})
+
+          ctx =
+            case reason do
+              {:done, job, layouts} when job.generation == ctx.assigns.generation ->
+                neighbor_frames(ctx, method, job, layouts)
+
+              {:done, _old, _} ->
+                ctx
+
+              reason ->
+                failed(ctx, "#{method}: #{Exception.format_exit(reason)}")
+            end
+
+          state = ctx.assigns.neighbor[method]
+
+          {:noreply,
+           if(state.pending,
+             do: run(put_neighbor(ctx, method, %{state | pending: nil}), method, state.pending),
+             else: ctx
+           )}
+      end
+    end
+
+    def handle_info(_message, ctx), do: {:noreply, ctx}
+
+    defp idle, do: %{ref: nil, pid: nil, pending: nil, raw: %{}, shown: %{}}
+
+    # A new run: everything starts over, and a job still running is dropped.
+    defp restart(ctx) do
+      for {_, %{pid: pid}} <- ctx.assigns.neighbor, pid, do: Process.exit(pid, :kill)
+
+      assign(ctx,
+        frames: %{},
+        previous: nil,
+        generation: ctx.assigns.generation + 1,
+        neighbor: Map.new(ctx.assigns.neighbor, fn {m, _} -> {m, idle()} end)
+      )
+    end
+
+    defp queue(ctx, method, job) do
+      state = ctx.assigns.neighbor[method]
+
+      if state.ref,
+        do: put_neighbor(ctx, method, %{state | pending: job}),
+        else: run(ctx, method, job)
+    end
+
+    defp run(ctx, method, job) do
+      state = ctx.assigns.neighbor[method]
+      raw = state.raw
+
+      {pid, ref} =
+        spawn_monitor(fn ->
+          layouts =
+            Map.new(job.acts, fn {layer, acts} ->
+              {layer, apply(Manifold, method, [acts, [init: raw[layer]]])}
+            end)
+
+          exit({:done, job, layouts})
+        end)
+
+      put_neighbor(ctx, method, %{state | ref: ref, pid: pid})
+    end
+
+    defp neighbor_frames(ctx, method, job, layouts) do
+      state = ctx.assigns.neighbor[method]
+
+      aligned =
+        Map.new(layouts, fn {layer, layout} ->
+          centered = Nx.subtract(layout, Nx.mean(layout, axes: [0]))
+          {layer, centered |> PCA.normalize() |> PCA.align(state.shown[layer])}
+        end)
+
+      shown =
+        Map.new(aligned, fn {layer, p2} ->
+          {layer, %{epoch: job.epoch, p2: flat(p2), linear: job.linear[layer]}}
+        end)
+
+      name = Atom.to_string(method)
+      broadcast_event(ctx, "frame", %{reset: false, method: name, layers: shown})
+
+      ctx
+      |> assign(frames: push(ctx.assigns.frames, name, shown, ctx.assigns.max))
+      |> put_neighbor(method, %{state | raw: layouts, shown: aligned})
+    end
+
+    defp put_neighbor(ctx, method, state),
+      do: assign(ctx, neighbor: Map.put(ctx.assigns.neighbor, method, state))
+
+    defp push(frames, method, shown, max) do
+      Enum.reduce(shown, frames, fn {layer, f}, acc ->
+        Map.update(acc, {method, layer}, [f], &History.push(&1, f, max))
+      end)
+    end
+
+    defp failed(ctx, message) do
+      broadcast_event(ctx, "error", %{message: message})
+      assign(ctx, error: message)
+    end
+
+    defp history(ctx, method \\ "pca", layer),
+      do: ctx.assigns.frames |> Map.get({method, layer}, []) |> Enum.reverse()
 
     defp client_frame(epoch, f) do
       %{

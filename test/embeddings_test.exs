@@ -222,3 +222,57 @@ defmodule TrainViz.Kino.EmbeddingsTest do
     TrainViz.stop(:embeddings_test)
   end
 end
+
+defmodule TrainViz.Kino.EmbeddingsNeighborsTest do
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  setup :configure_livebook_bridge
+
+  test "t-SNE and UMAP frames follow the PCA ones, and a new run drops them" do
+    model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(5, activation: :tanh) |> Axon.dense(2)
+    {init, _} = Axon.build(model)
+    state = init.(Nx.template({1, 3}, :f32), Axon.ModelState.empty())
+    {x, _} = Nx.Random.uniform(Nx.Random.key(4), shape: {40, 3})
+    y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:s64)
+
+    widget =
+      TrainViz.Kino.Embeddings.new(model, x, y, projections: [:umap, :tsne], id: :emb_neighbors)
+
+    data = connect(widget)
+    assert data.methods == [:pca, :tsne, :umap]
+
+    TrainViz.emit(%{}, %{type: :start, params: state.data})
+    assert_broadcast_event(widget, "frame", %{method: "pca", reset: true}, 2000)
+
+    for method <- ["tsne", "umap"] do
+      assert_broadcast_event(
+        widget,
+        "frame",
+        %{method: ^method, layers: %{"tanh_0" => %{epoch: nil, p2: p2, linear: linear}}},
+        30_000
+      )
+
+      assert length(p2) == 80 and is_number(linear)
+    end
+
+    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
+
+    assert_broadcast_event(
+      widget,
+      "frame",
+      %{method: "tsne", layers: %{"input" => %{epoch: 0}}},
+      30_000
+    )
+
+    push_event(widget, "history", %{"layer" => "input", "method" => "tsne"})
+    assert_receive {:event, "history", %{method: "tsne", frames: [_, _]}, _}, 1000
+
+    assert_raise ArgumentError, ~r/unknown projections/, fn ->
+      TrainViz.Kino.Embeddings.new(model, x, y, projections: [:mds])
+    end
+
+    TrainViz.stop(:emb_neighbors)
+  end
+end

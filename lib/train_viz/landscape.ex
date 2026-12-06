@@ -167,8 +167,9 @@ defmodule TrainViz.Landscape do
     |> Enum.reject(fn {_, epochs} -> epochs == [] end)
   end
 
-  defp data(%{__struct__: Axon.ModelState, data: data}), do: data
-  defp data(params), do: params
+  @doc false
+  def data(%{__struct__: Axon.ModelState, data: data}), do: data
+  def data(params), do: params
 
   # Runs with the same parameters as the first one (the :center run when given).
   defp compatible([], _), do: raise(ArgumentError, "no trajectory to draw")
@@ -328,37 +329,34 @@ defmodule TrainViz.Landscape do
 
   defp orthogonal(v, d), do: Nx.subtract(v, Nx.multiply(Nx.dot(v, d), d))
 
-  # Filter-normalized random directions: for each tensor with two or more axes, every
-  # slice along the last axis (an output neuron or filter) gets the norm of the same
-  # slice of the weights. Vectors (biases, normalization) stay fixed.
+  # Two filter-normalized random directions, as the columns of a {P, 2} matrix.
   defp random(origin, spec, seed) do
-    key = Nx.Random.key(seed)
-
     {columns, _} =
-      Enum.map_reduce([1, 2], key, fn _, key ->
-        {parts, key} =
-          Enum.map_reduce(spec, key, fn {path, shape}, key ->
-            w = origin |> get_in(path) |> Nx.as_type(:f32)
-
-            if tuple_size(shape) < 2 do
-              {Nx.broadcast(0.0, shape) |> Nx.flatten(), key}
-            else
-              {r, key} = Nx.Random.normal(key, shape: shape, type: :f32)
-              axes = Enum.to_list(0..(tuple_size(shape) - 2))
-
-              norm = fn t ->
-                t |> Nx.pow(2) |> Nx.sum(axes: axes, keep_axes: true) |> Nx.sqrt()
-              end
-
-              {r |> Nx.multiply(Nx.divide(norm.(w), Nx.add(norm.(r), 1.0e-10))) |> Nx.flatten(),
-               key}
-            end
-          end)
-
-        {Nx.concatenate(parts), key}
-      end)
+      Enum.map_reduce([1, 2], Nx.Random.key(seed), fn _, key -> direction(origin, spec, key) end)
 
     Nx.stack(columns, axis: 1)
+  end
+
+  @doc false
+  # A filter-normalized random direction, flat: for each tensor with two or more axes,
+  # every slice along the last axis (an output neuron or filter) gets the norm of the
+  # same slice of the weights. Vectors (biases, normalization) stay fixed. `{d, key}`.
+  def direction(origin, spec, key) do
+    {parts, key} =
+      Enum.map_reduce(spec, key, fn {path, shape}, key ->
+        w = origin |> get_in(path) |> Nx.as_type(:f32)
+
+        if tuple_size(shape) < 2 do
+          {Nx.broadcast(0.0, shape) |> Nx.flatten(), key}
+        else
+          {r, key} = Nx.Random.normal(key, shape: shape, type: :f32)
+          axes = Enum.to_list(0..(tuple_size(shape) - 2))
+          norm = fn t -> t |> Nx.pow(2) |> Nx.sum(axes: axes, keep_axes: true) |> Nx.sqrt() end
+          {r |> Nx.multiply(Nx.divide(norm.(w), Nx.add(norm.(r), 1.0e-10))) |> Nx.flatten(), key}
+        end
+      end)
+
+    {Nx.concatenate(parts), key}
   end
 
   defp inverse2(m) do

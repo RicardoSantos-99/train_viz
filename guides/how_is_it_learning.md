@@ -1,7 +1,7 @@
 # How is it learning?
 
-The curves say *that* the loss goes down. These two widgets show *how*: where the
-weights go, and what the layers do to the data.
+The curves say *that* the loss goes down. These widgets show *how*: where the weights
+go, what kind of minimum they end in, and what the layers do to the data.
 
 ## The loss landscape
 
@@ -26,6 +26,21 @@ surface is computed in the background when a run ends. With EXLA it is much fast
 lower `:resolution` or `:samples` for large models. `TrainViz.Landscape.compute/2`
 does the same without Kino.
 
+## Sharp or flat minimum
+
+```elixir
+TrainViz.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
+```
+
+When each run ends, the widget pushes its final weights in random directions at growing
+distances and plots the loss against the distance: one curve per run, with a band for
+the spread over the directions. A curve that stays low further out is a flatter
+minimum; *reach* is how far the weights can move before the loss rises by 0.1. The 3D
+view draws each direction as a spoke around the minimum: a narrow funnel or a wide
+bowl. The directions are filter-normalized and the same for every run, so runs of the
+same network compare, such as a large batch against a small one.
+`TrainViz.Sharpness.profile/2` does the same without Kino.
+
 ## What each layer does with the data
 
 ```elixir
@@ -40,8 +55,17 @@ layer is to separating the classes with a straight cut, which is all the layers 
 it need. Each frame is turned to match the previous one, so the points move instead of
 flipping.
 
+PCA keeps the large distances and can flatten clusters into each other. With
+`projections: [:tsne, :umap]`, buttons switch to t-SNE or UMAP (`TrainViz.Manifold`),
+which keep the neighborhoods instead: on MNIST's last hidden layer they show each digit
+as a group of its own where PCA mixes most of them. They take a second or two per layer
+and epoch and are computed apart from the training, each epoch starting from the
+previous layout; they are drawn in 2D only.
+
 Works with any Axon model, convolutional ones included (`layers:` picks which layers to
 offer). When the inputs are images, hovering a point shows its picture.
 
 Notebooks: `loss_landscape.livemd` (SGD, momentum and Adam from the same start),
-`hidden_layers.livemd` (three spirals untangled layer by layer).
+`sharp_minima.livemd` (a batch of 32 against a batch of 2000 on MNIST),
+`hidden_layers.livemd` (three spirals untangled layer by layer), `convolutions.livemd`
+(t-SNE and UMAP of a CNN's layers).

@@ -1,0 +1,142 @@
+# Sharp and flat minima
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:scidata, "~> 0.1"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+Two trainings of the same network on the same data can both end with a training loss
+near zero and still have ended in different places. Some minima are wide bowls: move the
+weights a little and the loss barely changes. Others are narrow valleys: a small step
+aside and the loss climbs. The usual argument is that flat minima generalize better,
+since new data shifts the loss a little, like moving the weights does.
+
+Keskar et al. (2017) found that training with large batches tends to end in sharper
+minima than training with small ones. This notebook trains the same network from the
+same starting weights twice, with a batch of 32 and a batch of 2000, and measures how
+sharp each minimum is.
+
+## The data and the model
+
+MNIST, flattened to 784 pixels: 10,000 images to train, 2,000 to test. A dense network
+with two hidden layers is big enough for the difference to show; on tiny networks it
+comes and goes from one run to the next.
+
+```elixir
+{{images, _, shape}, {labels, _, _}} = Scidata.MNIST.download()
+
+all_x = images |> Nx.from_binary(:u8) |> Nx.reshape({elem(shape, 0), 784}) |> Nx.divide(255.0)
+all_y = labels |> Nx.from_binary(:u8) |> Nx.new_axis(1) |> Nx.equal(Nx.iota({1, 10})) |> Nx.as_type(:f32)
+
+x = all_x[0..9999]
+y = all_y[0..9999]
+x_test = all_x[50000..51999]
+y_test = all_y[50000..51999]
+
+model =
+  Axon.input("pixels", shape: {nil, 784})
+  |> Axon.dense(256, activation: :relu)
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(10, activation: :softmax)
+
+# The same starting weights for both runs.
+{init, _} = Axon.build(model)
+start = init.(Nx.template({1, 784}, :f32), Axon.ModelState.empty())
+:ok
+```
+
+## The widgets
+
+Both runs side by side, train and test:
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+```
+
+How sharp each minimum is, measured when the run ends:
+
+```elixir
+TrainViz.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
+```
+
+## Training
+
+The small batch takes 313 steps per epoch, the large one 5: the large batch needs many
+more epochs to reach a training loss as low. Both use Adam with the same learning rate.
+
+```elixir
+train = fn name, batch, epochs ->
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
+    log: 0
+  )
+  |> Axon.Loop.metric(:accuracy)
+  |> TrainViz.Axon.attach(
+    run: name,
+    hyperparams: [batch: batch],
+    model: model,
+    loss: :categorical_cross_entropy,
+    validation: {x_test, y_test}
+  )
+  |> Axon.Loop.run(Stream.zip(Nx.to_batched(x, batch), Nx.to_batched(y, batch)), start,
+    epochs: epochs,
+    compiler: EXLA
+  )
+end
+
+train.("batch 32", 32, 15)
+train.("batch 2000", 2000, 300)
+:ok
+```
+
+## Reading the widgets
+
+**The curves.** Both runs reach a training accuracy of 99–100% and a test accuracy
+around 95–96%. The large batch drives its training loss much lower (about 0.0001
+against 0.005 to 0.03), after twenty times more epochs. The small batch's test loss (dashed)
+climbs again in its last epochs while its training loss keeps falling: it starts to
+memorize.
+
+**The sharpness.** Each curve is the loss when the final weights are moved by a given
+radius in a random direction (a radius of 0.1 moves every neuron's weights by a tenth
+of their own size), the median over 24 directions with a band for the spread. Close to
+the minimum the large batch is far lower, since its minimum is deeper. Further out it
+climbs much faster: at a radius of 1 its loss is about 1.7, three to five times the
+small batch's. Its *reach*, how far the weights can move before the loss rises by 0.1,
+is around 0.52; the small batch's between 0.58 and 0.76. In four trainings from
+different starting weights the order never changed.
+
+Switch to **3D**: each spoke is one direction, the loss climbing outwards from the
+minimum at the center. The large batch is a deep, narrow funnel; the small batch a
+shallow bowl that only rises at the edge. Click the run names to switch: the height
+scale is the same.
+
+**Did the flatter minimum generalize better?** Not here. In those four trainings the
+test accuracies of the two batch sizes were within a few tenths of a percent of each
+other, and either one could come out ahead. Sharpness measures something real about
+where training ended, but it is not a forecast of the test score: the link is debated
+(Dinh et al., 2017, show that rescaling the weights can make a minimum look as sharp as
+you like). Filter-normalized directions, used here, are what make the comparison
+between two runs of the same network fair.
+
+## What to try
+
+* `batch 2000` for only 30 epochs: its training loss stays around 0.05 and its reach
+  is even shorter (about 0.43): sharpness is about where the run stopped, not only about
+  the batch size.
+* A larger learning rate for the large batch (`learning_rate: 1.0e-2`): in our runs it
+  ended about as sharp, with a test accuracy as good or slightly better.
+* `TrainViz.Kino.Sharpness.measure(widget, "name", params)` measures weights you
+  trained elsewhere.

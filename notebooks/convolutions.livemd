@@ -105,7 +105,8 @@ And how three layers arrange the test digits (hover a point to see its digit):
 TrainViz.Kino.Embeddings.new(model, x_test, y_test,
   samples: 500,
   classes: digits,
-  layers: ["input", "max_pool_1", "relu_2"]
+  layers: ["input", "max_pool_1", "relu_2"],
+  projections: [:tsne, :umap]
 )
 ```
 
@@ -179,6 +180,19 @@ stroke is unlike any other digit); the rest overlap. In `relu_2`, the last layer
 the output, most digits have a region of their own: sixes, threes, fives and sevens are
 plain groups. Ten classes cannot all be apart in two directions, so some still overlap
 in 2D; the 3D view separates more.
+
+PCA keeps the large distances and flattens the rest. **t-SNE** and **UMAP** (the buttons
+next to PCA) keep the neighborhoods instead: points that are close in the layer stay
+close in the picture. In `relu_2` at the last epoch, UMAP puts each of the ten digits in
+a group of its own, with a few strays (the digits the network gets wrong); t-SNE does
+almost the same, with a digit or two split into smaller groups. Drag the slider to
+*start*: even the untrained network keeps some neighborhoods (a random projection of
+the pixels still puts similar drawings together), but 4, 7 and 9 share one region and
+most of the others overlap. In `input`, the raw pixels, 0, 1, 2 and 6 already have
+their own groups and 4, 7 and 9 do not: the classic MNIST picture. The distances
+between groups and their sizes mean little in these two views; PCA shows those. Each
+takes a second or two per layer and epoch, computed apart from the training; epochs
+that arrive meanwhile are skipped.
 
 The line under the chart says less here than on the spirals: MNIST's pixels are already
 almost separable by a straight cut (about 95% of these 500 test digits), so a linear

@@ -48,8 +48,10 @@ defmodule TrainViz.MixProject do
           TrainViz.Image,
           TrainViz.Landscape,
           TrainViz.LRFinder,
+          TrainViz.Manifold,
           TrainViz.Race,
-          TrainViz.Search
+          TrainViz.Search,
+          TrainViz.Sharpness
         ],
         Recordings: [TrainViz.Recorder]
       ]

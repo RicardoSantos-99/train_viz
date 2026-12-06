@@ -47,7 +47,12 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   sample of inputs, projected to 2D or 3D with PCA and colored by class, epoch by epoch,
   with a slider and ▶; under it, how well a straight cut separates the classes in that
   layer (a linear probe). Any Axon model, convolutional too. `TrainViz.Embeddings` does
-  the computation.
+  the computation. With `projections: [:tsne, :umap]`, t-SNE and UMAP layouts too
+  (`TrainViz.Manifold`, in plain Elixir), which keep neighborhoods that PCA flattens.
+* `TrainViz.Kino.Sharpness` and `TrainViz.Sharpness`: how sharp the minimum each run
+  ended in is. The final weights pushed in filter-normalized random directions at
+  growing radii: loss × radius per run with a band over the directions, the *reach*
+  (how far before the loss rises by 0.1), and the directions as spokes in 3D.
 * `TrainViz.Search.run/3` and `TrainViz.Kino.Search`: hyperparameter search. Ranges on
   a linear or log scale and choices, sampled at random (Monte Carlo), by Latin hypercube
   or Halton; trials in parallel; the median stopping rule stops the bad ones early. The
@@ -131,6 +136,9 @@ model
   dropout and a small network compared, and early stopping.
 * `notebooks/loss_landscape.livemd`: SGD, momentum and Adam from the same starting
   point, on the same loss landscape, in 2D and 3D.
+* `notebooks/sharp_minima.livemd`: the same MNIST network trained with a batch of 32
+  and a batch of 2000 from the same start; the large batch ends in a sharper minimum,
+  with no consistent difference in test accuracy.
 * `notebooks/hidden_layers.livemd`: three tangled spirals, and how each layer bends them
   until a straight cut separates them.
 * `notebooks/hyperparameter_search.livemd`: 30 trials of learning rate, width and
@@ -143,7 +151,7 @@ model
   them without being told, and training again without them.
 * `notebooks/convolutions.livemd`: a small CNN on MNIST (through `scidata`, with EXLA):
   its filters and feature maps, the digits it confuses, the hard and the mislabeled
-  ones, and how its layers arrange the classes.
+  ones, and how its layers arrange the classes (PCA, t-SNE and UMAP).
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
