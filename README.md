@@ -18,6 +18,9 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   for the next batch, TrainViz's own events, validation, gradients and weight copies
   after each epoch; steps and samples per second, compile time, memory, and the
   bottleneck named with what to try.
+* `TrainViz.Kino.Samples`: what the model produces, epoch by epoch, from a function of
+  the weights: text, answers marked right or wrong against the expected ones, or images,
+  one epoch at a time or as a timeline.
 * `TrainViz.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N
   steps. With `validation: {x, y}` it also evaluates a held-out set every epoch; the
   `validation_*` metrics go into the loop state too, so `Axon.Loop.early_stop/3` can use them.
@@ -154,6 +157,9 @@ model
 * `notebooks/performance.livemd`: a CNN on MNIST whose data augmentation, run in the
   data stream without a compiler, leaves it waiting 97% of the time; the same compiled,
   over twenty times faster; a validation set too large for short epochs; batch sizes.
+* `notebooks/samples.livemd`: a network learning to add two-digit numbers, its answers
+  followed epoch by epoch (the units digit right long before the tens), and an
+  autoencoder's reconstructions of MNIST digits sharpening.
 * `notebooks/milestone1_perceptron.livemd`: a perceptron, curves and boundary.
 * `notebooks/network_as_graph.livemd`: XOR with the graph, heatmaps and the progress
   panel (pause and stop).

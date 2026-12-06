@@ -1,0 +1,169 @@
+# What does it produce?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:scidata, "~> 0.1"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+A loss going down says the model is getting better, not at what. For a model that
+writes, answers or draws, the most direct check is to look at what it produces, epoch
+after epoch: which answers come right first, which stay wrong, what a reconstruction
+looks like before it looks like anything.
+
+`TrainViz.Kino.Samples` takes a function of the weights that makes a few samples, runs
+it at the start and after every epoch, and keeps all of them: one epoch at a time with
+a slider, or all of them as a timeline.
+
+## A network that adds
+
+The task: two numbers from 0 to 99, the three digits of their sum. Each digit of the
+input is one-hot (four digits, 40 inputs), and the network answers the three digits of
+the sum, each as a choice among ten. 8000 of the 10,000 possible problems to train on;
+the other 2000 it never sees.
+
+```elixir
+:rand.seed(:exsss, {1, 2, 3})
+pairs = Enum.shuffle(for a <- 0..99, b <- 0..99, do: {a, b})
+{train_pairs, test_pairs} = Enum.split(pairs, 8000)
+
+digits = fn n, k -> n |> Integer.to_string() |> String.pad_leading(k, "0") |> String.graphemes() |> Enum.map(&String.to_integer/1) end
+
+one_hot = fn rows, k ->
+  rows |> Nx.tensor() |> Nx.new_axis(-1) |> Nx.equal(Nx.iota({1, 1, 10})) |> Nx.reshape({length(rows), k, 10}) |> Nx.as_type(:f32)
+end
+
+inputs = fn ps -> ps |> Enum.map(fn {a, b} -> digits.(a, 2) ++ digits.(b, 2) end) |> one_hot.(4) |> Nx.reshape({length(ps), 40}) end
+targets = fn ps -> ps |> Enum.map(fn {a, b} -> digits.(a + b, 3) end) |> one_hot.(3) end
+
+x = inputs.(train_pairs)
+y = targets.(train_pairs)
+x_test = inputs.(test_pairs)
+y_test = targets.(test_pairs)
+
+model =
+  Axon.input("x", shape: {nil, 40})
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(30)
+  |> Axon.reshape({:batch, 3, 10})
+  |> Axon.activation(:softmax)
+
+{Nx.shape(x), Nx.shape(y)}
+```
+
+The samples: twelve problems from the unseen ones, the network's answer and the right
+one. Returning `{input, output, expected}` tuples makes the widget mark each answer and
+score the epoch.
+
+```elixir
+problems = Enum.take(test_pairs, 12)
+x_problems = inputs.(problems)
+
+TrainViz.Kino.Samples.new(fn state ->
+  answers = Axon.predict(model, state, x_problems) |> Nx.argmax(axis: -1) |> Nx.to_list()
+
+  Enum.zip_with(problems, answers, fn {a, b}, answer ->
+    {"#{a} + #{b}", Enum.join(answer), a + b |> Integer.to_string() |> String.pad_leading(3, "0")}
+  end)
+end)
+```
+
+```elixir
+state =
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3), log: 0)
+  |> TrainViz.Axon.attach(every: 50)
+  |> Axon.Loop.run(Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(y, 64)), Axon.ModelState.empty(), epochs: 20)
+
+:trained
+```
+
+Switch to *all epochs*. Read a column downwards: at the start the answers are noise.
+The last digit (the units) settles first, within a few epochs: it only depends on the
+two units digits of the problem. The middle digit takes much longer: it depends on the
+two tens digits *and* on whether the units carry.
+
+The same on all 2000 unseen problems, digit by digit, and whole answers with and
+without a carry:
+
+```elixir
+predicted = Axon.predict(model, state, x_test) |> Nx.argmax(axis: -1)
+truth = Nx.argmax(y_test, axis: -1)
+right = Nx.equal(predicted, truth)
+whole = Nx.all(right, axes: [1])
+
+carry = test_pairs |> Enum.map(fn {a, b} -> rem(a, 10) + rem(b, 10) >= 10 end) |> Nx.tensor(type: :u8)
+share = fn mask -> Nx.select(mask, whole, 0) |> Nx.sum() |> Nx.divide(Nx.sum(mask)) |> Nx.to_number() end
+
+%{
+  "right, per digit (hundreds, tens, units)" => right |> Nx.mean(axes: [0]) |> Nx.to_flat_list(),
+  "whole answer right, with a carry" => share.(carry),
+  "whole answer right, without a carry" => share.(Nx.logical_not(carry))
+}
+```
+
+After 20 epochs the units are always right and the tens digit is where the remaining
+mistakes are; answers with a carry are wrong more often than those without. More
+epochs close most of the gap.
+
+## A network that draws
+
+Samples can be images too. An autoencoder squeezes each MNIST digit through 16 numbers
+and draws it back: the samples are its reconstructions of ten test digits, returned as
+a tensor of images.
+
+```elixir
+{{images, _, _}, _} = Scidata.MNIST.download()
+{{test_images, _, _}, _} = Scidata.MNIST.download_test()
+
+digits_x = images |> binary_part(0, 10_000 * 784) |> Nx.from_binary(:u8) |> Nx.reshape({10_000, 784}) |> Nx.divide(255.0)
+shown = test_images |> binary_part(0, 10 * 784) |> Nx.from_binary(:u8) |> Nx.reshape({10, 784}) |> Nx.divide(255.0)
+
+autoencoder =
+  Axon.input("x", shape: {nil, 784})
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(16, activation: :relu)
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(784, activation: :sigmoid)
+
+TrainViz.Kino.Samples.new(
+  fn state -> Axon.predict(autoencoder, state, shown) end,
+  image: {28, 28},
+  run: "autoencoder"
+)
+```
+
+```elixir
+autoencoder
+|> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3), log: 0)
+|> TrainViz.Axon.attach(every: 50, run: "autoencoder")
+|> Axon.Loop.run(Stream.zip(Nx.to_batched(digits_x, 128), Nx.to_batched(digits_x, 128)), Axon.ModelState.empty(), epochs: 10)
+
+:trained
+```
+
+In *all epochs*: at the start every reconstruction is the same grey static, the
+untrained network ignoring its input. After the first epoch it draws one blurry blob
+for all of them. After the second, the 7, the 1s and the 0 come out, while the others
+are still drawn as one 9-like shape; the 2 and the 4s separate over the next epochs.
+After ten, the two 9s are still smudged: sixteen numbers do not keep every detail.
+
+## Using it
+
+`TrainViz.Kino.Samples.new(fn state -> ... end)`: the function gets the weights as `Axon.predict/4` takes them (or `fn state, epoch ->`).
+Return a string or a list of strings, `{input, output}` or `{input, output, expected}`
+tuples, a tensor of images, or anything else (inspected). It runs in the background:
+if an epoch ends while it is busy, that epoch is skipped. `every:` makes samples every
+few epochs only.
