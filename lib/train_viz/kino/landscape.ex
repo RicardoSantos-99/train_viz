@@ -25,9 +25,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:run` — only this run;
       * `:id` — listener id (default `:train_viz_landscape`).
 
-    On the CPU without EXLA, the default 31 × 31 grid takes a few seconds for small
-    networks; with EXLA as the default compiler it is much faster. Lower `:resolution`
-    or `:samples` for large models.
+    On the CPU without EXLA, the default 31 × 31 grid takes one or two seconds for a
+    small dense network (2 → 8 → 1) and about ten for two hidden layers of 32; other
+    layers (convolutions, normalization) go through Axon and are slower. With EXLA as
+    the default compiler it is a fraction of a second. Lower `:resolution` or
+    `:samples` for large models.
     """
 
     use Kino.JS

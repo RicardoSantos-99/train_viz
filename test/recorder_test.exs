@@ -84,9 +84,46 @@ defmodule TrainViz.RecorderTest do
       |> TrainViz.Axon.attach(every: 1, run: "life")
       |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
 
-    assert %Axon.ModelState{} = result
+    # Axon 0.8 returns the model state, 0.9 the loop state.
+    assert match?(%Axon.ModelState{}, result) or match?(%Axon.Loop.State{}, result)
     assert_received {:replayed, _, %{type: :start, run: "life"}}
+    assert_received {:replayed, _, %{type: :epoch, run: "life", epoch: 1}}
     assert_received {:replayed, _, %{type: :done, status: :completed, run: "life", step: 1}}
+    refute_received {:replayed, _, %{type: :done}}
+  end
+
+  test "TrainViz.Axon.run/4 sends :done when another handler halts the loop" do
+    x = Nx.tensor([[0.1, 0.2], [0.5, -0.3]])
+    y = Nx.tensor([[1.0], [0.0]])
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
+
+    model
+    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+    |> TrainViz.Axon.attach(every: 1, run: "early")
+    |> Axon.Loop.handle_event(:epoch_completed, &{:halt_loop, &1})
+    |> TrainViz.Axon.run([{x, y}], Axon.ModelState.empty(), epochs: 5)
+
+    assert_received {:replayed, _, %{type: :epoch, run: "early", epoch: 0}}
+    assert_received {:replayed, _, %{type: :done, status: :halted, run: "early"}}
+    refute_received {:replayed, _, %{type: :done}}
+  end
+
+  test "a stop from TrainViz.Control ends with :done, halted" do
+    x = Nx.tensor([[0.1, 0.2], [0.5, -0.3]])
+    y = Nx.tensor([[1.0], [0.0]])
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
+
+    model
+    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+    |> TrainViz.Axon.attach(every: 1, run: "stopped")
+    |> Axon.Loop.handle_event(:epoch_completed, fn state ->
+      TrainViz.Control.request("stopped", :stop)
+      {:continue, state}
+    end)
+    |> Axon.Loop.run(List.duplicate({x, y}, 3), Axon.ModelState.empty(), epochs: 5)
+
+    assert_received {:replayed, _, %{type: :done, status: :halted, run: "stopped"}}
+    refute_received {:replayed, _, %{type: :epoch, run: "stopped", epoch: 2}}
   end
 
   defp flush do

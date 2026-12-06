@@ -14,6 +14,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Options:
       * `:model`, `:samples` — to check dead ReLU neurons (dense chains);
       * `:loss` — name of the loss measurement (default `"loss"`);
+      * `:group` — how alerts name the layers of a large model: `:auto` (default: by
+        block beyond 16 layers), `false` or a function (see `TrainViz.Blocks`);
       * `:halt_on` — alert ids that stop the training (through `TrainViz.Control`) as
         soon as they appear, e.g. `[:nan, :diverging, :exploding]`;
       * `:run` — only watch the run with this name;
@@ -29,7 +31,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
-          health: TrainViz.Health.new(Keyword.take(opts, [:model, :samples, :loss])),
+          health: TrainViz.Health.new(Keyword.take(opts, [:model, :samples, :loss, :group])),
           halt_on: halt_on
         })
 

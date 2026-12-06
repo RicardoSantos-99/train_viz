@@ -24,6 +24,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Options:
       * `:samples` — an `{n, inputs}` tensor to compute the activations (up to 500 rows);
+      * `:group` — `:auto` (default): beyond 16 layers, one panel per block of layers,
+        their kernels summarized together (see `TrainViz.Blocks`); `false` for one panel
+        per layer, or a function from a layer name to its group;
       * `:run` — only listen to the training attached with this same `run:`;
       * `:id` — listener id (default `:train_viz_histograms`).
 
@@ -36,6 +39,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @max_history 300
     @max_samples 500
     @sample 1024
+    @max_sorted 100_000
     @percentiles [0, 7, 16, 31, 50, 69, 84, 93, 100]
 
     def new(model_or_opts \\ [], opts \\ [])
@@ -69,6 +73,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         Kino.JS.Live.new(__MODULE__, %{
           topology: topology,
           samples: topology && samples,
+          group: Keyword.get(opts, :group, :auto),
           n_samples: if(topology && samples, do: Nx.axis_size(samples, 0), else: 0)
         })
 
@@ -94,43 +99,82 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     # Statistics of a tensor: size, mean, standard deviation, largest |value|, norm,
     # percentiles and a sample at fixed positions (the same ones every epoch).
     def summarize(%Nx.Tensor{} = t, previous \\ nil) do
-      flat = t |> Nx.flatten() |> Nx.as_type(:f64)
-      n = Nx.size(flat)
-      sorted = Nx.sort(flat)
-      idx = Nx.tensor(Enum.map(@percentiles, &round(&1 / 100 * (n - 1))))
-      norm = flat |> Nx.pow(2) |> Nx.sum() |> Nx.sqrt() |> Nx.to_number()
+      values = TrainViz.Linalg.floats(t)
+      flat = Nx.flatten(t)
+      stats = if values, do: list_stats(values), else: nx_stats(Nx.as_type(flat, :f64))
 
       change =
         case previous do
           %Nx.Tensor{} = p when p.shape == t.shape ->
-            diff = flat |> Nx.subtract(Nx.flatten(Nx.as_type(p, :f64))) |> Nx.pow(2) |> Nx.sum()
-            diff |> Nx.sqrt() |> Nx.to_number() |> Kernel./(max(norm, 1.0e-12))
+            d = TrainViz.Linalg.distance(t, p)
+            if is_number(d) and is_number(stats.norm), do: d / max(stats.norm, 1.0e-12)
 
           _ ->
             nil
         end
 
+      Map.merge(stats, %{change: change, sample: sample(flat)})
+    end
+
+    # Percentiles from at most 100,000 values at fixed strides (the ends are the exact
+    # minimum and maximum): sorting a large model's weights would take longer than the
+    # epoch, and the bands drawn do not need more.
+    defp nx_stats(flat) do
+      sorted = flat |> strided(@max_sorted) |> Nx.sort()
+      m = Nx.size(sorted)
+
       %{
-        n: n,
+        n: Nx.size(flat),
         mean: flat |> Nx.mean() |> Nx.to_number(),
         sd: flat |> Nx.standard_deviation() |> Nx.to_number(),
         absmax: flat |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number(),
-        norm: norm,
-        change: change,
-        pct: sorted |> Nx.take(idx) |> Nx.to_list(),
-        sample: sample(flat)
+        norm: flat |> Nx.pow(2) |> Nx.sum() |> Nx.sqrt() |> Nx.to_number(),
+        pct:
+          sorted
+          |> Nx.take(Nx.tensor(positions(m)))
+          |> Nx.to_list()
+          |> ends(Nx.to_number(Nx.reduce_min(flat)), Nx.to_number(Nx.reduce_max(flat)))
       }
     end
 
-    defp sample(flat) do
-      n = Nx.size(flat)
-      step = max(1, ceil(n / @sample))
-      count = div(n - 1, step) + 1
+    # The same on Nx.BinaryBackend, with the values as a list: Nx.sort there is about
+    # twenty times slower than Enum.sort.
+    defp list_stats(values) do
+      [first | _] = values
 
-      flat
-      |> Nx.slice([0], [(count - 1) * step + 1], strides: [step])
-      |> Nx.to_list()
-      |> Enum.map(&round5/1)
+      {n, sum, squares, lo, hi} =
+        Enum.reduce(values, {0, 0.0, 0.0, first, first}, fn x, {n, s, q, lo, hi} ->
+          {n + 1, s + x, q + x * x, min(lo, x), max(hi, x)}
+        end)
+
+      mean = sum / n
+      variance = Enum.reduce(values, 0.0, fn x, acc -> acc + (x - mean) * (x - mean) end) / n
+      step = max(1, ceil(n / @max_sorted))
+      sorted = values |> Enum.take_every(step) |> Enum.sort() |> List.to_tuple()
+
+      %{
+        n: n,
+        mean: mean,
+        sd: :math.sqrt(variance),
+        absmax: max(abs(lo), abs(hi)),
+        norm: :math.sqrt(squares),
+        pct: positions(tuple_size(sorted)) |> Enum.map(&elem(sorted, &1)) |> ends(lo, hi)
+      }
+    end
+
+    defp ends([_ | rest], lo, hi), do: [lo | List.replace_at(rest, -1, hi)]
+
+    defp positions(m), do: Enum.map(@percentiles, &round(&1 / 100 * (m - 1)))
+
+    defp sample(flat),
+      do: flat |> strided(@sample) |> Nx.as_type(:f64) |> Nx.to_list() |> Enum.map(&round5/1)
+
+    # At most `max` values, at fixed positions.
+    defp strided(flat, max) do
+      n = Nx.size(flat)
+      step = max(1, ceil(n / max))
+      count = div(n - 1, step) + 1
+      if step == 1, do: flat, else: Nx.slice(flat, [0], [(count - 1) * step + 1], strides: [step])
     end
 
     defp round5(v) when is_float(v), do: Float.round(v, 5)
@@ -205,30 +249,49 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       prev = assigns.previous
       grads = if gradients, do: Map.new(TrainViz.Topology.kernel_layers(gradients)), else: %{}
 
+      kernels =
+        Map.new(TrainViz.Topology.kernel_layers(params, order), fn {n, p} -> {n, p["kernel"]} end)
+
+      names = params |> TrainViz.Topology.kernel_layers(order) |> Enum.map(&elem(&1, 0))
+      groups = TrainViz.Blocks.group(names, Map.get(assigns, :group, :auto))
+
       acts =
-        if assigns.topology && assigns.samples,
+        if assigns.topology && assigns.samples && length(groups) == length(names),
           do:
             Enum.zip(order, activations(assigns.topology, params, assigns.samples)) |> Map.new(),
           else: %{}
 
-      layers =
-        for {name, p} <- TrainViz.Topology.kernel_layers(params, order) do
-          %{
-            name: name,
-            activation: activation[name],
-            weights: summarize(p["kernel"], prev[name]),
-            gradients: (g = grads[name]) && summarize(g["kernel"]),
-            activations: acts[name]
+      # One panel per group: a block's kernels are summarized together.
+      {layers, current} =
+        Enum.map_reduce(groups, %{}, fn {label, members}, current ->
+          weights = joined(members, kernels)
+          grad_members = Enum.map(members, &(grads[&1] && grads[&1]["kernel"]))
+
+          gradients =
+            if Enum.all?(grad_members), do: grad_members |> Enum.map(&Nx.flatten/1) |> concat()
+
+          single = if match?([_], members), do: hd(members)
+
+          layer = %{
+            name: label,
+            members: length(members),
+            activation: if(single, do: activation[single]),
+            weights: summarize(weights, prev[label]),
+            gradients: gradients && summarize(gradients),
+            activations: if(single, do: acts[single])
           }
-        end
 
-      kernels =
-        for {name, p} <- TrainViz.Topology.kernel_layers(params),
-            into: %{},
-            do: {name, p["kernel"]}
+          {layer, Map.put(current, label, weights)}
+        end)
 
-      {%{epoch: epoch, layers: layers}, kernels}
+      {%{epoch: epoch, layers: layers}, current}
     end
+
+    defp joined([one], kernels), do: kernels[one]
+    defp joined(members, kernels), do: members |> Enum.map(&Nx.flatten(kernels[&1])) |> concat()
+
+    defp concat([one]), do: one
+    defp concat(list), do: Nx.concatenate(list)
 
     ## Kino.JS.Live
 

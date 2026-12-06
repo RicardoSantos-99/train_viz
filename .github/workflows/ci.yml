@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.deps }} deps (Elixir ${{ matrix.elixir }}, OTP ${{ matrix.otp }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # mix.lock: Nx 0.13 and Axon 0.8.
+          - deps: locked
+            elixir: "1.19"
+            otp: "28"
+          # The newest releases the requirements allow: Nx 1.x and Axon 0.9.
+          - deps: latest
+            elixir: "1.19"
+            otp: "28"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.elixir }}
+          otp-version: ${{ matrix.otp }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-${{ matrix.deps }}-${{ matrix.elixir }}-${{ matrix.otp }}-${{ hashFiles('mix.lock') }}
+
+      - name: Unlock to the newest releases
+        if: matrix.deps == 'latest'
+        run: mix deps.unlock --all
+
+      - run: mix deps.get
+
+      - name: Versions
+        run: mix deps | grep -E "^\* (nx|axon|polaris|kino) "
+
+      - run: mix format --check-formatted
+        if: matrix.deps == 'locked'
+
+      - run: mix compile --warnings-as-errors
+
+      - run: mix test
+
+      - name: JavaScript of the widgets
+        run: sh scripts/check_js.sh

@@ -113,6 +113,32 @@ defmodule TrainViz.HealthTest do
     assert hd(Health.alerts(s)).level == "critical"
   end
 
+  test "with many layers, alerts name blocks" do
+    params =
+      for i <- 0..11, part <- ~w(query output), into: %{} do
+        {"encoder.blocks.#{i}.#{part}", %{"kernel" => Nx.tensor([[1.0, 2.0]])}}
+      end
+
+    grads = Map.new(params, fn {n, _} -> {n, %{"kernel" => Nx.tensor([[1.0e-9, 0.0]])}} end)
+
+    s =
+      Health.observe(Health.new(), %{}, %{
+        type: :epoch,
+        epoch: 0,
+        params: params,
+        gradients: grads
+      })
+
+    alert = s |> Health.alerts() |> Enum.find(&(&1.id == "vanishing"))
+
+    assert alert.detail =~ "encoder.blocks.0 (2 layers), encoder.blocks.1 (2 layers)"
+    assert alert.detail =~ "and 6 more"
+
+    s = Health.observe(Health.new(group: false), %{}, %{type: :epoch, epoch: 0, gradients: grads})
+    alert = s |> Health.alerts() |> Enum.find(&(&1.id == "vanishing"))
+    assert alert.detail =~ "encoder.blocks.0.output, encoder.blocks.0.query"
+  end
+
   test "frozen layers" do
     p = %{"d" => %{"kernel" => Nx.tensor([[1.0]])}}
 

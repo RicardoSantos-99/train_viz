@@ -74,11 +74,36 @@ defmodule TrainViz.Predict do
   def raw(model) do
     if Code.ensure_loaded?(Axon) and is_struct(model, Axon) do
       {_init, predict} = Axon.build(model, mode: :inference)
-      fn params, x -> predict.(model_state(params), x) end
+      axon = fn params, x -> predict.(model_state(params), x) end
+
+      # A chain of dense layers on the binary backend: the same computation through
+      # TrainViz.Topology, whose products are several times faster there.
+      case dense_chain(model) do
+        nil ->
+          axon
+
+        topology ->
+          fn params, x ->
+            if TrainViz.Linalg.binary?(x) do
+              topology |> TrainViz.Topology.forward(data(params), x) |> List.last()
+            else
+              axon.(params, x)
+            end
+          end
+      end
     else
       raise ArgumentError, "expected an Axon model or a topology, got: #{inspect(model)}"
     end
   end
+
+  defp dense_chain(model) do
+    TrainViz.Topology.from_axon(model)
+  rescue
+    _ -> nil
+  end
+
+  defp data(%{__struct__: Axon.ModelState, data: data}), do: data
+  defp data(params), do: params
 
   @doc false
   def model_state(%{__struct__: Axon.ModelState} = state), do: state

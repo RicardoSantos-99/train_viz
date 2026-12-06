@@ -53,7 +53,7 @@ defmodule TrainViz.Topology do
     topology.layers
     |> Enum.map_reduce(h, fn %{name: name, activation: activation}, h ->
       %{"kernel" => k} = p = Map.fetch!(params, name)
-      z = Nx.dot(h, k)
+      z = TrainViz.Linalg.dot(h, k)
       z = if b = p["bias"], do: Nx.add(z, b), else: z
       a = activate(z, activation)
       {a, a}

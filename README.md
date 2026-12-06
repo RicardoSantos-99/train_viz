@@ -87,6 +87,9 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 * `TrainViz.record/2` and `TrainViz.replay/2`: save the events of a run to a file and play
   them back later, at the original pace or instantly, into any widget. `TrainViz.Recorder`
   also reads recordings for your own analysis.
+* Large models: beyond 16 layers, Histograms draws one panel per block of layers and
+  Health names blocks in its alerts (`TrainViz.Blocks`: Bumblebee-style names such as
+  `encoder.blocks.3.ffn.output` are grouped by block, others in consecutive runs).
 * `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
   place of a model.
 * `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
@@ -97,7 +100,7 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 ```elixir
 Mix.install([
   {:train_viz, path: "/path/to/train_viz"},
-  {:axon, "~> 0.7"},
+  {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
 ```
@@ -148,8 +151,30 @@ model
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients
   and evolving a runner that learns to jump over obstacles.
 
+## Guides
+
+The ExDoc guides (`mix docs`, in `guides/`) answer one question each, from
+*Is it learning?* to *Inside a convolutional network*; start with
+`guides/getting_started.md`.
+
+## Compatibility
+
+Tested with Nx 0.13 and Axon 0.8 (the versions in `mix.lock`) and with Nx 1.1 and
+Axon 0.9 (the newest releases); CI (`.github/workflows/ci.yml`) runs both. On Axon 0.9,
+`Axon.Loop.run/4` returns the loop state, and a loop halted by another handler (such as
+`Axon.Loop.early_stop/3`) needs `TrainViz.Axon.run/4` to send the `:done` event. The
+notebooks pin Axon 0.8.
+
+Without EXLA the analyses run on `Nx.BinaryBackend`; the matrix products they need
+(projections, linear probe, the landscape of a dense network) use plain Erlang lists
+there, several times faster than `Nx.dot` on that backend.
+
 ## Tests
 
 ```bash
 mix test
+```
+
+```bash
+sh scripts/check_js.sh
 ```

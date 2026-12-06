@@ -30,7 +30,9 @@ defmodule TrainViz.Health do
   A new state. Options:
     * `:loss` — name of the loss measurement (default `"loss"`);
     * `:model` and `:samples` — a dense-chain model (or topology) and an `{n, inputs}`
-      tensor to check dead ReLU neurons every epoch.
+      tensor to check dead ReLU neurons every epoch;
+    * `:group` — how alerts name many layers: `:auto` (default: by block beyond 16
+      layers), `false` or a function, as in `TrainViz.Blocks.group/3`.
   """
   def new(opts \\ []) do
     topology =
@@ -41,6 +43,7 @@ defmodule TrainViz.Health do
 
     %{
       loss: to_string(Keyword.get(opts, :loss, "loss")),
+      group: Keyword.get(opts, :group, :auto),
       topology: topology,
       samples: topology && opts[:samples],
       window: [],
@@ -255,21 +258,21 @@ defmodule TrainViz.Health do
   defp gradients(state, nil, _), do: state
 
   defp gradients(state, grads, where) do
-    norms =
-      for {name, p} <- TrainViz.Topology.kernel_layers(grads), into: %{} do
-        {name, norm(p["kernel"])}
-      end
+    layers = TrainViz.Topology.kernel_layers(grads)
+    names = Enum.map(layers, &elem(&1, 0))
+    norms = for {name, p} <- layers, into: %{}, do: {name, norm(p["kernel"])}
 
     first = Map.merge(norms, state.grad_first)
     state = %{state | grad_first: first}
 
     exploding =
-      for {n, g} <- norms,
+      for n <- names,
+          g = norms[n],
           not finite?(g) or g > 1.0e3 or
             (is_number(first[n]) and first[n] > 0 and g > 100 * first[n]),
           do: n
 
-    vanishing = for {n, g} <- norms, finite?(g) and g < 1.0e-7, do: n
+    vanishing = for n <- names, g = norms[n], finite?(g) and g < 1.0e-7, do: n
 
     state =
       if exploding != [] do
@@ -279,7 +282,7 @@ defmodule TrainViz.Health do
           "critical",
           where,
           "Exploding gradients",
-          "In #{Enum.join(exploding, ", ")}: norm #{exploding |> Enum.map(&fmt(norms[&1])) |> Enum.join(", ")}.",
+          "In #{layers_text(state, exploding, names)}: norm #{values_text(exploding, norms, &fmt/1)}.",
           "Clip the gradients (Polaris.Updates.clip_by_global_norm), lower the learning rate, or check the initialization and the input scale."
         )
       else
@@ -293,7 +296,7 @@ defmodule TrainViz.Health do
         "warning",
         where,
         "Vanishing gradients",
-        "In #{Enum.join(vanishing, ", ")} the gradient norm is practically zero: these layers no longer learn.",
+        "In #{layers_text(state, vanishing, names)} the gradient norm is practically zero: these layers no longer learn.",
         "Common with saturated sigmoid/tanh or dead ReLUs in deep networks. Try ReLU-family activations, normalization layers or a different initialization."
       )
     else
@@ -304,10 +307,11 @@ defmodule TrainViz.Health do
   defp weights(state, nil, _), do: state
 
   defp weights(state, params, where) do
-    kernels =
-      for {n, p} <- TrainViz.Topology.kernel_layers(params), into: %{}, do: {n, p["kernel"]}
-
-    broken = for {n, k} <- kernels, not finite?(norm(k)), do: n
+    layers = TrainViz.Topology.kernel_layers(params)
+    names = Enum.map(layers, &elem(&1, 0))
+    kernels = for {n, p} <- layers, into: %{}, do: {n, p["kernel"]}
+    norms = Map.new(kernels, fn {n, k} -> {n, norm(k)} end)
+    broken = for n <- names, not finite?(norms[n]), do: n
 
     state =
       if broken != [] do
@@ -317,7 +321,7 @@ defmodule TrainViz.Health do
           "critical",
           where,
           "Weights became NaN or infinite",
-          "In #{Enum.join(broken, ", ")}.",
+          "In #{layers_text(state, broken, names)}.",
           "Lower the learning rate and clip the gradients; check the data for NaN or huge values."
         )
       else
@@ -330,7 +334,7 @@ defmodule TrainViz.Health do
           prev = state.previous[n],
           prev && prev.shape == k.shape,
           into: %{} do
-        {n, norm(Nx.subtract(k, prev)) / max(norm(k), 1.0e-12)}
+        {n, TrainViz.Linalg.distance(k, prev) / max(norms[n], 1.0e-12)}
       end
 
     still =
@@ -340,8 +344,8 @@ defmodule TrainViz.Health do
       end)
 
     state = %{state | previous: kernels, still: still}
-    big = for {n, r} <- ratios, r > 0.5, do: n
-    frozen = for {n, c} <- still, c >= 3, do: n
+    big = for n <- names, r = ratios[n], is_number(r) and r > 0.5, do: n
+    frozen = for n <- names, still[n] >= 3, do: n
 
     state =
       if big != [] do
@@ -351,7 +355,7 @@ defmodule TrainViz.Health do
           "warning",
           where,
           "Very large updates",
-          "In one epoch the weights of #{Enum.join(big, ", ")} changed by #{big |> Enum.map(&"#{round(ratios[&1] * 100)}%") |> Enum.join(", ")}.",
+          "In one epoch the weights of #{layers_text(state, big, names)} changed by #{values_text(big, ratios, &"#{round(&1 * 100)}%")}.",
           "A healthy layer usually changes around 0.1% per step. The learning rate is probably too high."
         )
       else
@@ -365,7 +369,7 @@ defmodule TrainViz.Health do
         "info",
         where,
         "Layers stopped changing",
-        "#{Enum.join(frozen, ", ")}: no visible change for #{Enum.max(Enum.map(frozen, &still[&1]))} epochs.",
+        "#{layers_text(state, frozen, names)}: no visible change for #{Enum.max(Enum.map(frozen, &still[&1]))} epochs.",
         "Fine if training converged. If not: the learning rate may be too low, or the gradients vanished (dead ReLUs, saturated activations)."
       )
     else
@@ -440,6 +444,19 @@ defmodule TrainViz.Health do
 
   ## Helpers
 
+  # The layers of an alert, by block when the model has many (see TrainViz.Blocks).
+  defp layers_text(state, hit, names),
+    do: TrainViz.Blocks.describe(hit, TrainViz.Blocks.group(names, state.group))
+
+  # One value per layer for a few layers, the largest for many.
+  defp values_text(hit, values, format) when length(hit) <= 6,
+    do: hit |> Enum.map(&format.(values[&1])) |> Enum.join(", ")
+
+  defp values_text(hit, values, format) do
+    finite = hit |> Enum.map(&values[&1]) |> Enum.filter(&finite?/1)
+    if finite == [], do: "not finite", else: "up to #{format.(Enum.max(finite))}"
+  end
+
   defp stringify(m), do: Map.new(m, fn {k, v} -> {to_string(k), v} end)
 
   defp finite?(v) when is_number(v), do: true
@@ -448,9 +465,7 @@ defmodule TrainViz.Health do
   defp num(v) when is_number(v), do: v
   defp num(_), do: nil
 
-  defp norm(%Nx.Tensor{} = t) do
-    t |> Nx.as_type(:f64) |> Nx.pow(2) |> Nx.sum() |> Nx.sqrt() |> Nx.to_number()
-  end
+  defp norm(%Nx.Tensor{} = t), do: TrainViz.Linalg.norm(t)
 
   defp median(list) do
     sorted = Enum.sort(list)

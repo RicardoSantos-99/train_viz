@@ -117,7 +117,9 @@ defmodule TrainViz.ExamplesTest do
     |> TrainViz.Axon.attach(run: "examples test")
     |> Axon.Loop.run(
       Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(y, 20)),
-      Axon.ModelState.empty(), epochs: 6)
+      Axon.ModelState.empty(),
+      epochs: 6
+    )
 
     result = Examples.result(tracker)
     Examples.stop(tracker)

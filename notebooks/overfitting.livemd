@@ -3,7 +3,7 @@
 ```elixir
 Mix.install([
   {:train_viz, path: Path.join(__DIR__, "..")},
-  {:axon, "~> 0.7"},
+  {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
 ```

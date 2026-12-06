@@ -1,0 +1,47 @@
+# How is it learning?
+
+The curves say *that* the loss goes down. These two widgets show *how*: where the
+weights go, and what the layers do to the data.
+
+## The loss landscape
+
+```elixir
+TrainViz.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
+```
+
+Then train one or more runs, each with its own `run:`. A network has thousands of
+weights, so its loss is a surface in thousands of dimensions. The widget takes a plane
+through the weight space, the two directions along which the weights moved the most
+(PCA of every epoch of every run), evaluates the loss over a grid on that plane and
+draws each run's path on it, in 2D with contour lines or in 3D (Li et al., 2018).
+
+Runs share the plane, so they can be compared: start them from the same initial weights
+(pass the same `Axon.ModelState` to each run) and see SGD crawl down a valley that Adam
+crosses, or two optimizers end in different minima. `plane: :random` uses random
+directions scaled to the weights instead, to compare the shape of minima between
+networks: a narrow valley is a sharp minimum, a wide one a flat minimum.
+
+Each grid point is a forward pass over `:samples` rows (256 by default here), so the
+surface is computed in the background when a run ends. With EXLA it is much faster;
+lower `:resolution` or `:samples` for large models. `TrainViz.Landscape.compute/2`
+does the same without Kino.
+
+## What each layer does with the data
+
+```elixir
+TrainViz.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
+```
+
+The activations of a sample of inputs at each layer, projected to 2D or 3D with PCA,
+colored by class, epoch by epoch. At the start the classes are mixed in every layer; as
+the network learns, each layer pulls them further apart, the later ones more. Under the
+chart, the accuracy of a linear classifier on that layer, epoch by epoch: how close the
+layer is to separating the classes with a straight cut, which is all the layers after
+it need. Each frame is turned to match the previous one, so the points move instead of
+flipping.
+
+Works with any Axon model, convolutional ones included (`layers:` picks which layers to
+offer). When the inputs are images, hovering a point shows its picture.
+
+Notebooks: `loss_landscape.livemd` (SGD, momentum and Adam from the same start),
+`hidden_layers.livemd` (three spirals untangled layer by layer).

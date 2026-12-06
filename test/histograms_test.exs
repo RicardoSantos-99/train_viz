@@ -80,6 +80,39 @@ defmodule TrainViz.Kino.HistogramsTest do
     assert hd(snap.layers).gradients == nil
   end
 
+  test "with many layers, a panel per block summarizes its kernels together" do
+    params = for i <- 0..19, into: %{}, do: {"blocks.#{i}.dense", dense(2, 3)}
+    assigns = %{topology: nil, samples: nil, previous: %{}, group: :auto}
+    {snap, kernels} = Histograms.snapshot(0, params, params, assigns)
+
+    assert length(snap.layers) <= 16
+    first = hd(snap.layers)
+    assert first.name == "blocks.0 … blocks.1"
+    assert first.members == 2
+    assert first.weights.n == 12 and first.gradients.n == 12
+    assert first.activation == nil
+
+    {snap, _} = Histograms.snapshot(1, params, nil, %{assigns | previous: kernels})
+    assert hd(snap.layers).weights.change == 0.0
+
+    {snap, _} = Histograms.snapshot(0, params, nil, %{assigns | group: false})
+    assert length(snap.layers) == 20
+    assert hd(snap.layers).members == 1
+  end
+
+  test "summarize a tensor with NaN does not crash" do
+    s = Histograms.summarize(Nx.tensor([1.0, :nan, 3.0]), Nx.tensor([1.0, 2.0, 3.0]))
+    assert s.n == 3
+    assert s.mean == :nan
+  end
+
+  test "percentiles of a large tensor come from a strided subset" do
+    s = Histograms.summarize(Nx.iota({3_000_000}, type: :f32))
+    assert s.n == 3_000_000
+    assert hd(s.pct) == 0.0 and List.last(s.pct) == 2_999_999.0
+    assert_in_delta Enum.at(s.pct, 4), 1_500_000, 30
+  end
+
   test "a convolutional model has weights but no activations" do
     model =
       Axon.input("img", shape: {nil, 4, 4, 1})

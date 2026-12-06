@@ -5,6 +5,8 @@ defmodule TrainViz.PCA do
   # eigendecomposition, which is what keeps it fast on the CPU without EXLA. Only the top
   # few components are ever needed here.
 
+  alias TrainViz.Linalg
+
   @iterations 6
   @oversample 4
 
@@ -31,20 +33,85 @@ defmodule TrainViz.PCA do
   end
 
   defp components(centered, rank, total) do
+    if Linalg.binary?(centered) do
+      try do
+        components_lists(centered, rank, total)
+      rescue
+        # Non-finite values come out of Nx.to_list/1 as atoms.
+        ArithmeticError -> components_nx(centered, rank, total)
+      end
+    else
+      components_nx(centered, rank, total)
+    end
+  end
+
+  # The same algorithm on lists of floats: on the binary backend each product with the
+  # data would otherwise walk its binary again. Matrices are lists of columns.
+  defp components_lists(centered, rank, total) do
+    {n, d} = Nx.shape(centered)
+    q = Enum.min([rank + @oversample, d, n])
+    rows = Nx.to_list(centered)
+    cols = centered |> Nx.transpose() |> Nx.to_list()
+    {omega, _} = Nx.Random.normal(Nx.Random.key(17), shape: {q, d}, type: :f32)
+
+    # X·Z for Z given by columns of length d; Xᵀ·Q for Q given by columns of length n.
+    times = fn zs -> Enum.map(zs, fn z -> Enum.map(rows, &inner(&1, z)) end) end
+    times_t = fn qs -> Enum.map(qs, fn q -> Enum.map(cols, &inner(&1, q)) end) end
+
+    basis =
+      Enum.reduce(1..@iterations, gram_schmidt(times.(Nx.to_list(omega))), fn _, basis ->
+        basis |> times_t.() |> gram_schmidt() |> times.() |> gram_schmidt()
+      end)
+
+    # B = Qᵀ·X, one row per basis vector; B·Bᵀ is small.
+    b = times_t.(basis)
+    bbt = for u <- b, do: for(v <- b, do: inner(u, v))
+    {values, vectors} = eigh(bbt)
+
+    {values, vectors} =
+      values
+      |> Enum.zip(vectors)
+      |> Enum.sort_by(&elem(&1, 0), :desc)
+      |> Enum.take(rank)
+      |> Enum.unzip()
+
+    # Score column k = Σⱼ Qⱼ · W[j][k] · √λₖ.
+    scores =
+      for {w, value} <- Enum.zip(vectors, values) do
+        s = :math.sqrt(max(value, 0.0))
+
+        basis
+        |> Enum.zip(w)
+        |> Enum.reduce(List.duplicate(0.0, n), fn {qj, wj}, acc -> axpy(wj * s, qj, acc) end)
+      end
+
+    scores = scores |> Nx.tensor(type: :f32) |> Nx.transpose()
+    {scores, Enum.map(values, &(max(&1, 0.0) / total))}
+  end
+
+  defp gram_schmidt(columns) do
+    Enum.reduce(columns, [], fn v, done ->
+      v = Enum.reduce(done ++ done, v, fn u, v -> axpy(-inner(u, v), u, v) end)
+      norm = :math.sqrt(inner(v, v))
+      if norm > 1.0e-10, do: done ++ [Enum.map(v, &(&1 / norm))], else: done
+    end)
+  end
+
+  defp components_nx(centered, rank, total) do
     {n, d} = Nx.shape(centered)
     q = Enum.min([rank + @oversample, d, n])
     {omega, _} = Nx.Random.normal(Nx.Random.key(17), shape: {d, q}, type: :f32)
 
     basis =
-      Enum.reduce(1..@iterations, orthonormal(Nx.dot(centered, omega)), fn _, basis ->
-        z = orthonormal(Nx.dot(Nx.transpose(centered), basis))
-        orthonormal(Nx.dot(centered, z))
+      Enum.reduce(1..@iterations, orthonormal(Linalg.dot(centered, omega)), fn _, basis ->
+        z = orthonormal(Linalg.tdot(centered, basis))
+        orthonormal(Linalg.dot(centered, z))
       end)
 
     # X ≈ Q·B with B = Qᵀ·X small (q × d). With B·Bᵀ = W·Λ·Wᵀ, the scores on the top
     # components are Q·W·√Λ, and Λ are the variances along them.
-    b = Nx.dot(Nx.transpose(basis), centered)
-    {values, vectors} = b |> Nx.dot(Nx.transpose(b)) |> Nx.to_list() |> eigh()
+    b = Linalg.tdot(basis, centered)
+    {values, vectors} = b |> Linalg.dot(Nx.transpose(b)) |> Nx.to_list() |> eigh()
 
     {values, vectors} =
       values
@@ -55,7 +122,7 @@ defmodule TrainViz.PCA do
 
     w = vectors |> Nx.tensor(type: :f32) |> Nx.transpose()
     sqrt = values |> Enum.map(&:math.sqrt(max(&1, 0.0))) |> Nx.tensor(type: :f32)
-    scores = basis |> Nx.dot(w) |> Nx.multiply(sqrt)
+    scores = basis |> Linalg.dot(w) |> Nx.multiply(sqrt)
     {scores, Enum.map(values, &(max(&1, 0.0) / total))}
   end
 
@@ -77,6 +144,11 @@ defmodule TrainViz.PCA do
       done -> Nx.stack(done, axis: 1)
     end
   end
+
+  defp inner(u, v), do: inner(u, v, 0.0)
+  defp inner([a | as], [b | bs], acc), do: inner(as, bs, acc + a * b)
+  defp inner([], [], acc), do: acc
+  defp axpy(a, x, y), do: Enum.zip_with(x, y, fn xi, yi -> a * xi + yi end)
 
   @doc false
   # Eigenvalues and eigenvectors of a small symmetric matrix (a list of rows), by the

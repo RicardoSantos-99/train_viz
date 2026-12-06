@@ -3,7 +3,7 @@
 ```elixir
 Mix.install([
   {:train_viz, path: Path.join(__DIR__, "..")},
-  {:axon, "~> 0.7"},
+  {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
   {:fine, "~> 0.1.0", override: true},

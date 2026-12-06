@@ -43,9 +43,15 @@ if Code.ensure_loaded?(Axon) do
     attached **after** this adapter can monitor them.
 
     Besides `:step` and `:epoch`, the adapter emits `%{type: :start, epochs: n}` when the
-    loop starts (with the initial `:params`, unless `params: false`) and `%{type: :done, status: :completed | :halted}` when it returns. On
-    every iteration it checks `TrainViz.Control`, so the run can be paused, resumed or
-    stopped from outside (see `TrainViz.Kino.Progress`).
+    loop starts (with the initial `:params`, unless `params: false`) and
+    `%{type: :done, status: :completed | :halted}` when it ends. On every iteration it
+    checks `TrainViz.Control`, so the run can be paused, resumed or stopped from outside
+    (see `TrainViz.Kino.Progress`).
+
+    Axon 0.9 fires no event when the loop returns. There the `:done` event goes out after
+    the last epoch or when `TrainViz.Control` stops the run; if something else halts the
+    loop (`Axon.Loop.early_stop/3`, your own handler), run it with `run/4` instead of
+    `Axon.Loop.run/4` to get the event. On Axon 0.8 both work the same.
 
     The `"loss"` in the events is the mean loss of the interval: of the last `:every`
     steps in step events and of the epoch in epoch events. (Axon's own log shows the mean
@@ -58,6 +64,34 @@ if Code.ensure_loaded?(Axon) do
     """
 
     @batch 1024
+
+    # Axon 0.8 wraps the result of a loop in an output transform; 0.9 has none.
+    @output_transform Map.has_key?(Axon.Loop.__struct__(), :output_transform)
+
+    @doc """
+    `Axon.Loop.run/4`, then a `:done` event for the last loop attached in this process if
+    it has not gone out yet: needed on Axon 0.9 when something other than the last epoch
+    or `TrainViz.Control` ends the loop (early stopping). Returns what `Axon.Loop.run/4`
+    returns.
+    """
+    def run(loop, data, init_state \\ %{}, opts \\ []) do
+      result = Axon.Loop.run(loop, data, init_state, opts)
+
+      case Process.delete({__MODULE__, :running}) do
+        nil -> :ok
+        running -> done(Map.put(running, :epoch, ended(result, :epoch)), ended(result, :status))
+      end
+
+      result
+    end
+
+    # From the state Axon 0.9 returns; Axon 0.8 returns the model state (and has sent
+    # :done already).
+    defp ended(%{status: status, epoch: epoch}, key),
+      do: Map.fetch!(%{status: status, epoch: epoch}, key)
+
+    defp ended(_, :status), do: :completed
+    defp ended(_, :epoch), do: nil
 
     def attach(%Axon.Loop{} = loop, opts \\ []) do
       every = Keyword.get(opts, :every, 10)
@@ -85,15 +119,19 @@ if Code.ensure_loaded?(Axon) do
         counter: counter
       }
 
-      Axon.Loop.handle_event(loop, :epoch_completed, &epoch(&1, extras, run))
+      loop
+      |> Axon.Loop.handle_event(:epoch_completed, &epoch(&1, extras, run))
+      |> last_epoch(counter)
     end
 
     # A :start event when the loop starts and a :done event when it returns, completed or
     # halted (Axon fires no event at the end, so the output transform is wrapped).
-    defp lifecycle(%Axon.Loop{output_transform: output} = loop, counter, {run, hyper}, params?) do
+    defp lifecycle(loop, counter, {run, hyper}, params?) do
       loop =
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
+          # Until the :done event goes out (see done/2 and run/4).
+          Process.put({__MODULE__, :running}, %{counter: counter, run: run, hyper: hyper})
           TrainViz.Control.reset(run)
           # The same loop can be run again: start counting from zero.
           :counters.put(counter, 1, 0)
@@ -118,25 +156,61 @@ if Code.ensure_loaded?(Axon) do
         # Stop and pause requests (TrainViz.Control, the buttons of TrainViz.Kino.Progress).
         |> Axon.Loop.handle_event(:iteration_completed, fn state ->
           case TrainViz.Control.check(run) do
-            :stop -> {:halt_loop, state}
-            :continue -> {:continue, state}
+            :stop ->
+              unless @output_transform, do: finish(counter, :halted, state)
+              {:halt_loop, state}
+
+            :continue ->
+              {:continue, state}
           end
         end)
 
-      done = fn state ->
-        TrainViz.emit(%{}, %{
-          type: :done,
-          status: state.status,
-          epoch: state.epoch,
-          step: :counters.get(counter, 1),
-          run: run,
-          hyperparams: hyper
-        })
+      if @output_transform do
+        output = Map.fetch!(loop, :output_transform)
 
-        output.(state)
+        Map.put(loop, :output_transform, fn state ->
+          finish(counter, state.status, state)
+          output.(state)
+        end)
+      else
+        loop
       end
+    end
 
-      %{loop | output_transform: done}
+    # Axon 0.9 has no hook when the loop returns: the end of the last epoch is the end.
+    # After the epoch handler, so the last :epoch event goes out before :done.
+    if @output_transform do
+      defp last_epoch(loop, _counter), do: loop
+    else
+      defp last_epoch(loop, counter) do
+        Axon.Loop.handle_event(loop, :epoch_completed, fn state ->
+          if state.epoch + 1 >= state.max_epoch, do: finish(counter, :completed, state)
+          {:continue, state}
+        end)
+      end
+    end
+
+    # The :done event of the loop with this counter, once.
+    defp finish(counter, status, state) do
+      case Process.get({__MODULE__, :running}) do
+        %{counter: ^counter} = running ->
+          Process.delete({__MODULE__, :running})
+          done(Map.put(running, :epoch, state.epoch), status)
+
+        _ ->
+          :ok
+      end
+    end
+
+    defp done(running, status) do
+      TrainViz.emit(%{}, %{
+        type: :done,
+        status: status,
+        epoch: Map.get(running, :epoch),
+        step: :counters.get(running.counter, 1),
+        run: running.run,
+        hyperparams: running.hyper
+      })
     end
 
     # The first iteration of training is skipped: Axon still reports the loss as 0.0 there.

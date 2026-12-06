@@ -8,7 +8,9 @@ defmodule TrainViz.MixProject do
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
-      description: "Live visualization of neural network training in Elixir (Nx, Axon, Kino)."
+      description: "Live visualization of neural network training in Elixir (Nx, Axon, Kino).",
+      name: "TrainViz",
+      docs: docs()
     ]
   end
 
@@ -17,10 +19,40 @@ defmodule TrainViz.MixProject do
   defp deps do
     [
       {:telemetry, "~> 1.2"},
-      {:nx, "~> 0.9"},
+      {:nx, "~> 0.9 or ~> 1.0"},
       # Optional adapters: code that only emits events does not need them.
       {:axon, "~> 0.7", optional: true},
-      {:kino_vega_lite, "~> 0.1", optional: true}
+      {:kino_vega_lite, "~> 0.1", optional: true},
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
+    ]
+  end
+
+  @guides ~w(getting_started is_it_learning generalizing something_broken
+             learning_rate_and_optimizers how_is_it_learning hyperparameters
+             what_is_it_getting_wrong convolutions record_and_replay without_axon)
+
+  defp docs do
+    [
+      main: "getting_started",
+      extras: Enum.map(@guides, &"guides/#{&1}.md") ++ ["ROADMAP.md"],
+      groups_for_extras: [Guides: ~r{guides/}, Project: ["ROADMAP.md"]],
+      groups_for_modules: [
+        Widgets: ~r/^TrainViz\.Kino/,
+        Training: [TrainViz.Axon, TrainViz.Control, TrainViz.Genetic, TrainViz.Topology],
+        Analysis: [
+          TrainViz.Blocks,
+          TrainViz.Conv,
+          TrainViz.Embeddings,
+          TrainViz.Examples,
+          TrainViz.Health,
+          TrainViz.Image,
+          TrainViz.Landscape,
+          TrainViz.LRFinder,
+          TrainViz.Race,
+          TrainViz.Search
+        ],
+        Recordings: [TrainViz.Recorder]
+      ]
     ]
   end
 end

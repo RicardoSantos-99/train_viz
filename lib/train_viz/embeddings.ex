@@ -18,7 +18,7 @@ defmodule TrainViz.Embeddings do
   a straight cut separates the classes in that layer (`linear/2`).
   """
 
-  alias TrainViz.{PCA, Predict, Topology}
+  alias TrainViz.{Linalg, PCA, Predict, Topology}
 
   # Layers that give the same values as their input at inference time.
   @same ~w(dropout alpha_dropout feature_alpha_dropout)a
@@ -169,8 +169,8 @@ defmodule TrainViz.Embeddings do
   the input of a spiral is not linearly separable, the last hidden layer must be, since
   the output layer is linear on top of it.
 
-  Layers wider than #{128} units are first reduced by a fixed random projection, so the
-  probe cannot simply memorize the samples.
+  Layers wider than #{128} units are first reduced by a fixed random projection (a very
+  sparse one, Li et al., 2006), so the probe cannot simply memorize the samples.
   """
   def linear(acts, {:classes, classes}) do
     ids = classes |> Enum.uniq() |> Enum.sort()
@@ -206,14 +206,13 @@ defmodule TrainViz.Embeddings do
 
     gram =
       a
-      |> Nx.transpose()
-      |> Nx.dot(a)
+      |> Linalg.tdot(a)
       |> Nx.add(Nx.make_diagonal(penalty))
       |> Nx.add(Nx.multiply(1.0e-6, Nx.eye(m)))
 
-    rhs = a |> Nx.transpose() |> Nx.dot(targets)
+    rhs = Linalg.tdot(a, targets)
     w = solve(Nx.to_list(gram), Nx.to_list(rhs))
-    Nx.dot(a, Nx.tensor(w, type: :f32))
+    Linalg.dot(a, Nx.tensor(w, type: :f32))
   end
 
   defp standardize(a) do
@@ -224,12 +223,80 @@ defmodule TrainViz.Embeddings do
 
   defp narrow(a) do
     d = Nx.axis_size(a, 1)
+    if d <= @wide, do: a, else: project(a, projection(d))
+  end
 
-    if d <= @wide do
+  # A very sparse random projection (Li, Hastie and Church, 2006): each of the @wide
+  # outputs sums about √d inputs with random signs. It keeps distances like a dense
+  # Gaussian projection, at a √d-th of the cost on the binary backend. Fixed for a given
+  # width (so frames compare), built once and kept.
+  defp projection(d) do
+    key = {__MODULE__, :projection, d}
+
+    case :persistent_term.get(key, nil) do
+      nil ->
+        s = :math.sqrt(d)
+        scale = :math.sqrt(s / d)
+        state = :rand.seed_s(:exsss, {11, d, 2006})
+
+        {columns, _} =
+          Enum.map_reduce(1..@wide, state, fn _, state ->
+            {picked, state} =
+              Enum.reduce(0..(d - 1), {[], state}, fn i, {acc, state} ->
+                {u, state} = :rand.uniform_s(state)
+
+                cond do
+                  u < 0.5 / s -> {[{i, scale} | acc], state}
+                  u < 1 / s -> {[{i, -scale} | acc], state}
+                  true -> {acc, state}
+                end
+              end)
+
+            {Enum.reverse(picked), state}
+          end)
+
+        dense =
+          Nx.tensor(
+            for(
+              col <- columns,
+              do:
+                Enum.reduce(col, List.duplicate(0.0, d), fn {i, w}, l ->
+                  List.replace_at(l, i, w)
+                end)
+            ),
+            type: :f32
+          )
+          |> Nx.transpose()
+
+        projection = %{columns: columns, dense: dense}
+        :persistent_term.put(key, projection)
+        projection
+
+      projection ->
+        projection
+    end
+  end
+
+  defp project(a, %{columns: columns, dense: dense} = projection) do
+    project(a, columns, dense, Linalg.binary?(a))
+  rescue
+    # Non-finite values come out of Nx.to_list/1 as atoms.
+    ArithmeticError -> Nx.dot(a, Nx.backend_copy(projection.dense, Nx.default_backend()))
+  end
+
+  defp project(a, columns, dense, binary?) do
+    if binary? do
       a
+      |> Nx.to_list()
+      |> Enum.map(fn row ->
+        row = List.to_tuple(row)
+
+        for col <- columns,
+            do: Enum.reduce(col, 0.0, fn {i, w}, acc -> acc + w * elem(row, i) end)
+      end)
+      |> Nx.tensor(type: :f32)
     else
-      {r, _} = Nx.Random.normal(Nx.Random.key(11), shape: {d, @wide}, type: :f32)
-      Nx.dot(a, Nx.divide(r, :math.sqrt(d)))
+      Nx.dot(a, Nx.backend_copy(dense, Nx.default_backend()))
     end
   end
 
