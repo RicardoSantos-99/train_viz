@@ -40,6 +40,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "gradient_flow.js"
 
     alias TrainViz.{Blocks, Linalg, Topology}
 
@@ -194,16 +195,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           end),
         columns: Enum.reverse(a.columns)
       }
-    end
-
-    @external_resource Path.join(__DIR__, "gradient_flow.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "gradient_flow.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
     end
   end
 end

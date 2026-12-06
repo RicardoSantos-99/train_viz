@@ -44,6 +44,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "embeddings.js"
 
     alias TrainViz.{Embeddings, History, Manifold, PCA}
 
@@ -383,25 +384,5 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp round3(v) when is_float(v), do: Float.round(v, 3)
     defp round3(v), do: v
-
-    @external_resource Path.join(__DIR__, "embeddings.js")
-    @external_resource Path.join(__DIR__, "scene3d.js")
-    @external_resource Path.join(__DIR__, "network.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "embeddings.js"))
-    end
-
-    asset "scene3d.js" do
-      File.read!(Path.join(__DIR__, "scene3d.js"))
-    end
-
-    asset "network.js" do
-      File.read!(Path.join(__DIR__, "network.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
-    end
   end
 end

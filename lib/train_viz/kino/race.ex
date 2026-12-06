@@ -20,6 +20,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "race.js"
 
     alias TrainViz.Race
 
@@ -176,20 +177,5 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp round5(v) when is_float(v), do: Float.round(v, 5)
     defp round5(v), do: v
-
-    @external_resource Path.join(__DIR__, "race.js")
-    @external_resource Path.join(__DIR__, "scene3d.js")
-    @external_resource Path.join(__DIR__, "contour.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "race.js"))
-    end
-
-    asset "scene3d.js" do
-      File.read!(Path.join(__DIR__, "scene3d.js"))
-    end
-
-    asset "contour.js" do
-      File.read!(Path.join(__DIR__, "contour.js"))
-    end
   end
 end

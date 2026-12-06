@@ -18,6 +18,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "performance.js"
 
     alias TrainViz.Performance
 
@@ -98,11 +99,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           ),
         epochs: perf.epochs
       }
-    end
-
-    @external_resource Path.join(__DIR__, "performance.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "performance.js"))
     end
   end
 end

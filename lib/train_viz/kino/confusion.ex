@@ -34,6 +34,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "confusion.js"
 
     @shown_inputs 12
 
@@ -153,20 +154,5 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     def handle_info(_msg, ctx), do: {:noreply, ctx}
-
-    @external_resource Path.join(__DIR__, "confusion.js")
-    @external_resource Path.join(__DIR__, "network.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "confusion.js"))
-    end
-
-    asset "network.js" do
-      File.read!(Path.join(__DIR__, "network.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
-    end
   end
 end

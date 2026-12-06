@@ -34,6 +34,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "conv.js"
 
     alias TrainViz.{Conv, History, Image, Predict}
 
@@ -244,15 +245,5 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     defp client_snapshot(snap), do: Map.take(snap, [:key, :epoch, :start, :filters])
-
-    @external_resource Path.join(__DIR__, "conv.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "conv.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
-    end
   end
 end

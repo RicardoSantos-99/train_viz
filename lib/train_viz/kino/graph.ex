@@ -49,6 +49,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "graph.js"
 
     @max_samples 1000
 
@@ -196,15 +197,5 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp numbers(layers),
       do: Enum.sum(for l <- layers, do: length(List.flatten(l.kernel)) + length(l.bias || []))
-
-    @external_resource Path.join(__DIR__, "graph.js")
-    @external_resource Path.join(__DIR__, "network.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "graph.js"))
-    end
-
-    asset "network.js" do
-      File.read!(Path.join(__DIR__, "network.js"))
-    end
   end
 end

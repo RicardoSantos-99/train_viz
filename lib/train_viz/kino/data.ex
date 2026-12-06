@@ -16,6 +16,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "data.js"
 
     alias TrainViz.{Data, Image}
 
@@ -167,16 +168,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         _ ->
           nil
       end
-    end
-
-    @external_resource Path.join(__DIR__, "data.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "data.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
     end
   end
 end

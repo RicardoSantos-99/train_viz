@@ -23,6 +23,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "progress.js"
 
     @shown_metrics 4
 
@@ -207,11 +208,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       state = %{state | control: control}
       broadcast_event(ctx, "state", view(state, now()))
       {:noreply, assign(ctx, state: state)}
-    end
-
-    @external_resource Path.join(__DIR__, "progress.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "progress.js"))
     end
   end
 end

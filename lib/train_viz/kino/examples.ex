@@ -38,6 +38,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "examples.js"
 
     alias TrainViz.Examples
 
@@ -251,15 +252,5 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp round3(v) when is_float(v), do: Float.round(v, 3)
     defp round3(v), do: v
-
-    @external_resource Path.join(__DIR__, "examples.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "examples.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
-    end
   end
 end

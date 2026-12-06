@@ -37,6 +37,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "sharpness.js"
 
     alias TrainViz.Sharpness
 
@@ -215,16 +216,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp client(r) do
       Map.take(r, [:run, :epoch, :base, :radii, :median, :low, :high, :reach, :directions])
-    end
-
-    @external_resource Path.join(__DIR__, "sharpness.js")
-    @external_resource Path.join(__DIR__, "scene3d.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "sharpness.js"))
-    end
-
-    asset "scene3d.js" do
-      File.read!(Path.join(__DIR__, "scene3d.js"))
     end
   end
 end

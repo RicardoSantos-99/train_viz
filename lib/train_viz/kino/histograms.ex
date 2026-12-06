@@ -35,6 +35,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "histograms.js"
 
     @max_history 300
     @max_samples 500
@@ -327,16 +328,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         message = "could not summarize: " <> Exception.message(e)
         broadcast_event(ctx, "error", message)
         {:noreply, assign(ctx, error: message)}
-    end
-
-    @external_resource Path.join(__DIR__, "histograms.js")
-    @external_resource Path.join(__DIR__, "network.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "histograms.js"))
-    end
-
-    asset "network.js" do
-      File.read!(Path.join(__DIR__, "network.js"))
     end
   end
 end

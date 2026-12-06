@@ -24,6 +24,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "health.js"
 
     def new(opts \\ []) do
       TrainViz.Args.options!(
@@ -108,11 +109,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         checks: assigns.health.checks,
         halted: assigns.halted
       }
-    end
-
-    @external_resource Path.join(__DIR__, "health.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "health.js"))
     end
   end
 end

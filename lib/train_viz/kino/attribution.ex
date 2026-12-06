@@ -45,6 +45,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "attribution.js"
 
     alias TrainViz.{Attribution, History, Image, Predict}
 
@@ -277,16 +278,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       |> Enum.sum()
     rescue
       _ -> 0
-    end
-
-    @external_resource Path.join(__DIR__, "attribution.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "attribution.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
     end
   end
 end

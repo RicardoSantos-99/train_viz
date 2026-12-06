@@ -24,6 +24,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "generations.js"
 
     @max_history 2000
     @max_points 200
@@ -98,11 +99,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def handle_cast({:generation, r}, ctx) do
       broadcast_event(ctx, "generation", r)
       {:noreply, update(ctx, :history, &Enum.take([r | &1], @max_history))}
-    end
-
-    @external_resource Path.join(__DIR__, "generations.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "generations.js"))
     end
   end
 end

@@ -38,6 +38,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     use Kino.JS
     use Kino.JS.Live
+    use TrainViz.Kino.Assets, "samples.js"
 
     alias TrainViz.{History, Image, Predict}
 
@@ -245,15 +246,5 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp text(s) when is_binary(s), do: s
     defp text(%Nx.Tensor{} = t), do: t |> Nx.to_flat_list() |> inspect(limit: 20)
     defp text(other), do: inspect(other, limit: 20)
-
-    @external_resource Path.join(__DIR__, "samples.js")
-    @external_resource Path.join(__DIR__, "image.js")
-    asset "main.js" do
-      File.read!(Path.join(__DIR__, "samples.js"))
-    end
-
-    asset "image.js" do
-      File.read!(Path.join(__DIR__, "image.js"))
-    end
   end
 end

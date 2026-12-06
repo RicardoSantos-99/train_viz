@@ -65,7 +65,8 @@ model =
 
 The samples: twelve problems from the unseen ones, the network's answer and the right
 one. Returning `{input, output, expected}` tuples makes the widget mark each answer and
-score the epoch.
+score the epoch. The training is named with `run:`, and so is the widget, so that the
+autoencoder trained further down does not reach this widget.
 
 ```elixir
 problems = Enum.take(test_pairs, 12)
@@ -77,14 +78,14 @@ TrainViz.Kino.Samples.new(fn state ->
   Enum.zip_with(problems, answers, fn {a, b}, answer ->
     {"#{a} + #{b}", Enum.join(answer), a + b |> Integer.to_string() |> String.pad_leading(3, "0")}
   end)
-end)
+end, run: "adder")
 ```
 
 ```elixir
 state =
   model
   |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3), log: 0)
-  |> TrainViz.Axon.attach(every: 50)
+  |> TrainViz.Axon.attach(every: 50, run: "adder")
   |> Axon.Loop.run(Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(y, 64)), Axon.ModelState.empty(), epochs: 20)
 
 :trained
