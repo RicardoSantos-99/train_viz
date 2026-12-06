@@ -26,6 +26,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @resolution 71
 
     def new(function, optimizers, opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(start steps tolerance)a, "TrainViz.Kino.Race.new/3")
       f = Race.resolve(function)
       # lr0: the learning rate given, the middle of its slider.
       list = optimizers |> Race.optimizers() |> Enum.map(&Map.put(&1, :lr0, &1.learning_rate))

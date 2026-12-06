@@ -55,6 +55,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(attentions, opts \\ [])
 
     def new(attentions, opts) when is_list(opts) do
+      TrainViz.Args.options!(opts, ~w(tokens keys keep run id)a, "TrainViz.Kino.Attention.new/2")
+
       if is_struct(attentions, Axon) or is_function(attentions),
         do: raise(ArgumentError, "a model needs inputs: new(model, x, opts)")
 
@@ -78,6 +80,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     def new(model, x, opts) do
+      TrainViz.Args.options!(opts, ~w(tokens keys keep run id)a, "TrainViz.Kino.Attention.new/3")
       tokens = tokens(opts[:tokens])
       run = runner(model)
 

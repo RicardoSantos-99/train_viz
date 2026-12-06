@@ -27,7 +27,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:examples` — how many rows of `x` can be picked (default 12, evenly spaced);
       * `:y` — their targets (one-hot or class indices), to show the true class;
       * `:classes` — names for the classes, by index;
-      * `:features` — names for the inputs, when they are not images;
+      * `:features` (or `:inputs`) — names for the inputs, when they are not images;
       * `:image` — how to draw an example (see `TrainViz.Image`; guessed by default,
         `false` for bars);
       * `:baseline` — `:zeros` (default), a number, or a tensor of one example's shape;
@@ -49,12 +49,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     alias TrainViz.{Attribution, History, Image, Predict}
 
     def new(model, x, opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(examples y classes features inputs image baseline steps output keep link run id)a,
+        "TrainViz.Kino.Attribution.new/3"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_attribution)
+      x = TrainViz.Args.tensor!(x, "x")
+      y_all = opts[:y] && TrainViz.Args.tensor!(opts[:y], "y:")
+      TrainViz.Args.same_rows!(x, y_all, {"x", "y:"})
       Predict.check_input!(model, x)
       link = TrainViz.Selection.link(x, opts)
-      all = %{x: x, y: opts[:y]}
-      {x, indices} = pick(x, Keyword.get(opts, :examples, 12))
-      y = if y = opts[:y], do: Nx.take(y, Nx.tensor(indices))
+      all = %{x: x, y: y_all}
+      {[x, y], indices} = TrainViz.Args.sample([x, y_all], Keyword.get(opts, :examples, 12))
       images = Image.option(x, opts[:image])
 
       layout =
@@ -64,14 +72,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         end
 
       width = x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
-      features = opts[:features] && Enum.map(opts[:features], &to_string/1)
+      names = Keyword.get(opts, :features, opts[:inputs])
+      features = names && Enum.map(names, &to_string/1)
 
       if features && length(features) != width,
         do: raise(ArgumentError, "features: needs #{width} names, got #{length(features)}")
 
       client = %{
         indices: indices,
-        labels: if(y, do: TrainViz.Examples.labels!(y)),
+        labels: if(y, do: TrainViz.Examples.labels!(y, "TrainViz.Kino.Attribution")),
         classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
         images: images,
         features: features,
@@ -107,17 +116,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       widget
-    end
-
-    defp pick(x, count) do
-      n = Nx.axis_size(x, 0)
-
-      if n <= count do
-        {x, Enum.to_list(0..(n - 1))}
-      else
-        idx = for i <- 0..(count - 1), do: round(i * (n - 1) / max(count - 1, 1))
-        {Nx.take(x, Nx.tensor(idx)), idx}
-      end
     end
 
     @impl true

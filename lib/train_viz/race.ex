@@ -89,6 +89,7 @@ defmodule TrainViz.Race do
   `:log` (draw the height on a log scale, for functions with steep walls).
   """
   def function(fun, opts) when is_function(fun, 2) do
+    TrainViz.Args.options!(opts, ~w(x y minima start name log)a, "TrainViz.Race.function/2")
     {x0, x1} = range!(opts, :x)
     {y0, y1} = range!(opts, :y)
 
@@ -227,6 +228,7 @@ defmodule TrainViz.Race do
 
   @doc "Runs the race (see the moduledoc)."
   def run(function, optimizers, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(start steps tolerance)a, "TrainViz.Race.run/3")
     f = resolve(function)
     start = point(Keyword.get(opts, :start, f.start))
     steps = Keyword.get(opts, :steps, 500)

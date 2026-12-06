@@ -112,6 +112,23 @@ if Code.ensure_loaded?(Axon) do
     defp ended(_, :epoch), do: nil
 
     def attach(%Axon.Loop{} = loop, opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        [
+          :every,
+          :params,
+          :run,
+          :hyperparams,
+          :model,
+          :loss,
+          :validation,
+          :metrics,
+          :gradients,
+          :timing
+        ],
+        "TrainViz.Axon.attach/2"
+      )
+
       every = Keyword.get(opts, :every, 10)
       run = Keyword.get(opts, :run)
       hyper = Map.new(Keyword.get(opts, :hyperparams, %{}))

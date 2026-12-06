@@ -23,6 +23,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     (default `:train_viz_curves`).
     """
     def curves(opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(window run id)a, "TrainViz.Kino.curves/1")
       id = Keyword.get(opts, :id, :train_viz_curves)
       window = Keyword.get(opts, :window, 2_000)
 
@@ -154,6 +155,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     Options: `:run`, `:id` (default `:train_viz_lr_finder`).
     """
     def lr_finder(opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(run id)a, "TrainViz.Kino.lr_finder/1")
       id = Keyword.get(opts, :id, :train_viz_lr_finder)
       x = [field: "lr", type: :quantitative, title: "learning rate", scale: [type: :log]]
 
@@ -249,6 +251,10 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     The boundary is the line `w1*x1 + w2*x2 + b = 0`, where the sigmoid equals 0.5.
     """
     def boundary(x, y, opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(layer run id)a, "TrainViz.Kino.boundary/3")
+      x = TrainViz.Args.tensor!(x, "x")
+      y = TrainViz.Args.tensor!(y, "y")
+      TrainViz.Args.same_rows!(x, y)
       id = Keyword.get(opts, :id, :train_viz_boundary)
       layer = Keyword.get(opts, :layer)
 

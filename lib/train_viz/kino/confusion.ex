@@ -20,10 +20,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Options:
       * `:classes` (or `:outputs`) — class names;
-      * `:inputs` — input names, for the example list (only the first 12 inputs are shown);
+      * `:features` (or `:inputs`) — input names, for the example list (only the first 12
+        inputs are shown);
       * `:image` — show the examples of a cell as pictures: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `TrainViz.Image`);
-      * `:max_samples` — how many samples to use (default 2000, the first rows of `x`);
+      * `:samples` (or `:max_samples`) — how many rows of `x` to use (default 2000, evenly
+        spaced, so data sorted by class keeps every class);
       * `:link` — see `TrainViz.Selection`: clicking an example picks it in the other
         widgets on the same data, and an example picked in them is highlighted here;
       * `:run` — only listen to the training attached with this same `run:`;
@@ -36,15 +38,25 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @shown_inputs 12
 
     def new(model, x, y, opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(classes outputs features inputs image samples max_samples link run id)a,
+        "TrainViz.Kino.Confusion.new/4"
+      )
+
       model =
         if is_map(model) and not is_struct(model), do: TrainViz.Topology.from(model), else: model
 
+      x = TrainViz.Args.tensor!(x, "x")
+      y = TrainViz.Args.tensor!(y, "y")
+      TrainViz.Args.same_rows!(x, y)
       TrainViz.Predict.check_input!(model, x)
       id = Keyword.get(opts, :id, :train_viz_confusion)
       link = TrainViz.Selection.link(x, opts)
-      count = min(Nx.axis_size(x, 0), Keyword.get(opts, :max_samples, 2000))
-      x = Nx.slice_along_axis(x, 0, count)
-      labels = y |> classes() |> Nx.slice_along_axis(0, count) |> Nx.to_list()
+      samples = Keyword.get(opts, :samples, Keyword.get(opts, :max_samples, 2000))
+      {[x, y], indices} = TrainViz.Args.sample([x, y], samples)
+      count = length(indices)
+      labels = TrainViz.Examples.labels!(y, "TrainViz.Kino.Confusion")
       flat = Nx.reshape(x, {count, :auto})
       n_inputs = Nx.axis_size(flat, 1)
 
@@ -57,7 +69,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         Kino.JS.Live.new(__MODULE__, %{
           client: %{
             classes: Keyword.get(opts, :classes, Keyword.get(opts, :outputs)),
-            inputs: Keyword.get(opts, :inputs, []),
+            inputs: Keyword.get(opts, :features, Keyword.get(opts, :inputs, [])),
+            indices: indices,
             samples: shown,
             n_inputs: n_inputs,
             images: TrainViz.Image.option(x, opts[:image]),
@@ -84,10 +97,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget
     end
-
-    @doc false
-    def classes(%Nx.Tensor{shape: {_, k}} = y) when k > 1, do: Nx.argmax(y, axis: 1)
-    def classes(%Nx.Tensor{} = y), do: y |> Nx.flatten() |> Nx.round() |> Nx.as_type(:s32)
 
     @doc false
     # The snapshot sent to the browser: predicted class and probabilities of each sample.

@@ -42,7 +42,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     alias TrainViz.{History, Image, Predict}
 
     @doc "See the moduledoc."
-    def new(fun, opts \\ []) when is_function(fun, 1) or is_function(fun, 2) do
+    def new(fun, opts \\ [])
+
+    def new(fun, opts) when is_function(fun, 1) or is_function(fun, 2) do
+      TrainViz.Args.options!(opts, ~w(every image keep run id)a, "TrainViz.Kino.Samples.new/2")
       every = Keyword.get(opts, :every, 1)
 
       widget =
@@ -71,6 +74,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       widget
+    end
+
+    def new(other, _opts) do
+      raise ArgumentError,
+            "TrainViz.Kino.Samples.new/2 takes fn state -> ... end or fn state, epoch -> ... end, " <>
+              "got: #{inspect(other)}"
     end
 
     @impl true

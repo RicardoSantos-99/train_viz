@@ -21,7 +21,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @doc "See the moduledoc."
     def new(x, y \\ nil, opts \\ []) do
-      {y, opts} = if is_list(y), do: {nil, y}, else: {y, opts}
+      # Checked here, so a mistake shows in the cell rather than inside the widget.
+      {x, y, opts} = Data.args!(x, y, opts)
       Kino.JS.Live.new(__MODULE__, %{x: x, y: y, opts: opts})
     end
 

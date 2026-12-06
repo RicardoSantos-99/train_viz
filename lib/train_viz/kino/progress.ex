@@ -27,6 +27,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @shown_metrics 4
 
     def new(opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(total run id)a, "TrainViz.Kino.Progress.new/1")
       id = Keyword.get(opts, :id, :train_viz_progress)
       widget = Kino.JS.Live.new(__MODULE__, %{total: opts[:total], run: opts[:run]})
 

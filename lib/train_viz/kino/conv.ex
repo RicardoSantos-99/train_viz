@@ -40,16 +40,23 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @flush 200
 
     def new(model, x, opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(examples y classes image max_filters max_channels max_maps keep run id)a,
+        "TrainViz.Kino.Conv.new/3"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_conv)
+      x = TrainViz.Args.tensor!(x, "x")
+      y = opts[:y] && TrainViz.Args.tensor!(opts[:y], "y:")
+      TrainViz.Args.same_rows!(x, y, {"x", "y:"})
       Predict.check_input!(model, x)
-      count = Keyword.get(opts, :examples, 12)
-      {x, indices} = pick(x, count)
-      y = if y = opts[:y], do: Nx.take(y, Nx.tensor(indices))
+      {[x, y], indices} = TrainViz.Args.sample([x, y], Keyword.get(opts, :examples, 12))
 
       maps = Conv.map_layers(model, x)
       if Conv.filter_layers(model) == [], do: raise(ArgumentError, "the model has no convolution")
 
-      labels = if y, do: TrainViz.Examples.labels!(y)
+      labels = if y, do: TrainViz.Examples.labels!(y, "TrainViz.Kino.Conv")
 
       client = %{
         indices: indices,
@@ -91,17 +98,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       widget
-    end
-
-    defp pick(x, count) do
-      n = Nx.axis_size(x, 0)
-
-      if n <= count do
-        {x, Enum.to_list(0..(n - 1))}
-      else
-        idx = for i <- 0..(count - 1), do: round(i * (n - 1) / max(count - 1, 1))
-        {Nx.take(x, Nx.tensor(idx)), idx}
-      end
     end
 
     @impl true

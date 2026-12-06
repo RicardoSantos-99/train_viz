@@ -47,6 +47,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(opts, []) when is_list(opts), do: new(nil, opts)
 
     def new(model, opts) do
+      TrainViz.Args.options!(opts, ~w(samples group run id)a, "TrainViz.Kino.Histograms.new/2")
       id = Keyword.get(opts, :id, :train_viz_histograms)
 
       topology =

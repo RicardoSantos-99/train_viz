@@ -39,7 +39,16 @@ defmodule TrainViz.LRFinder do
 
   if Code.ensure_loaded?(Axon) do
     def run(model, data, opts) do
-      loss = Keyword.fetch!(opts, :loss)
+      TrainViz.Args.options!(
+        opts,
+        ~w(loss optimizer min max steps stop_factor run)a,
+        "TrainViz.LRFinder.run/3"
+      )
+
+      loss =
+        opts[:loss] ||
+          raise(ArgumentError, "TrainViz.LRFinder.run/3 needs loss: (as in Axon.Loop.trainer/3)")
+
       min = Keyword.get(opts, :min, 1.0e-6)
       max = Keyword.get(opts, :max, 10.0)
       steps = Keyword.get(opts, :steps, 100)

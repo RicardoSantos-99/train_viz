@@ -57,6 +57,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(opts, []) when is_list(opts), do: new(nil, opts)
 
     def new(model, opts) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(inputs outputs samples labels activations thickness edges shape heatmaps axes resolution range layers run id)a,
+        "TrainViz.Kino.Graph.new/2"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_graph)
       topology = topology(model)
 

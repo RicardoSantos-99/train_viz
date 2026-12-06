@@ -35,6 +35,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @flush 150
 
     def new(opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(search id)a, "TrainViz.Kino.Search.new/1")
       id = Keyword.get(opts, :id, :train_viz_search)
       only = Keyword.get(opts, :search)
       widget = Kino.JS.Live.new(__MODULE__, %{})

@@ -25,6 +25,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @doc "See the moduledoc."
     def new(opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(batch_size run id)a, "TrainViz.Kino.Performance.new/1")
       widget = Kino.JS.Live.new(__MODULE__, %{perf: Performance.new(opts)})
 
       TrainViz.listen(

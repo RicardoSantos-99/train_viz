@@ -66,7 +66,7 @@ defmodule TrainViz.DataTest do
 
   test "statistics come from a sample, counts from every row" do
     {x, y, _, _} = planted()
-    r = Data.check(x, y, sample: 100)
+    r = Data.check(x, y, samples: 100)
     assert r.sampled == 100 and r.rows == 400
     # NaN, duplicates and classes still see all 400 rows.
     assert Enum.find(r.features, &(&1.index == 4)).bad == 2
@@ -140,10 +140,18 @@ defmodule TrainViz.DataTest do
       assert length(view.train.labels) == length(view.train.rows)
     end
 
-    test "an error is shown, not raised" do
-      widget = TrainViz.Kino.Data.new(Nx.tensor([[1.0]]))
+    test "wrong arguments raise in the cell; an error in the check is shown" do
+      assert_raise ArgumentError, ~r/at least 2 rows/, fn ->
+        TrainViz.Kino.Data.new(Nx.tensor([[1.0]]))
+      end
+
+      assert_raise ArgumentError, ~r/unknown option :tset \(did you mean :test\?\)/, fn ->
+        TrainViz.Kino.Data.new(Nx.iota({4, 2}), tset: Nx.iota({2, 2}))
+      end
+
+      widget = TrainViz.Kino.Data.new(Nx.iota({4, 2}), test: Nx.iota({2, 3}))
       assert_broadcast_event(widget, "report", %{status: "error", message: msg}, 5000)
-      assert msg =~ "at least 2 rows"
+      assert msg =~ "different sizes"
     end
   end
 end

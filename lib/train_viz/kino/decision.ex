@@ -21,12 +21,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `y` can be the class index (`{n}` or `{n, 1}`) or one-hot (`{n, classes}`).
 
     Options:
-      * `:inputs` — input names (axis labels);
+      * `:features` (or `:inputs`) — input names (axis labels);
       * `:classes` — class names (default: `:outputs`, or "0"/"1" in the binary case);
       * `:outputs` — synonym of `:classes`, to reuse the graph's list;
       * `:axes` — `{i, j}`, the inputs on the horizontal and vertical axes (default `{0, 1}`);
       * `:resolution` — grid pixels per side (default 100, from 20 to 200);
-      * `:max_samples` — how many samples to draw (default 1500);
+      * `:samples` (or `:max_samples`) — how many rows of `x` to draw (default 1500, evenly
+        spaced);
       * `:run` — only listen to the training attached with this same `run:`;
       * `:id` — listener id (default `:train_viz_decision`).
     """
@@ -35,10 +36,19 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS.Live
 
     def new(model, x, y, opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(classes outputs features inputs axes resolution samples max_samples run id)a,
+        "TrainViz.Kino.Decision.new/4"
+      )
+
       topology = TrainViz.Topology.from(model)
       n = topology.input.units
       id = Keyword.get(opts, :id, :train_viz_decision)
-      max_samples = Keyword.get(opts, :max_samples, 1500)
+      samples = Keyword.get(opts, :samples, Keyword.get(opts, :max_samples, 1500))
+      x = TrainViz.Args.tensor!(x, "x")
+      y = TrainViz.Args.tensor!(y, "y")
+      TrainViz.Args.same_rows!(x, y)
 
       unless match?({_, ^n}, Nx.shape(x)) do
         raise ArgumentError, "x must have shape {samples, #{n}}, got: #{inspect(Nx.shape(x))}"
@@ -54,17 +64,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       end
 
       order = Enum.map(topology.layers, & &1.name)
-      count = min(Nx.axis_size(x, 0), max_samples)
+      {[x, y], _rows} = TrainViz.Args.sample([x, y], samples)
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           topology: topology,
-          inputs: Keyword.get(opts, :inputs, []),
+          inputs: Keyword.get(opts, :features, Keyword.get(opts, :inputs, [])),
           classes: Keyword.get(opts, :classes, Keyword.get(opts, :outputs)),
           axes: [a, b],
           resolution: opts |> Keyword.get(:resolution, 100) |> max(20) |> min(200),
-          samples: x |> Nx.slice_along_axis(0, count) |> Nx.to_list(),
-          labels: y |> classes() |> Nx.slice_along_axis(0, count) |> Nx.to_list()
+          samples: Nx.to_list(x),
+          labels: TrainViz.Examples.labels!(y, "TrainViz.Kino.Decision")
         })
 
       TrainViz.listen(
@@ -82,10 +92,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget
     end
-
-    # Class index of each sample, from indices or one-hot.
-    defp classes(%Nx.Tensor{shape: {_, k}} = y) when k > 1, do: Nx.argmax(y, axis: 1)
-    defp classes(%Nx.Tensor{} = y), do: y |> Nx.flatten() |> Nx.round() |> Nx.as_type(:s32)
 
     @impl true
     def init(opts, ctx), do: {:ok, assign(ctx, opts: opts, history: [])}

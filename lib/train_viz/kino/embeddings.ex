@@ -50,20 +50,40 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @neighbor [:tsne, :umap]
 
     def new(model, x, y, opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(samples layers projections classes image link run id)a,
+        "TrainViz.Kino.Embeddings.new/4"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_embeddings)
+      x = TrainViz.Args.tensor!(x, "x")
+      y = TrainViz.Args.tensor!(y, "y")
+      TrainViz.Args.same_rows!(x, y)
       TrainViz.Predict.check_input!(model, x)
       link = TrainViz.Selection.link(x, opts)
-      {x, y, indices} = evenly(x, y, Keyword.get(opts, :samples, 500))
+      {[x, y], indices} = TrainViz.Args.sample([x, y], Keyword.get(opts, :samples, 500))
+
+      available = Embeddings.layers(model, x)
 
       layers =
         case Keyword.get(opts, :layers) do
           nil ->
-            Embeddings.layers(model, x)
+            available
 
           names ->
-            model
-            |> Embeddings.layers(x)
-            |> Enum.filter(&(&1.name in Enum.map(names, fn n -> to_string(n) end)))
+            names = Enum.map(names, &to_string/1)
+            known = Enum.map(available, & &1.name)
+
+            case names -- known do
+              [] ->
+                Enum.filter(available, &(&1.name in names))
+
+              missing ->
+                raise ArgumentError,
+                      "layers: no layer named #{Enum.map_join(missing, ", ", &inspect/1)}; " <>
+                        "the layers are #{Enum.map_join(known, ", ", &inspect/1)}"
+            end
         end
 
       if layers == [], do: raise(ArgumentError, "no layer to project")
@@ -127,20 +147,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           )
 
       [:pca | Enum.filter(@neighbor, &(&1 in list))]
-    end
-
-    # Evenly spaced rows, so data sorted by class still shows every class; with their
-    # rows in `x`.
-    defp evenly(x, y, samples) do
-      n = Nx.axis_size(x, 0)
-
-      if n <= samples do
-        {x, y, Enum.to_list(0..(n - 1))}
-      else
-        idx = for i <- 0..(samples - 1), do: round(i * (n - 1) / max(samples - 1, 1))
-        t = Nx.tensor(idx)
-        {Nx.take(x, t), Nx.take(y, t), idx}
-      end
     end
 
     # The last hidden layer: the most processed representation that is not the output.

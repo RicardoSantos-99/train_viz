@@ -29,6 +29,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @max_points 200
 
     def new(opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(title range run id)a, "TrainViz.Kino.Generations.new/1")
       id = Keyword.get(opts, :id, :train_viz_generations)
 
       range =

@@ -73,6 +73,12 @@ defmodule TrainViz.Search do
 
   @doc "Runs the search (see the moduledoc)."
   def run(space, fun, opts \\ []) when is_function(fun, 2) do
+    TrainViz.Args.options!(
+      opts,
+      ~w(trials sampler seed metric mode max_concurrency prune prune_warmup id)a,
+      "TrainViz.Search.run/3"
+    )
+
     space = normalize_space(space)
     trials = Keyword.get(opts, :trials, 20)
     metric = Keyword.get(opts, :metric, :auto)

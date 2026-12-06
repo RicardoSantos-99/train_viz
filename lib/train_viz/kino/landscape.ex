@@ -40,6 +40,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @compute ~w(loss samples resolution plane center margin span seed)a
 
     def new(model, {x, y}, opts) do
+      TrainViz.Args.options!(opts, @compute ++ ~w(runs run id)a, "TrainViz.Kino.Landscape.new/3")
+      x = TrainViz.Args.tensor!(x, "x")
+      y = TrainViz.Args.tensor!(y, "y")
+      TrainViz.Args.same_rows!(x, y)
       id = Keyword.get(opts, :id, :train_viz_landscape)
       only = Keyword.get(opts, :runs)
       samples = min(Keyword.get(opts, :samples, 256), Nx.axis_size(x, 0))

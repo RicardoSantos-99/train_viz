@@ -6,50 +6,152 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 **listen**. That way the same visualizer works for a hand-written perceptron, for an
 `Axon.Loop` and for genetic algorithms.
 
-## What is there
+## Quick start
+
+In Livebook, with `path:` pointing at a clone of this repository:
+
+```elixir
+Mix.install([
+  {:train_viz, path: "/path/to/train_viz"},
+  {:axon, "~> 0.8"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+Points in a square; the class says whether each one is inside the unit circle:
+
+```elixir
+key = Nx.Random.key(0)
+{x, _key} = Nx.Random.uniform(key, -1.5, 1.5, shape: {2000, 2})
+y = x |> Nx.pow(2) |> Nx.sum(axes: [1], keep_axes: true) |> Nx.less(1.0) |> Nx.as_type(:f32)
+
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(16, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+
+data = Stream.zip(Nx.to_batched(x, 50), Nx.to_batched(y, 50))
+```
+
+Widgets go **before** the training: they only see the runs that start after them.
+
+```elixir
+TrainViz.Kino.curves()
+```
+
+```elixir
+TrainViz.Kino.Decision.new(model, x, y, classes: ["outside", "inside"])
+```
+
+```elixir
+model
+|> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
+|> Axon.Loop.metric(:accuracy)
+|> TrainViz.Axon.attach()
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
+```
+
+The loss falls while the decision map closes into a circle (about 99% right after 30
+epochs, a couple of seconds without EXLA). From there,
+[`guides/getting_started.md`](guides/getting_started.md) and the questions below.
+
+## What it answers
+
+Each question has a guide (`guides/`, also in `mix docs`) and at least one notebook.
+
+### Before training: is the data sound?
+
+Guide: [`guides/before_training.md`](guides/before_training.md).
 
 * `TrainViz.Kino.Data` and `TrainViz.Data`: a look at the data before training: class
   balance in train and test, per-feature statistics and histograms, NaN, constant
   features, scales, outliers, duplicates (and those whose labels disagree), test rows
   copied from training, train/test drift; for images, the pixel range and the mean image
   of each class. What deserves attention comes first, with what to do about it.
-* `TrainViz.Kino.Performance` and `TrainViz.Performance`: where the time of a training
-  goes, from timings the Axon adapter takes at every step: the steps themselves, waiting
-  for the next batch, TrainViz's own events, validation, gradients and weight copies
-  after each epoch; steps and samples per second, compile time, memory, and the
-  bottleneck named with what to try.
-* `TrainViz.Kino.Samples`: what the model produces, epoch by epoch, from a function of
-  the weights: text, answers marked right or wrong against the expected ones, or images,
-  one epoch at a time or as a timeline.
+
+### Is it learning?
+
+Guide: [`guides/is_it_learning.md`](guides/is_it_learning.md).
+
 * `TrainViz.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N
   steps. With `validation: {x, y}` it also evaluates a held-out set every epoch; the
   `validation_*` metrics go into the loop state too, so `Axon.Loop.early_stop/3` can use them.
 * `TrainViz.Kino.curves/1`: live metric curves by step and, with validation, train ×
   validation by epoch with the best epoch marked (overfitting at a glance).
-* `TrainViz.Kino.boundary/3`: decision boundary of a linear classifier in 2D.
+* `TrainViz.Kino.Progress`: epoch out of total, steps per second, elapsed and remaining
+  time, latest metrics, and **Pause** / **Stop** buttons (`TrainViz.Control`).
+* `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
+  TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
+  last and best value of each metric.
 * `TrainViz.Kino.Graph`: the network as a graph, built from the Axon model: weights,
   activations for one input, per-neuron heatmaps, named inputs and outputs, epoch
   slider. See the options in `TrainViz.Kino.Graph`.
 * `TrainViz.Kino.Decision`: a large decision map for any dense network: the class chosen
   at each point, a smooth boundary, samples with errors highlighted, a readout under the
   mouse.
-* `TrainViz.Kino.Histograms`: per-layer distributions every epoch: weights (now × start
-  and percentiles over time), gradients and activations, with dead and saturated neurons.
-  Statistics are computed on the server, so it works for any size of layer, convolutions
-  included.
+* `TrainViz.Kino.boundary/3`: decision boundary of a linear classifier in 2D.
+
+### Is it generalizing?
+
+Guide: [`guides/generalizing.md`](guides/generalizing.md).
+
 * `TrainViz.Kino.Confusion`: confusion matrix every epoch, with precision, recall and F1
   per class; click a cell to see its examples, most confident errors first. Predictions
   run on the server with Nx, so any Axon classifier works (convolutional too).
+
+### Is something broken?
+
+Guide: [`guides/something_broken.md`](guides/something_broken.md).
+
 * `TrainViz.Kino.Health`: a panel of training problems as they appear (NaN, divergence,
   spikes, noisy loss, plateau, overfitting, exploding/vanishing gradients, dead ReLUs,
   updates too big, frozen layers), each with when it started and what to try; `halt_on:`
   stops the run on the chosen ones. The rules live in `TrainViz.Health`, usable outside
   Livebook.
-* `TrainViz.Kino.Progress`: epoch out of total, steps per second, elapsed and remaining
-  time, latest metrics, and **Pause** / **Stop** buttons (`TrainViz.Control`).
-* `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
-  TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
-  last and best value of each metric.
+* `TrainViz.Kino.Histograms`: per-layer distributions every epoch: weights (now × start
+  and percentiles over time), gradients and activations, with dead and saturated neurons.
+  Statistics are computed on the server, so it works for any size of layer, convolutions
+  included.
+* `TrainViz.Kino.GradientFlow`: the gradient of every layer, epoch by epoch, as a
+  heatmap on a log scale, and the relative weight update per layer: vanishing,
+  exploding and dead gradients show where and since when.
+
+### Is it fast enough?
+
+Guide: [`guides/is_it_fast_enough.md`](guides/is_it_fast_enough.md).
+
+* `TrainViz.Kino.Performance` and `TrainViz.Performance`: where the time of a training
+  goes, from timings the Axon adapter takes at every step: the steps themselves, waiting
+  for the next batch, TrainViz's own events, validation, gradients and weight copies
+  after each epoch; steps and samples per second, compile time, memory, and the
+  bottleneck named with what to try.
+
+### Which learning rate, optimizer, hyperparameters?
+
+Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_optimizers.md),
+[`guides/hyperparameters.md`](guides/hyperparameters.md).
+
+* `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
+  test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
+  with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
+  is smaller). Works with any Polaris optimizer.
+* `TrainViz.Race.run/3` and `TrainViz.Kino.Race`: an optimizer race on a 2D function
+  (Rosenbrock, Himmelblau, Rastrigin, Beale, a saddle, or your own), with Polaris's
+  optimizers and `Nx.Defn` gradients. Each run is judged: reached a minimum (and when),
+  stuck in a local minimum or at a saddle, diverged, or still moving. The widget animates
+  the balls on a map or in 3D; click to move the start, slide each learning rate, switch
+  the function.
+* `TrainViz.Search.run/3` and `TrainViz.Kino.Search`: hyperparameter search. Ranges on
+  a linear or log scale and choices, sampled at random (Monte Carlo), by Latin hypercube
+  or Halton; trials in parallel; the median stopping rule stops the bad ones early. The
+  widget draws each trial as it runs, colored by rank: in 3D (one hyperparameter per
+  axis), as parallel coordinates or as one slice per hyperparameter, with the trials
+  table, a rough importance of each hyperparameter, and each trial's curve on click.
+
+### How is it learning?
+
+Guide: [`guides/how_is_it_learning.md`](guides/how_is_it_learning.md).
+
 * `TrainViz.Kino.Landscape`: the loss surface around the training and the path of each
   run on it, in 2D (colors and contour lines) or 3D (drag to turn), with an epoch slider.
   The plane is the PCA of the training (the path shows almost undistorted) or two
@@ -66,156 +168,146 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
   ended in is. The final weights pushed in filter-normalized random directions at
   growing radii: loss × radius per run with a band over the directions, the *reach*
   (how far before the loss rises by 0.1), and the directions as spokes in 3D.
-* `TrainViz.Search.run/3` and `TrainViz.Kino.Search`: hyperparameter search. Ranges on
-  a linear or log scale and choices, sampled at random (Monte Carlo), by Latin hypercube
-  or Halton; trials in parallel; the median stopping rule stops the bad ones early. The
-  widget draws each trial as it runs, colored by rank: in 3D (one hyperparameter per
-  axis), as parallel coordinates or as one slice per hyperparameter, with the trials
-  table, a rough importance of each hyperparameter, and each trial's curve on click.
-* `TrainViz.Race.run/3` and `TrainViz.Kino.Race`: an optimizer race on a 2D function
-  (Rosenbrock, Himmelblau, Rastrigin, Beale, a saddle, or your own), with Polaris's
-  optimizers and `Nx.Defn` gradients. Each run is judged: reached a minimum (and when),
-  stuck in a local minimum or at a saddle, diverged, or still moving. The widget animates
-  the balls on a map or in 3D; click to move the start, slide each learning rate, switch
-  the function.
+
+### What is it getting wrong, and why?
+
+Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.md),
+[`guides/why_this_prediction.md`](guides/why_this_prediction.md),
+[`guides/convolutions.md`](guides/convolutions.md).
+
 * `TrainViz.Kino.Examples` and `TrainViz.Examples`: the training examples the network
   finds hard. Each one is followed epoch by epoch and sorted: probably mislabeled (area
   under the margin), never learned, forgotten, unstable (forgetting events), easy,
   learned. A data map (confidence × variability), one tab per category with each
   example's curve, and `indices/2` and `rows/2` to act on them. On spirals with 10% of the
   labels flipped, eight or nine in ten of the suspects were flipped.
+* `TrainViz.Kino.Samples`: what the model produces, epoch by epoch, from a function of
+  the weights: text, answers marked right or wrong against the expected ones, or images,
+  one epoch at a time or as a timeline.
+* `TrainViz.Kino.Attribution` and `TrainViz.Attribution`: which inputs pushed one
+  prediction. Integrated gradients (checked for completeness), gradient × input or the
+  plain gradient, for the class you pick, drawn over the image or as signed bars per
+  feature, at any epoch.
 * `TrainViz.Kino.Conv` and `TrainViz.Conv`: inside a convolutional network. The filters
   of every convolution as small pictures (red positive, blue negative), epoch by epoch
   with a slider, or as the change since the start; click one for its size over the
   epochs. The feature maps of each spatial layer for an example you pick, with the
   prediction at that epoch; a clicked filter is outlined in the maps it makes.
-* `TrainViz.Kino.Attribution` and `TrainViz.Attribution`: which inputs pushed one
-  prediction. Integrated gradients (checked for completeness), gradient × input or the
-  plain gradient, for the class you pick, drawn over the image or as signed bars per
-  feature, at any epoch.
-* `TrainViz.Kino.GradientFlow`: the gradient of every layer, epoch by epoch, as a
-  heatmap on a log scale, and the relative weight update per layer: vanishing,
-  exploding and dead gradients show where and since when.
 * `TrainViz.Kino.Attention` and `TrainViz.Attention`: the attention weights of a
   transformer for one input, every head of every layer, the mean of the heads and the
   rollout; any map large with its tokens, as a matrix or as lines. From weights you have
   (a Bumblebee output, with `TrainViz.Attention.tokens/2` for the labels) or live while
   training, with an epoch slider.
+* Inputs as images (`TrainViz.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
+  channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
+  (`image: {h, w}` for flat rows), with no dependency.
 * Linked widgets (`TrainViz.Selection`): Embeddings, Confusion, Examples and
   Attribution given the same data follow each other. Click a point, an example of a
   confusion cell or a row of the hard examples, and the others pick the same row:
   Examples opens it, Confusion outlines it in its cell, Embeddings circles it and
   Attribution explains it (adding it to its examples if needed). `link:` names a group
   or turns it off.
-* Inputs as images (`TrainViz.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
-  channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
-  (`image: {h, w}` for flat rows), with no dependency.
-* `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
-  test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
-  with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
-  is smaller). Works with any Polaris optimizer.
+
+### Beyond Axon, and across runs
+
+Guides: [`guides/without_axon.md`](guides/without_axon.md),
+[`guides/record_and_replay.md`](guides/record_and_replay.md).
+
+* `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
+  notebook; `hyperparams:` records each one's configuration.
+* `TrainViz.record/2` and `TrainViz.replay/2`: save the events of a run to a file and play
+  them back later, at the original pace or instantly, into any widget. `TrainViz.Recorder`
+  also reads recordings for your own analysis.
+* `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
+  place of a model.
 * `TrainViz.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`
   emits the population's fitness and the best individual's weights, so every widget
   works; `size/1`, `to_params/2` and `predict/3` treat a genome as a network's weights.
 * `TrainViz.Kino.Generations`: the population generation by generation: every
   individual, quartiles, best, mean, worst, record, the generation's histogram and gene
   diversity.
-* `TrainViz.record/2` and `TrainViz.replay/2`: save the events of a run to a file and play
-  them back later, at the original pace or instantly, into any widget. `TrainViz.Recorder`
-  also reads recordings for your own analysis.
 * Large models: beyond 16 layers, Histograms draws one panel per block of layers and
   Health names blocks in its alerts (`TrainViz.Blocks`: Bumblebee-style names such as
   `encoder.blocks.3.ffn.output` are grouped by block, others in consecutive runs).
-* `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
-  place of a model.
-* `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
-  notebook; `hyperparams:` records each one's configuration.
-
-## Quick start
-
-```elixir
-Mix.install([
-  {:train_viz, path: "/path/to/train_viz"},
-  {:axon, "~> 0.8"},
-  {:kino_vega_lite, "~> 0.1"}
-])
-```
-
-```elixir
-# One cell per widget, evaluated before training.
-TrainViz.Kino.curves()
-TrainViz.Kino.Graph.new(model, samples: x, labels: y)
-```
-
-```elixir
-model
-|> Axon.Loop.trainer(:binary_cross_entropy, :adam)
-|> TrainViz.Axon.attach(every: 10)
-|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 50)
-```
 
 ## Notebooks
 
-* `notebooks/data_check.livemd`: a table of loan applications with the usual accidents
-  (a typo, missing values, a batch appended twice, a leaky split): trained as it is, the
-  loss is NaN; the check says what to fix, and the same network then learns. MNIST for
-  comparison.
-* `notebooks/performance.livemd`: a CNN on MNIST whose data augmentation, run in the
-  data stream without a compiler, leaves it waiting 97% of the time; the same compiled,
-  over twenty times faster; a validation set too large for short epochs; batch sizes.
-* `notebooks/samples.livemd`: a network learning to add two-digit numbers, its answers
-  followed epoch by epoch (the units digit right long before the tens), and an
-  autoencoder's reconstructions of MNIST digits sharpening.
+Each one runs on its own in Livebook. Those marked *EXLA* compile with EXLA (and most
+download MNIST through `scidata`); the others run on Nx's default backend.
+
+### Start here
+
 * `notebooks/milestone1_perceptron.livemd`: a perceptron, curves and boundary.
 * `notebooks/network_as_graph.livemd`: XOR with the graph, heatmaps and the progress
   panel (pause and stop).
-* `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
-  map, confusion matrix and a comparison of play styles.
-* `notebooks/diagnostics.livemd`: healthy training × a learning rate that is too high,
-  with histograms and the health panel, and a broken run stopped automatically.
+* `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
+  checking the suggestion against ten times less and ten times more.
 * `notebooks/overfitting.livemd`: a network memorizing noisy data: train × validation,
   dropout and a small network compared, and early stopping.
-* `notebooks/loss_landscape.livemd`: SGD, momentum and Adam from the same starting
-  point, on the same loss landscape, in 2D and 3D.
-* `notebooks/sharp_minima.livemd`: the same MNIST network trained with a batch of 32
-  and a batch of 2000 from the same start; the large batch ends in a sharper minimum,
-  with no consistent difference in test accuracy.
+* `notebooks/diagnostics.livemd`: healthy training × a learning rate that is too high,
+  with histograms and the health panel, and a broken run stopped automatically.
+* `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
+  configurations, saved to disk and replayed.
+
+### Data, speed and outputs
+
+* `notebooks/data_check.livemd` (*EXLA*): a table of loan applications with the usual accidents
+  (a typo, missing values, a batch appended twice, a leaky split): trained as it is, the
+  loss is NaN; the check says what to fix, and the same network then learns. MNIST for
+  comparison.
+* `notebooks/performance.livemd` (*EXLA*): a CNN on MNIST whose data augmentation, run in the
+  data stream without a compiler, leaves it waiting 97% of the time; the same compiled,
+  over twenty times faster; a validation set too large for short epochs; batch sizes.
+* `notebooks/samples.livemd` (*EXLA*): a network learning to add two-digit numbers, its answers
+  followed epoch by epoch (the units digit right long before the tens), and an
+  autoencoder's reconstructions of MNIST digits sharpening.
+
+### How it learns
+
 * `notebooks/hidden_layers.livemd`: three tangled spirals, and how each layer bends them
   until a straight cut separates them.
-* `notebooks/hyperparameter_search.livemd`: 30 trials of learning rate, width and
-  weight decay on the spirals, half of them stopped early; the good region in 3D, and the
-  best configuration against a default.
+* `notebooks/loss_landscape.livemd`: SGD, momentum and Adam from the same starting
+  point, on the same loss landscape, in 2D and 3D.
 * `notebooks/optimizers.livemd`: SGD, momentum, Nesterov, RMSprop and Adam racing on
   Rosenbrock's valley, Rastrigin's local minima, a saddle, Himmelblau's four minima and a
   narrow bowl.
+* `notebooks/hyperparameter_search.livemd`: 30 trials of learning rate, width and
+  weight decay on the spirals, half of them stopped early; the good region in 3D, and the
+  best configuration against a default.
+* `notebooks/sharp_minima.livemd` (*EXLA*): the same MNIST network trained with a batch of 32
+  and a batch of 2000 from the same start; the large batch ends in a sharper minimum,
+  with no consistent difference in test accuracy.
+
+### What it gets wrong, and why
+
 * `notebooks/hard_examples.livemd`: spirals with 10% wrong labels; the widget finds
   them without being told, and training again without them.
-* `notebooks/convolutions.livemd`: a small CNN on MNIST (through `scidata`, with EXLA):
+* `notebooks/convolutions.livemd` (*EXLA*): a small CNN on MNIST (through `scidata`, with EXLA):
   its filters and feature maps, the digits it confuses, the hard and the mislabeled
   ones, how its layers arrange the classes (PCA, t-SNE and UMAP), and which pixels
   pushed each prediction.
-* `notebooks/gradient_flow.livemd`: the same ten-layer network with sigmoids, whose
+* `notebooks/gradient_flow.livemd` (*EXLA*): the same ten-layer network with sigmoids, whose
   gradient fades by five orders of magnitude toward the input and never learns, and with
   ReLUs.
-* `notebooks/attention.livemd`: a two-layer transformer written with Axon learning to
+* `notebooks/attention.livemd` (*EXLA*): a two-layer transformer written with Axon learning to
   reverse a sequence of digits, and the anti-diagonal its attention draws.
-* `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
-  checking the suggestion against ten times less and ten times more.
-* `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
-  configurations, saved to disk and replayed.
+
+### Beyond Axon
+
+* `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
+  map, confusion matrix and a comparison of play styles.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients
   and evolving a runner that learns to jump over obstacles.
 
 ## Guides
 
-The ExDoc guides (`mix docs`, in `guides/`) answer one question each, from
-*Is it learning?* to *Inside a convolutional network*; start with
-`guides/getting_started.md`.
+The ExDoc guides (`mix docs`, in `guides/`) answer one question each, the same as the
+sections of *What it answers*; start with `guides/getting_started.md`.
 
 ## Compatibility
 
 Tested with Nx 0.13 and Axon 0.8 (the versions in `mix.lock`) and with Nx 1.1 and
-Axon 0.9 (the newest releases); CI (`.github/workflows/ci.yml`) runs both. On Axon 0.9,
+Axon 0.9 (the newest releases); the CI workflow (`.github/workflows/ci.yml`) runs both. On Axon 0.9,
 `Axon.Loop.run/4` returns the loop state, and a loop halted by another handler (such as
 `Axon.Loop.early_stop/3`) needs `TrainViz.Axon.run/4` to send the `:done` event. The
 notebooks pin Axon 0.8.

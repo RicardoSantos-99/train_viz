@@ -5,12 +5,22 @@ defmodule TrainViz.Kino.ConfusionTest do
   defp dense(i, o),
     do: %{"kernel" => Nx.iota({i, o}, type: :f32), "bias" => Nx.iota({o}, type: :f32)}
 
-  test "classes from indices, {n, 1} and one-hot" do
-    assert Confusion.classes(Nx.tensor([0, 2, 1])) |> Nx.to_list() == [0, 2, 1]
-    assert Confusion.classes(Nx.tensor([[0.0], [1.0]])) |> Nx.to_list() == [0, 1]
+  test "classes from indices, {n, 1} and one-hot; anything else is refused" do
+    labels = &TrainViz.Examples.labels!/1
+    assert labels.(Nx.tensor([0, 2, 1])) == [0, 2, 1]
+    assert labels.(Nx.tensor([[0.0], [1.0]])) == [0, 1]
+    assert labels.(Nx.tensor([[0, 0, 1], [1, 0, 0], [0, 1, 0]])) == [2, 0, 1]
+    assert labels.(Nx.iota({30})) == Enum.to_list(0..29)
 
-    assert Confusion.classes(Nx.tensor([[0, 0, 1], [1, 0, 0], [0, 1, 0]])) |> Nx.to_list() ==
-             [2, 0, 1]
+    assert_raise ArgumentError, ~r/needs class labels.*0.5/, fn ->
+      labels.(Nx.tensor([0.5, 1.0]))
+    end
+
+    assert_raise ArgumentError, ~r/needs class labels/, fn -> labels.(Nx.tensor([-1, 1])) end
+
+    assert_raise ArgumentError, ~r/needs class labels.*:nan/, fn ->
+      labels.(Nx.tensor([:nan, 1.0]))
+    end
   end
 
   test "binary widget receives epoch events" do

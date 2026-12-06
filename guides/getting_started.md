@@ -21,22 +21,44 @@ Mix.install([
 emits events needs neither. It is tested with Nx 0.13 and Axon 0.8, and with Nx 1.1
 and Axon 0.9.
 
-## The two cells
+## A first run
 
-Widgets only see the events that come after they are rendered, so a widget goes in a
-cell **before** the cell that trains:
+Points in a square; the class says whether each one is inside the unit circle:
+
+```elixir
+key = Nx.Random.key(0)
+{x, _key} = Nx.Random.uniform(key, -1.5, 1.5, shape: {2000, 2})
+y = x |> Nx.pow(2) |> Nx.sum(axes: [1], keep_axes: true) |> Nx.less(1.0) |> Nx.as_type(:f32)
+
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(16, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+
+data = Stream.zip(Nx.to_batched(x, 50), Nx.to_batched(y, 50))
+```
+
+Widgets only see the events that come after they are rendered, so they go in cells
+**before** the cell that trains:
 
 ```elixir
 TrainViz.Kino.curves()
 ```
 
 ```elixir
+TrainViz.Kino.Decision.new(model, x, y, classes: ["outside", "inside"])
+```
+
+```elixir
 model
-|> Axon.Loop.trainer(:binary_cross_entropy, :adam, log: 0)
+|> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
 |> Axon.Loop.metric(:accuracy)
 |> TrainViz.Axon.attach()
-|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 50)
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
 ```
+
+The loss falls while the decision map closes into a circle: about 99% right after 30
+epochs, in a couple of seconds without EXLA.
 
 `TrainViz.Axon.attach/2` adds handlers to the loop. Every 10 iterations (`every:`) it
 emits a step event with the loss and metrics; at the end of each epoch an epoch event
@@ -72,8 +94,17 @@ iteration.
 
 The widgets compute their summaries on the server with Nx, outside the training
 process, and send the browser a fixed-size summary: a model with millions of weights
-does not mean megabytes per epoch. Widgets that predict on a sample (decision map,
-confusion matrix, examples, projections) take a `:samples` or `:max_samples` option.
+does not mean megabytes per epoch. Widgets that predict on a sample of `x` (decision map,
+confusion matrix, examples, projections) take a `:samples` option: that many rows,
+evenly spaced, so data sorted by class still shows every class.
+
+## Options and mistakes
+
+Every function checks its options: a misspelled one (`evry: 5`) raises with the
+closest known name, instead of being ignored. `x` and `y` can be tensors or lists of
+numbers, and must have as many rows. Labels are class indices (`{n}` or `{n, 1}`) or
+one-hot rows (`{n, classes}`). Names follow the same words everywhere: `:classes` for
+class names, `:features` for input names (`:inputs` and `:outputs` are accepted too).
 
 The weights in the events are copied to `Nx.BinaryBackend`, so a listener never holds
 GPU memory. Convolutional networks are slow on the default backend: use EXLA
@@ -92,18 +123,24 @@ of `Axon.Loop.run/4` to get the event.
 
 Each guide answers one question you ask while training:
 
+  * [Before training](before_training.md): is the data sound?
   * [Is it learning?](is_it_learning.md): curves, progress, comparing runs, the network
     as a graph, the decision map.
   * [Is it generalizing?](generalizing.md): validation, overfitting, early stopping,
     the confusion matrix.
-  * [Is something broken?](something_broken.md): the health panel and histograms.
+  * [Is something broken?](something_broken.md): the health panel, histograms and
+    gradient flow.
+  * [Is it fast enough?](is_it_fast_enough.md): where the time goes, and the
+    bottleneck.
   * [Which learning rate, which optimizer?](learning_rate_and_optimizers.md): the LR
     finder and the optimizer race.
   * [How is it learning?](how_is_it_learning.md): the loss landscape and what each layer
     does with the data.
   * [Which hyperparameters?](hyperparameters.md): the search, in 3D.
   * [What is it getting wrong?](what_is_it_getting_wrong.md): hard and mislabeled
-    examples.
+    examples, what it produces, one example in every widget.
+  * [Why this prediction?](why_this_prediction.md): attributions, gradient flow and
+    attention maps.
   * [Inside a convolutional network](convolutions.md): filters, feature maps and
     images.
   * [Record and replay](record_and_replay.md): look at a training again tomorrow.

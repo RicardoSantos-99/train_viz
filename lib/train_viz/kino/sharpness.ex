@@ -43,6 +43,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @profile ~w(loss samples radii directions seed rise)a
 
     def new(model, {x, y}, opts) do
+      TrainViz.Args.options!(opts, @profile ++ ~w(runs run id)a, "TrainViz.Kino.Sharpness.new/3")
+      x = TrainViz.Args.tensor!(x, "x")
+      y = TrainViz.Args.tensor!(y, "y")
+      TrainViz.Args.same_rows!(x, y)
       id = Keyword.get(opts, :id, :train_viz_sharpness)
       only = opts[:runs] && Enum.map(opts[:runs], &to_string/1)
       TrainViz.Predict.check_input!(model, x)

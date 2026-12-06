@@ -46,8 +46,6 @@ defmodule TrainViz.Examples do
   `TrainViz.Embeddings.labels/1`.
   """
 
-  alias TrainViz.Embeddings
-
   defmodule Tracker do
     @moduledoc false
     @derive {Inspect, only: [:id]}
@@ -62,27 +60,29 @@ defmodule TrainViz.Examples do
   @doc false
   # Rows of x and y evenly spaced, with their indices in the original data.
   def sample(x, y, samples) do
-    n = Nx.axis_size(x, 0)
-
-    if n <= samples do
-      {x, y, Enum.to_list(0..(n - 1))}
-    else
-      idx = for i <- 0..(samples - 1), do: round(i * (n - 1) / (samples - 1))
-      t = Nx.tensor(idx)
-      {Nx.take(x, t), Nx.take(y, t), idx}
-    end
+    {[x, y], idx} = TrainViz.Args.sample([x, y], samples)
+    {x, y, idx}
   end
 
   @doc false
-  # The class of each row of y, or an error for continuous targets.
-  def labels!(y) do
-    case Embeddings.labels(y) do
-      {:classes, labels} ->
-        labels
+  # The class of each row of y (one-hot rows or class indices), or an error naming `who`
+  # for anything else (continuous targets, NaN, negative values).
+  def labels!(y, who \\ "TrainViz.Examples")
 
-      _ ->
+  def labels!(%Nx.Tensor{shape: {_, k}} = y, _who) when k > 1,
+    do: y |> Nx.argmax(axis: 1) |> Nx.to_list()
+
+  def labels!(%Nx.Tensor{} = y, who) do
+    values = y |> Nx.flatten() |> Nx.to_list()
+
+    case Enum.find(values, &(not (is_number(&1) and &1 >= 0 and &1 == round(&1)))) do
+      nil ->
+        Enum.map(values, &round/1)
+
+      bad ->
         raise ArgumentError,
-              "TrainViz.Examples needs class labels (one-hot rows or class indices)"
+              "#{who} needs class labels (class indices or one-hot rows), " <>
+                "got a value such as #{inspect(bad)}"
     end
   end
 
@@ -249,6 +249,10 @@ defmodule TrainViz.Examples do
   this run), `:id` (the listener id).
   """
   def track(model, x, y, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(samples id run)a, "TrainViz.Examples.track/4")
+    x = TrainViz.Args.tensor!(x, "x")
+    y = TrainViz.Args.tensor!(y, "y")
+    TrainViz.Args.same_rows!(x, y)
     TrainViz.Predict.check_input!(model, x)
     {x, y, indices} = sample(x, y, Keyword.get(opts, :samples, 1000))
     labels = labels!(y)

@@ -43,6 +43,7 @@ defmodule TrainViz.Recorder do
     * `:id` — listener id (default: one per path).
   """
   def start(path, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(run params model until id)a, "TrainViz.record/2")
     {:ok, pid} = GenServer.start(__MODULE__, {path, opts})
     pid
   end
@@ -70,6 +71,7 @@ defmodule TrainViz.Recorder do
   Returns the number of events emitted.
   """
   def replay(paths, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(speed max_gap only as)a, "TrainViz.replay/2")
     speed = Keyword.get(opts, :speed, :instant)
     max_gap = Keyword.get(opts, :max_gap, 1000)
     only = Keyword.fetch(opts, :only)

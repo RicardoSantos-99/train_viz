@@ -24,7 +24,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Options:
       * `:samples` — how many rows of `x` are followed (default 1000), evenly spaced;
       * `:classes` — names for the classes, by index;
-      * `:features` — names for the input columns (shown for the selected example);
+      * `:features` (or `:inputs`) — names for the input columns (shown for the selected
+        example);
       * `:image` — draw the examples as pictures: guessed when `x` is `{n, h, w}` or
         `{n, h, w, c}` (or channels first), `{h, w}` for flat rows, `false` for none (see
         `TrainViz.Image`);
@@ -44,11 +45,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @shown_features 8
 
     def new(model, x, y, opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(samples classes features inputs image confident easy link run id)a,
+        "TrainViz.Kino.Examples.new/4"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_examples)
       TrainViz.Predict.check_input!(model, x)
+      x = TrainViz.Args.tensor!(x, "x")
+      y = TrainViz.Args.tensor!(y, "y")
+      TrainViz.Args.same_rows!(x, y)
       link = TrainViz.Selection.link(x, opts)
       {x, y, indices} = Examples.sample(x, y, Keyword.get(opts, :samples, 1000))
-      labels = Examples.labels!(y)
+      labels = Examples.labels!(y, "TrainViz.Kino.Examples")
 
       client = %{
         n: length(labels),
@@ -56,7 +66,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         labels: labels,
         classes: classes(labels, Keyword.get(opts, :classes)),
         inputs: inputs(x),
-        features: features(x, Keyword.get(opts, :features)),
+        features: features(x, Keyword.get(opts, :features, opts[:inputs])),
         images: TrainViz.Image.option(x, opts[:image]),
         linked: link != nil
       }

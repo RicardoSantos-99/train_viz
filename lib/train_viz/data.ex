@@ -30,11 +30,11 @@ defmodule TrainViz.Data do
   ## Options
 
     * `:test` — `{x_test, y_test}` or `x_test`, for the leakage, drift and test balance;
-    * `:features` — names for the features of tabular data;
+    * `:features` (or `:inputs`) — names for the features of tabular data;
     * `:classes` — names for the classes;
     * `:image` — the layout of images (see `TrainViz.Image`), `false` for tables;
       guessed from the shape by default;
-    * `:sample` — how many rows the statistics, histograms, outliers and mean images
+    * `:samples` — how many rows the statistics, histograms, outliers and mean images
       are computed on (evenly spaced through `x`), or `:all`. By default, as many as
       hold a million values (1275 MNIST digits), at least 500. Class counts, NaN,
       duplicates and leakage always cover every row.
@@ -46,13 +46,57 @@ defmodule TrainViz.Data do
   @far 6.0
   @values 1_000_000
 
+  @doc false
+  # The arguments of check/3, checked and normalized: tensors, `y` optional (the
+  # options can come second), `:test` as `{x_test, y_test}`, synonyms resolved.
+  def args!(x, y, opts) do
+    {y, opts} = if is_list(y) and Keyword.keyword?(y) and y != [], do: {nil, y}, else: {y, opts}
+
+    TrainViz.Args.options!(
+      opts,
+      [:test, :features, :inputs, :classes, :image, :samples, :sample],
+      "TrainViz.Data.check/3"
+    )
+
+    x = TrainViz.Args.tensor!(x, "x")
+    y = y && TrainViz.Args.tensor!(y, "y")
+
+    if Nx.rank(x) == 0 or Nx.axis_size(x, 0) < 2,
+      do: raise(ArgumentError, "x needs at least 2 rows")
+
+    TrainViz.Args.same_rows!(x, y)
+
+    test =
+      case opts[:test] do
+        nil ->
+          nil
+
+        {xt, nil} ->
+          {TrainViz.Args.tensor!(xt, "the test x"), nil}
+
+        {xt, yt} ->
+          {TrainViz.Args.tensor!(xt, "the test x"), TrainViz.Args.tensor!(yt, "the test y")}
+
+        xt ->
+          {TrainViz.Args.tensor!(xt, "the test x"), nil}
+      end
+
+    if test,
+      do: TrainViz.Args.same_rows!(elem(test, 0), elem(test, 1), {"the test x", "the test y"})
+
+    opts =
+      opts
+      |> Keyword.put(:test, test)
+      |> Keyword.put(:features, opts[:features] || opts[:inputs])
+      |> Keyword.put(:samples, Keyword.get(opts, :samples, opts[:sample]))
+
+    {x, y, opts}
+  end
+
   @doc "The report for `x` (and `y`); see the moduledoc."
   def check(x, y \\ nil, opts \\ []) do
+    {x, y, opts} = args!(x, y, opts)
     n = Nx.axis_size(x, 0)
-    if n < 2, do: raise(ArgumentError, "need at least 2 rows, got #{n}")
-
-    if y && Nx.axis_size(y, 0) != n,
-      do: raise(ArgumentError, "x has #{n} rows, y has #{Nx.axis_size(y, 0)}")
 
     {x_test, y_test} =
       case opts[:test] do
@@ -77,14 +121,14 @@ defmodule TrainViz.Data do
 
     # Statistics come from a sample of the rows; counts of NaN, duplicates and leakage
     # from all of them.
-    picked = sample(n, width, opts[:sample])
+    picked = sample(n, width, opts[:samples])
     flat = flatten(raw, picked)
     stats = flat |> feature_stats(image == nil) |> Map.put(:bad, bad_counts(raw))
 
     test_stats =
       raw_test &&
         feature_stats(
-          flatten(raw_test, sample(Nx.axis_size(raw_test, 0), width, opts[:sample])),
+          flatten(raw_test, sample(Nx.axis_size(raw_test, 0), width, opts[:samples])),
           false
         )
 

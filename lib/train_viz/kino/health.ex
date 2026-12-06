@@ -26,6 +26,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS.Live
 
     def new(opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(model samples loss group halt_on run id)a,
+        "TrainViz.Kino.Health.new/1"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_health)
       halt_on = opts |> Keyword.get(:halt_on, []) |> Enum.map(&to_string/1)
 

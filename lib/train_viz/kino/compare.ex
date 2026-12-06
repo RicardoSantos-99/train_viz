@@ -28,6 +28,12 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     alias VegaLite, as: Vl
 
     def new(opts \\ []) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(metrics smoothing window id)a,
+        "TrainViz.Kino.Compare.new/1"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_compare)
       metrics = opts |> Keyword.get(:metrics, ["loss", "accuracy"]) |> Enum.map(&to_string/1)
       alpha = opts |> Keyword.get(:smoothing, 0.6) |> max(0.0) |> min(0.99)
