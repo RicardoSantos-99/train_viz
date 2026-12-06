@@ -1,0 +1,119 @@
+# The loss landscape
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.7"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The idea
+
+Training is a walk downhill: the loss is a surface over the weights, and every step of
+the optimizer moves the weights down the slope. The problem is that this surface has one
+dimension per weight, here more than a hundred, so it cannot be drawn.
+
+What we can draw is a **slice**: a plane through the weight space, with the loss computed
+over a grid on that plane. If the plane is the one along which the weights moved the most
+during training (PCA of the epochs), the optimizer's path shows up on it almost
+undistorted (Li et al., *Visualizing the Loss Landscape of Neural Nets*, 2018).
+
+## Data and model
+
+Points inside a circle are class 1. The network has two hidden layers of 8 neurons.
+
+```elixir
+{x, _key} = Nx.Random.uniform(Nx.Random.key(1), -1.0, 1.0, shape: {512, 2})
+y = x |> Nx.pow(2) |> Nx.sum(axes: [1]) |> Nx.less(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+data = Stream.zip(Nx.to_batched(x, 32), Nx.to_batched(y, 32))
+
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(8, activation: :tanh)
+  |> Axon.dense(8, activation: :tanh)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+To compare optimizers on the same surface, all of them start from the **same initial
+weights**. Axon draws new random weights on every run, so we draw them once here and pass
+them to every run:
+
+```elixir
+{init_fn, _predict_fn} = Axon.build(model)
+start = init_fn.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+```
+
+## The landscape
+
+The widget keeps the weights of every epoch and computes the surface when each run ends,
+in the background (a few seconds: 961 points, each a forward pass over 256 samples).
+
+* **2D**: colors are the loss (dark is low), white lines are contour lines, and each run
+  is a path from the hollow circle (start) to the filled one (last epoch). Hover for
+  values.
+* **3D**: the same surface in relief. Drag to turn it, pinch to zoom, double-click to
+  reset.
+* The slider and ▶ replay the training epoch by epoch.
+
+```elixir
+TrainViz.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
+```
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss"])
+```
+
+## Three optimizers, one starting point
+
+```elixir
+optimizers = [
+  {"sgd", Polaris.Optimizers.sgd(learning_rate: 0.5)},
+  {"momentum", Polaris.Optimizers.sgd(learning_rate: 0.1, momentum: 0.9)},
+  {"adam", Polaris.Optimizers.adam(learning_rate: 0.02)}
+]
+
+for {name, optimizer} <- optimizers do
+  model
+  |> Axon.Loop.trainer(:binary_cross_entropy, optimizer, log: 0)
+  |> TrainViz.Axon.attach(run: name)
+  |> Axon.Loop.run(data, start, epochs: 25)
+
+  :ok
+end
+```
+
+What to look for:
+
+* the three paths start at the same point. SGD and momentum usually leave it in almost
+  the same direction: momentum is SGD with inertia, it follows the same slope, only
+  faster or further. Adam, which rescales the step of each weight separately, tends to
+  take a route of its own;
+* the plane is fitted to all the runs, so the origin (the last epoch of the first run, ×)
+  is just a reference point: what matters is where each path goes and how fast;
+* the legend gives the loss of each run's last epoch; the paths that go further downhill
+  on the surface are the ones with the lowest loss in the comparison below the widget.
+
+The plane captures most of the movement but not all of it (the note under the widget
+says how much). The surface is the loss *on the plane*; a path point is the real weights,
+which are a little off it. So the real loss of an epoch (in the tooltip) can differ from
+the color under it, more so when the plane captures less of the movement.
+
+## Up close: random directions
+
+Switch the widget's **plane** to *random* and pick an **origin** (for example *adam*).
+The plane is now two random directions around the end of that run, each scaled to the
+size of the weights it moves, and the grid goes from −1 to 1: one whole "weight size" in
+each direction.
+
+This is how papers compare minima: a minimum in a wide, flat valley tolerates small
+changes in the weights, and tends to generalize better than one at the bottom of a narrow
+pit. Random directions are almost perpendicular to the training, so the paths barely show
+on this plane: it is a picture of the neighborhood, not of the walk.
+
+## Outside Livebook
+
+The computation is `TrainViz.Landscape.compute/2`. It takes the weights of each epoch,
+from your own loop or from a recording (`TrainViz.Recorder.read/1`), and returns the grid
+and the paths as plain data. The widget also works with `TrainViz.replay/2`: a run
+recorded yesterday can be drawn on the landscape today.

@@ -65,11 +65,13 @@ defmodule TrainViz.Predict do
     end
   end
 
-  defp raw(%{input: %{units: _}, layers: _} = topology) do
+  @doc false
+  # fn params, x -> the model's raw output end
+  def raw(%{input: %{units: _}, layers: _} = topology) do
     fn params, x -> topology |> TrainViz.Topology.forward(params, x) |> List.last() end
   end
 
-  defp raw(model) do
+  def raw(model) do
     if Code.ensure_loaded?(Axon) and is_struct(model, Axon) do
       {_init, predict} = Axon.build(model, mode: :inference)
       fn params, x -> predict.(model_state(params), x) end

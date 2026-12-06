@@ -43,7 +43,7 @@ if Code.ensure_loaded?(Axon) do
     attached **after** this adapter can monitor them.
 
     Besides `:step` and `:epoch`, the adapter emits `%{type: :start, epochs: n}` when the
-    loop starts and `%{type: :done, status: :completed | :halted}` when it returns. On
+    loop starts (with the initial `:params`, unless `params: false`) and `%{type: :done, status: :completed | :halted}` when it returns. On
     every iteration it checks `TrainViz.Control`, so the run can be paused, resumed or
     stopped from outside (see `TrainViz.Kino.Progress`).
 
@@ -73,14 +73,15 @@ if Code.ensure_loaded?(Axon) do
 
       gradients = prepare_gradients(opts)
       validation = prepare_validation(opts)
-      loop = lifecycle(loop, counter, run)
+      params? = Keyword.get(opts, :params, true)
+      loop = lifecycle(loop, counter, run, params?)
 
       # Epoch events always go out (with the epoch's metrics); `params: false` only leaves
       # the weights out of them.
       extras = %{
         gradients: gradients,
         validation: validation,
-        params?: Keyword.get(opts, :params, true),
+        params?: params?,
         counter: counter
       }
 
@@ -89,7 +90,7 @@ if Code.ensure_loaded?(Axon) do
 
     # A :start event when the loop starts and a :done event when it returns, completed or
     # halted (Axon fires no event at the end, so the output transform is wrapped).
-    defp lifecycle(%Axon.Loop{output_transform: output} = loop, counter, {run, hyper}) do
+    defp lifecycle(%Axon.Loop{output_transform: output} = loop, counter, {run, hyper}, params?) do
       loop =
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
@@ -99,14 +100,18 @@ if Code.ensure_loaded?(Axon) do
           Process.delete({__MODULE__, {counter, :step}})
           Process.delete({__MODULE__, {counter, :epoch}})
 
-          TrainViz.emit(%{}, %{
+          meta = %{
             type: :start,
             epoch: state.epoch,
             epochs: state.max_epoch,
             iterations: if(state.max_iteration > 0, do: state.max_iteration),
             run: run,
             hyperparams: hyper
-          })
+          }
+
+          # The initial weights: where the path of TrainViz.Kino.Landscape starts.
+          meta = if params?, do: Map.put(meta, :params, params(state.step_state)), else: meta
+          TrainViz.emit(%{}, meta)
 
           {:continue, state}
         end)

@@ -28,6 +28,10 @@ defmodule TrainViz.AxonTest do
     )
     |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
 
+    # The start carries the initial weights (where a landscape path begins).
+    assert_received {:event, _, %{type: :start, run: :test, params: initial}}
+    assert Nx.shape(initial["dense_0"]["kernel"]) == {2, 3}
+
     assert_received {:event, _, %{type: :step, hyperparams: %{lr: 0.01}}}
     assert_received {:event, _, %{type: :epoch, run: :test, gradients: g, params: p} = meta}
 

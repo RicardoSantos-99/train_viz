@@ -37,6 +37,12 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 * `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
   TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
   last and best value of each metric.
+* `TrainViz.Kino.Landscape`: the loss surface around the training and the path of each
+  run on it, in 2D (colors and contour lines) or 3D (drag to turn), with an epoch slider.
+  The plane is the PCA of the training (the path shows almost undistorted) or two
+  filter-normalized random directions (the neighborhood of a minimum). Several runs
+  share the plane, so optimizers can be compared. `TrainViz.Landscape` does the
+  computation, usable outside Livebook.
 * `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
@@ -89,6 +95,8 @@ model
   with histograms and the health panel, and a broken run stopped automatically.
 * `notebooks/overfitting.livemd`: a network memorizing noisy data: train × validation,
   dropout and a small network compared, and early stopping.
+* `notebooks/loss_landscape.livemd`: SGD, momentum and Adam from the same starting
+  point, on the same loss landscape, in 2D and 3D.
 * `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
 * `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
