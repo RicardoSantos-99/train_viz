@@ -3,9 +3,13 @@ defmodule TrainViz.Attention do
   Attention weights in one shape, `{layers, heads, queries, keys}`, whatever produced
   them, and the *rollout* across layers.
 
-      TrainViz.Attention.normalize(outputs.attentions)        # Bumblebee, output_attentions: true
-      TrainViz.Attention.normalize(weights, example: 2)       # {batch, heads, q, k}, one tensor per layer
+      # Bumblebee
+      outputs = Axon.predict(model, params, inputs, global_layer_options: [output_attentions: true])
+      TrainViz.Attention.normalize(outputs, example: 1)       # the second row of the batch
+
+      TrainViz.Attention.normalize(weights)                   # one tensor per layer, or one for all
       TrainViz.Attention.rollout(attentions)                  # {queries, keys}
+      TrainViz.Attention.tokens(tokenizer, inputs)            # labels, special tokens included
 
   `normalize/2` accepts:
 
@@ -26,6 +30,12 @@ defmodule TrainViz.Attention do
   def normalize(attentions, opts \\ [])
 
   def normalize(%{attentions: a}, opts), do: normalize(a, opts)
+
+  def normalize(%{__struct__: Axon.None}, _opts) do
+    raise ArgumentError,
+          "the model returned no attention weights. Bumblebee models only output them " <>
+            "when asked: Axon.predict(model, params, inputs, global_layer_options: [output_attentions: true])"
+  end
 
   def normalize(%Nx.Tensor{} = t, opts) do
     t =
@@ -89,6 +99,32 @@ defmodule TrainViz.Attention do
         k = min(n, Nx.axis_size(t, 3))
         t[[.., .., 0..(q - 1)//1, 0..(k - 1)//1]]
     end
+  end
+
+  @doc """
+  The tokens of each row of Bumblebee inputs, as the tokenizer names them (special
+  tokens such as `[CLS]` included), without the padding: labels for
+  `TrainViz.Kino.Attention`.
+
+      inputs = Bumblebee.apply_tokenizer(tokenizer, ["the cat sat", "hello"])
+      TrainViz.Attention.tokens(tokenizer, inputs)
+      #=> [["[CLS]", "the", "cat", "sat", "[SEP]"], ["[CLS]", "hello", "[SEP]"]]
+  """
+  def tokens(tokenizer, %{"input_ids" => ids} = inputs) do
+    lengths =
+      case inputs do
+        %{"attention_mask" => mask} -> mask |> Nx.sum(axes: [1]) |> Nx.to_flat_list()
+        _ -> List.duplicate(Nx.axis_size(ids, 1), Nx.axis_size(ids, 0))
+      end
+
+    ids
+    |> Nx.to_list()
+    |> Enum.zip_with(lengths, fn row, n ->
+      row
+      |> Enum.take(n)
+      # Bumblebee is not a dependency: called at runtime.
+      |> Enum.map(&apply(Bumblebee.Tokenizer, :id_to_token, [tokenizer, &1]))
+    end)
   end
 
   @doc """

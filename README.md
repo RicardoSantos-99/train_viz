@@ -86,7 +86,8 @@ Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and wid
 * `TrainViz.Kino.Attention` and `TrainViz.Attention`: the attention weights of a
   transformer for one input, every head of every layer, the mean of the heads and the
   rollout; any map large with its tokens, as a matrix or as lines. From weights you have
-  (Bumblebee's `output_attentions`) or live while training, with an epoch slider.
+  (a Bumblebee output, with `TrainViz.Attention.tokens/2` for the labels) or live while
+  training, with an epoch slider.
 * Inputs as images (`TrainViz.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
   channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
   (`image: {h, w}` for flat rows), with no dependency.

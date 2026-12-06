@@ -34,6 +34,11 @@ defmodule TrainViz.AttentionTest do
     end
 
     assert_raise ArgumentError, fn -> Attention.normalize(:nope) end
+
+    # A Bumblebee output when output_attentions was not asked for.
+    assert_raise ArgumentError, ~r/global_layer_options: \[output_attentions: true\]/, fn ->
+      Attention.normalize(%{attentions: %Axon.None{}})
+    end
   end
 
   test "rollout: rows add up to 1, and one layer of identity is the identity" do

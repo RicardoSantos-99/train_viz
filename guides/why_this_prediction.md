@@ -34,8 +34,10 @@ Axon models (dense, convolutional, anything `Nx.Defn.grad` goes through) and
 ## Where a transformer looked
 
 ```elixir
-# Weights you already have, e.g. from Bumblebee with output_attentions: true
-TrainViz.Kino.Attention.new(outputs.attentions, tokens: tokens)
+# Weights you already have, e.g. from Bumblebee
+inputs = Bumblebee.apply_tokenizer(tokenizer, ["the cat sat on the mat", "hello"])
+outputs = Axon.predict(model, params, inputs, global_layer_options: [output_attentions: true])
+TrainViz.Kino.Attention.new(outputs, tokens: TrainViz.Attention.tokens(tokenizer, inputs))
 
 # Live, while training: a model whose output is its attention weights
 attention_model = Axon.container({attention_1, attention_2})
@@ -51,7 +53,8 @@ it attends to. Each map can be colored against its own maximum or on the absolut
 
 For the live form, build the model whose output is the attention weights from the same
 layers as the model you train (`Axon.container/1` of the attention layers), so it uses
-the same parameters. `TrainViz.Attention.normalize/2` accepts the usual layouts (one
+the same parameters; a Bumblebee model can be given as it is (`model_info.model`, with
+its inputs map). `TrainViz.Attention.normalize/2` accepts the usual layouts (one
 tensor per layer, with or without a batch axis; Bumblebee's outputs), and
 `TrainViz.Attention.rollout/1` is the rollout, usable without Kino.
 

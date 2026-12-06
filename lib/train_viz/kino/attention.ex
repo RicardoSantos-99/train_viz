@@ -4,8 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     The attention weights of a transformer for one input: every head of every layer as a
     small map, and any of them large, with the tokens on its axes.
 
-        # weights you already have, e.g. from Bumblebee with output_attentions: true
-        TrainViz.Kino.Attention.new(outputs.attentions, tokens: tokens)
+        # weights you already have, e.g. from Bumblebee
+        inputs = Bumblebee.apply_tokenizer(tokenizer, ["the cat sat on the mat", "hello"])
+        outputs = Axon.predict(model, params, inputs, global_layer_options: [output_attentions: true])
+        TrainViz.Kino.Attention.new(outputs, tokens: TrainViz.Attention.tokens(tokenizer, inputs))
 
         # live, while training: a model whose output is the attention weights
         TrainViz.Kino.Attention.new(attention_model, x_sample, tokens: token_lists)
@@ -18,10 +20,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     ## Weights you already have
 
-    `new(attentions, opts)` takes anything `TrainViz.Attention.normalize/2` does: one
-    tensor per layer (Bumblebee's `outputs.attentions`), or one tensor `{layers, heads,
-    q, k}`. When they have a batch axis, `tokens:` can be a list of token lists, one per
-    row, to pick among them.
+    `new(attentions, opts)` takes anything `TrainViz.Attention.normalize/2` does: a
+    Bumblebee output (asked for with `global_layer_options: [output_attentions: true]`),
+    one tensor per layer, or one tensor `{layers, heads, q, k}`. When they have a batch
+    axis, `tokens:` can be a list of token lists, one per row, to pick among them;
+    `TrainViz.Attention.tokens/2` makes them from Bumblebee inputs.
 
     ## While training
 
@@ -29,7 +32,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `TrainViz.Kino.Attribution`) and runs `model` on a row of `x` when you look: `model`
     is an Axon model whose output is attention weights `{batch, heads, q, k}`, or a
     container of them (one per layer: build it with `Axon.container/1` from the layers
-    of the model you train, so the parameter names match). It can also be a function
+    of the model you train, so the parameter names match), or a Bumblebee model, whose
+    output carries the attentions (the widget asks for them). It can also be a function
     `fn params, x_row -> attentions end`. `x` may be a tensor or a map of tensors (as
     Bumblebee's inputs are). An epoch slider goes back through training.
 
@@ -119,7 +123,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp runner(fun) when is_function(fun, 2), do: fn params, x -> fun.(params, x) end
 
     defp runner(%Axon{} = model) do
-      {_init, predict} = Axon.build(model, mode: :inference)
+      # Bumblebee models only output their attention weights when asked; other models
+      # ignore the option.
+      {_init, predict} =
+        Axon.build(model, mode: :inference, global_layer_options: [output_attentions: true])
+
       fn params, x -> predict.(Predict.model_state(params), x) end
     end
 
