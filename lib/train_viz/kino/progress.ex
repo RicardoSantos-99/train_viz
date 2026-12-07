@@ -17,7 +17,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Options:
       * `:total` — number of epochs or generations, when the events do not say it;
-      * `:run` — only follow (and control) the run with this name;
+      * `:run` — only follow (and control) the run with this name; without it, the
+        buttons control the run of the latest event;
       * `:id` — listener id (default `:train_viz_progress`).
     """
 
@@ -185,7 +186,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def init(opts, ctx) do
-      {:ok, assign(ctx, state: %{fresh(opts.total) | run: opts.run})}
+      {:ok, assign(ctx, state: %{fresh(opts.total) | run: opts.run}, seen_run: nil)}
     end
 
     @impl true
@@ -196,14 +197,19 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       state = apply_event(ctx.assigns.state, t, measurements, meta)
       state = if meta[:type] in [:start, :done], do: %{state | control: "run"}, else: state
       broadcast_event(ctx, "state", view(state, now()))
-      {:noreply, assign(ctx, state: state)}
+      {:noreply, assign(ctx, state: state, seen_run: Map.get(meta, :run))}
     end
 
     @impl true
     def handle_event("control", %{"action" => action}, ctx)
         when action in ["pause", "resume", "stop"] do
       state = ctx.assigns.state
-      TrainViz.Control.request(state.run, String.to_existing_atom(action))
+
+      TrainViz.Control.request(
+        state.run || ctx.assigns.seen_run,
+        String.to_existing_atom(action)
+      )
+
       control = if action == "resume", do: "run", else: action
       state = %{state | control: control}
       broadcast_event(ctx, "state", view(state, now()))

@@ -1,0 +1,190 @@
+defmodule TrainViz.RemoteTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.{Control, Recorder, Remote}
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "train_viz_remote_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    test = self()
+
+    # Every event that came from elsewhere, to the test process.
+    TrainViz.listen(:remote_test, fn m, meta ->
+      if Map.has_key?(meta, :remote), do: send(test, {:got, m, meta})
+    end)
+
+    on_exit(fn ->
+      TrainViz.stop(:remote_test)
+      File.rm_rf!(dir)
+    end)
+
+    {:ok, dir: dir}
+  end
+
+  defp wait_until(fun, tries \\ 60) do
+    cond do
+      fun.() -> :ok
+      tries == 0 -> flunk("the condition never held")
+      true -> Process.sleep(50) && wait_until(fun, tries - 1)
+    end
+  end
+
+  defp epoch(run, e, extra \\ %{}) do
+    params = %{"d1" => %{"kernel" => Nx.iota({2, 3})}, "d2" => %{"kernel" => Nx.tensor([1.0])}}
+    Map.merge(%{type: :epoch, epoch: e, run: run, params: params}, extra)
+  end
+
+  test "follows a recording as it grows, and controls it through the file", %{dir: dir} do
+    path = Path.join(dir, "gpu.tvr")
+
+    # Before the file exists, as when the notebook is opened first.
+    tail = Remote.tail(path, as: "laptop", params: false, poll: 30)
+    rec = TrainViz.record(path, run: "gpu", until: :stop, git: false)
+
+    TrainViz.emit(%{}, %{type: :start, run: "gpu", epochs: 3})
+    TrainViz.emit(%{"loss" => 1.0}, epoch("gpu", 0))
+
+    assert_receive {:got, _, %{type: :start, run: "laptop", remote: ^path}}, 2000
+    assert_receive {:got, %{"loss" => 1.0}, %{type: :epoch, params_count: 7} = meta}, 2000
+    refute Map.has_key?(meta, :params)
+
+    # Pause pressed here, for the run as named here: through gpu.tvr.control, the
+    # recorder applies it where the training runs (the same node in this test).
+    Control.reset("gpu")
+    Control.request("laptop", :pause)
+    wait_until(fn -> Control.status("gpu") == :pause end)
+    Control.request("laptop", :resume)
+    wait_until(fn -> Control.status("gpu") == :run end)
+
+    # Another run, or a request for another name, does not cross.
+    Control.request("elsewhere", :stop)
+    Process.sleep(700)
+    assert Control.status("gpu") == :run
+
+    assert %{events: 2, runs: ["laptop"], connected: true, source: ^path} = Remote.status(tail)
+
+    # The recorder does not record the events read back on its own node.
+    Recorder.stop(rec)
+    assert Enum.count(Recorder.read(path)) == 2
+
+    Remote.stop(tail)
+    refute Process.alive?(tail)
+    Enum.each(["gpu", "laptop", "elsewhere"], &Control.reset/1)
+  end
+
+  test "from the last session; a frame still being written waits", %{dir: dir} do
+    path = Path.join(dir, "two.tvr")
+
+    for run <- ["old", "new"] do
+      rec = TrainViz.record(path, run: run, until: :stop, git: false)
+      TrainViz.emit(%{}, %{type: :start, run: run})
+      TrainViz.emit(%{"loss" => 0.5}, epoch(run, 0))
+      Recorder.stop(rec)
+    end
+
+    tail = Remote.tail(path, poll: 30)
+    assert_receive {:got, _, %{type: :start, run: "new"}}, 2000
+    assert_receive {:got, _, %{type: :epoch, run: "new", params: %{"d1" => _}}}, 2000
+    refute_receive {:got, _, %{run: "old"}}, 200
+
+    # Half of a frame: nothing, until the rest arrives.
+    data = :erlang.term_to_binary({99, %{"loss" => 0.25}, %{type: :epoch, run: "new", epoch: 1}})
+    {first, rest} = String.split_at(data, 5)
+    File.write!(path, [<<byte_size(data)::32>>, first], [:append])
+    refute_receive {:got, %{"loss" => 0.25}, _}, 200
+    File.write!(path, rest, [:append])
+    assert_receive {:got, %{"loss" => 0.25}, %{epoch: 1}}, 2000
+
+    Remote.stop(tail)
+
+    # From the end: only what is added from now on.
+    tail = Remote.tail(path, from: :end, run: "new", poll: 30)
+    refute_receive {:got, _, _}, 200
+    Remote.stop(tail)
+
+    assert_raise ArgumentError, ~r/from: must be/, fn -> Remote.tail(path, from: :middle) end
+    assert_raise ArgumentError, ~r/unknown option/, fn -> Remote.tail(path, colour: 1) end
+  end
+
+  test "a node that is not there" do
+    assert_raise ArgumentError, ~r/could not connect|not distributed/, fn ->
+      Remote.follow(:"nobody@127.0.0.1")
+    end
+  end
+
+  describe "another node" do
+    @describetag :distributed
+    @describetag :capture_log
+
+    setup %{dir: dir} do
+      {:ok, peer, node} =
+        :peer.start_link(%{
+          name: :peer.random_name(~c"train_viz_gpu"),
+          host: ~c"127.0.0.1",
+          longnames: true,
+          args: [~c"-setcookie", Atom.to_charlist(Node.get_cookie())]
+        })
+
+      :ok = :erpc.call(node, :code, :add_paths, [:code.get_path()])
+      {:ok, _} = :erpc.call(node, Application, :ensure_all_started, [:train_viz])
+      on_exit(fn -> catch_exit(:peer.stop(peer)) end)
+      {:ok, node: node, path: Path.join(dir, "node.tvr")}
+    end
+
+    test "live events, some layers, control, a dropped forwarder", %{node: node} do
+      follower = Remote.follow(node, run: "gpu", params: ["d1"], id: :node_test)
+      label = to_string(node)
+
+      :erpc.call(node, TrainViz, :emit, [%{"loss" => 0.5}, epoch("gpu", 0)])
+      :erpc.call(node, TrainViz, :emit, [%{"loss" => 9.0}, epoch("other", 0)])
+
+      assert_receive {:got, %{"loss" => 0.5}, %{run: "gpu", params: params, remote: ^label}},
+                     2000
+
+      assert Map.keys(params) == ["d1"]
+      refute_receive {:got, %{"loss" => 9.0}, _}, 200
+
+      # Pause and Stop reach the training's node.
+      Control.request("gpu", :pause)
+      wait_until(fn -> :erpc.call(node, Control, :status, ["gpu"]) == :pause end)
+      Control.request("gpu", :resume)
+      wait_until(fn -> :erpc.call(node, Control, :status, ["gpu"]) == :run end)
+
+      # The forwarder over there dies: the follower starts another one.
+      %{forwarder: forwarder} = :sys.get_state(follower)
+      Process.exit(forwarder, :kill)
+      wait_until(fn -> not Remote.status(follower).connected end)
+      wait_until(fn -> Remote.status(follower).connected end, 100)
+      :erpc.call(node, TrainViz, :emit, [%{"loss" => 0.25}, epoch("gpu", 1)])
+      assert_receive {:got, %{"loss" => 0.25}, _}, 2000
+
+      # Stopping here removes the listener over there.
+      Remote.stop(:node_test)
+
+      wait_until(fn ->
+        handlers = :erpc.call(node, :telemetry, :list_handlers, [TrainViz.event()])
+        not Enum.any?(handlers, &match?(%{id: {Remote, :forward, _}}, &1))
+      end)
+
+      Control.reset("gpu")
+    end
+
+    test "a recording on the node, under another name here", %{node: node, path: path} do
+      rec = :erpc.call(node, Recorder, :start, [path, [run: "big", until: :stop, git: false]])
+      :erpc.call(node, TrainViz, :emit, [%{}, %{type: :start, run: "big"}])
+      :erpc.call(node, TrainViz, :emit, [%{"loss" => 2.0}, epoch("big", 0)])
+
+      # Opened after the start: the history comes too, without the weights.
+      follower = Remote.follow(node, recording: path, as: "big (gpu)", poll: 30)
+      assert_receive {:got, _, %{type: :start, run: "big (gpu)"}}, 2000
+      assert_receive {:got, %{"loss" => 2.0}, %{params_count: 7} = meta}, 2000
+      refute Map.has_key?(meta, :params)
+
+      Control.request("big (gpu)", :stop)
+      wait_until(fn -> :erpc.call(node, Control, :status, ["big"]) == :stop end)
+
+      Remote.stop(follower)
+      :erpc.call(node, Recorder, :stop, [rec])
+    end
+  end
+end

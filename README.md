@@ -230,7 +230,8 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
 
 Guides: [`guides/without_axon.md`](guides/without_axon.md),
 [`guides/record_and_replay.md`](guides/record_and_replay.md),
-[`guides/outside_livebook.md`](guides/outside_livebook.md).
+[`guides/outside_livebook.md`](guides/outside_livebook.md),
+[`guides/training_elsewhere.md`](guides/training_elsewhere.md).
 
 * `TrainViz.Terminal.start/1`: a training's progress in the terminal, for scripts and
   servers: a line per epoch with the metrics, a sparkline of the loss and the time left,
@@ -250,6 +251,13 @@ Guides: [`guides/without_axon.md`](guides/without_axon.md),
   `TrainViz.Kino.Runs` is the table: sort, filter, overlay curves, and open a run in
   every widget its events allow. `TrainViz.replay/2` plays any recording back, at the
   original pace or instantly.
+* `TrainViz.Remote`: a training on another machine, drawn by the widgets here as if it
+  ran here. `follow/2` connects to its node and receives its events (the metrics; the
+  weights only when asked, or only some layers), or reads its recording there as it
+  grows; `tail/2` reads a recording from a shared folder. Opened late, it still gets the
+  history from the recording; a dropped connection is retried. Pause and Stop
+  (`TrainViz.Control`, the buttons of `TrainViz.Kino.Progress`) go back through the node
+  or through a file next to the recording.
 * `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
   place of a model.
 * `TrainViz.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`
@@ -330,8 +338,12 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   500,000 dollars, a leak made on purpose, the errors and their geography, and a second
   training on the log of the price.
 
-### Beyond Axon
+### Beyond Axon, across machines
 
+* `notebooks/remote.livemd`: a second node on the same computer plays the GPU box; the
+  notebook follows its training (the regression widget predicting from the weights that
+  cross), pauses and stops it, then reads another training from its recording as it is
+  written.
 * `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
   map, confusion matrix and a comparison of play styles.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients

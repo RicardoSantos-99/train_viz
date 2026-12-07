@@ -31,6 +31,13 @@ defmodule TrainViz.Recorder do
     * `{:train_viz_annotation, {id, run}, changes}`, appended at any time by
       `TrainViz.Runs.annotate/2`.
 
+  ## Control from elsewhere
+
+  While it records, the recorder reads `<path>.control` every half second: frames
+  `{:train_viz_control, run, action}` that `TrainViz.Remote.tail/2` appends there when a
+  Pause or Stop is pressed on a machine that reads the recording. Each one becomes a
+  `TrainViz.Control` request here.
+
   Tensors are stored on `Nx.BinaryBackend`. Recordings of format 1 (header only) are
   read as well; their summary is computed from the events.
   """
@@ -38,6 +45,7 @@ defmodule TrainViz.Recorder do
   use GenServer
 
   @version 2
+  @control_poll 500
   # Frames larger than this are events with weights: skipped when only listing runs.
   @small 65_536
 
@@ -214,7 +222,86 @@ defmodule TrainViz.Recorder do
     )
   end
 
-  defp decode(data) do
+  @doc false
+  # The complete frames of a file from `offset` (at most `max`), undecoded, and the
+  # offset after the last of them: a frame still being written is left for next time.
+  def read_frames(path, offset, max \\ 1000) do
+    case File.open(path, [:read, :binary, :raw]) do
+      {:ok, file} ->
+        try do
+          {:ok, _} = :file.position(file, offset)
+          read_frames(file, offset, max, [])
+        after
+          File.close(file)
+        end
+
+      {:error, _} ->
+        {[], offset}
+    end
+  end
+
+  defp read_frames(_file, offset, 0, acc), do: {Enum.reverse(acc), offset}
+
+  defp read_frames(file, offset, max, acc) do
+    with <<size::32>> <- IO.binread(file, 4),
+         data when is_binary(data) and byte_size(data) == size <- IO.binread(file, size) do
+      read_frames(file, offset + 4 + size, max - 1, [data | acc])
+    else
+      _ -> {Enum.reverse(acc), offset}
+    end
+  end
+
+  @doc false
+  # Where the last recording session of a file starts (0 when there is none yet).
+  def last_session_offset(path) do
+    case File.open(path, [:read, :binary, :raw, :read_ahead]) do
+      {:ok, file} ->
+        try do
+          last_session_offset(file, 0, 0)
+        after
+          File.close(file)
+        end
+
+      {:error, _} ->
+        0
+    end
+  end
+
+  defp last_session_offset(file, offset, last) do
+    case IO.binread(file, 4) do
+      <<size::32>> when size > @small ->
+        {:ok, _} = :file.position(file, {:cur, size})
+        last_session_offset(file, offset + 4 + size, last)
+
+      <<size::32>> ->
+        case IO.binread(file, size) do
+          data when is_binary(data) and byte_size(data) == size ->
+            last = if match?({:header, _}, decode(data)), do: offset, else: last
+            last_session_offset(file, offset + 4 + size, last)
+
+          _ ->
+            last
+        end
+
+      _ ->
+        last
+    end
+  end
+
+  @doc false
+  # A Pause / Stop request for the recorder writing `path` (see "Control from elsewhere").
+  def append_control(path, run, action) do
+    File.open!(control_path(path), [:append, :binary, :raw], fn file ->
+      write(file, {:train_viz_control, run, action})
+    end)
+
+    :ok
+  end
+
+  defp control_path(path), do: path <> ".control"
+
+  @doc false
+  def decode(data) do
     case :erlang.binary_to_term(data) do
       {:train_viz_recording, version, info} when version <= @version ->
         {:header, info}
@@ -300,37 +387,55 @@ defmodule TrainViz.Recorder do
     write(file, {:train_viz_recording, @version, header})
     :persistent_term.put({__MODULE__, session}, self())
 
+    # Requests appended before this recording started are not for it.
+    control = control_path(path)
+
+    control_offset =
+      case File.stat(control) do
+        {:ok, %{size: size}} -> size
+        _ -> 0
+      end
+
+    Process.send_after(self(), :control, @control_poll)
+
     me = self()
     keep_params = Keyword.get(opts, :params, true)
     until = Keyword.get(opts, :until, :done)
 
+    me_path = Path.expand(path)
+
     TrainViz.listen(
       id,
-      fn measurements, meta ->
-        # What the event holds and the size of the model, before the weights are dropped.
-        has = TrainViz.Run.has(measurements, meta)
-        has = if keep_params, do: has, else: has -- [:params, :gradients]
+      fn
+        # Its own events, read back by TrainViz.Remote.tail/2 on this node: not again.
+        _measurements, %{remote: ^me_path} ->
+          :ok
 
-        meta =
-          case meta do
-            %{params: %{} = params} when not keep_params ->
-              meta
-              |> Map.drop([:params, :gradients])
-              |> Map.put(:params_count, TrainViz.Run.count_params(params))
+        measurements, meta ->
+          # What the event holds and the size of the model, before the weights are dropped.
+          has = TrainViz.Run.has(measurements, meta)
+          has = if keep_params, do: has, else: has -- [:params, :gradients]
 
-            _ when not keep_params ->
-              Map.drop(meta, [:params, :gradients])
+          meta =
+            case meta do
+              %{params: %{} = params} when not keep_params ->
+                meta
+                |> Map.drop([:params, :gradients])
+                |> Map.put(:params_count, TrainViz.Run.count_params(params))
 
-            _ ->
-              portable(meta)
-          end
+              _ when not keep_params ->
+                Map.drop(meta, [:params, :gradients])
 
-        event = {measurements, meta, has}
+              _ ->
+                portable(meta)
+            end
 
-        # The end of the run is synchronous: when training returns, the file is complete.
-        if meta[:type] == :done and until == :done,
-          do: call(me, {:event, event, :last}),
-          else: GenServer.cast(me, {:event, event})
+          event = {measurements, meta, has}
+
+          # The end of the run is synchronous: when training returns, the file is complete.
+          if meta[:type] == :done and until == :done,
+            do: call(me, {:event, event, :last}),
+            else: GenServer.cast(me, {:event, event})
       end,
       if(run, do: [run: run], else: [])
     )
@@ -341,9 +446,35 @@ defmodule TrainViz.Recorder do
        id: id,
        session: session,
        start: System.monotonic_time(:millisecond),
-       summary: TrainViz.Run.summary_new()
+       summary: TrainViz.Run.summary_new(),
+       control: control,
+       control_offset: control_offset
      }}
   end
+
+  @impl true
+  def handle_info(:control, state) do
+    {frames, offset} = read_frames(state.control, state.control_offset)
+
+    for data <- frames do
+      case :erlang.binary_to_term(data, [:safe]) do
+        {:train_viz_control, run, action} when action in [:pause, :resume, :stop] ->
+          TrainViz.Control.apply_request(run, action)
+
+        _ ->
+          :ok
+      end
+    end
+
+    Process.send_after(self(), :control, @control_poll)
+    {:noreply, %{state | control_offset: offset}}
+  rescue
+    ArgumentError ->
+      Process.send_after(self(), :control, @control_poll)
+      {:noreply, state}
+  end
+
+  def handle_info(_msg, state), do: {:noreply, state}
 
   defp call(pid, msg) do
     GenServer.call(pid, msg, :infinity)
@@ -423,11 +554,13 @@ defmodule TrainViz.Recorder do
     IO.binwrite(file, [<<byte_size(data)::32>>, data])
   end
 
-  # Tensors on the binary backend, so the file does not depend on EXLA or on a device.
-  defp portable(%Nx.Tensor{data: %Nx.BinaryBackend{}} = t), do: t
-  defp portable(%Nx.Tensor{} = t), do: Nx.backend_copy(t, Nx.BinaryBackend)
-  defp portable(%_{} = struct), do: struct
-  defp portable(%{} = map), do: Map.new(map, fn {k, v} -> {k, portable(v)} end)
-  defp portable(list) when is_list(list), do: Enum.map(list, &portable/1)
-  defp portable(other), do: other
+  @doc false
+  # Tensors on the binary backend, so the file (or a message to another node) does not
+  # depend on EXLA or on a device.
+  def portable(%Nx.Tensor{data: %Nx.BinaryBackend{}} = t), do: t
+  def portable(%Nx.Tensor{} = t), do: Nx.backend_copy(t, Nx.BinaryBackend)
+  def portable(%_{} = struct), do: struct
+  def portable(%{} = map), do: Map.new(map, fn {k, v} -> {k, portable(v)} end)
+  def portable(list) when is_list(list), do: Enum.map(list, &portable/1)
+  def portable(other), do: other
 end

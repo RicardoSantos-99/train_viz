@@ -14,13 +14,26 @@ defmodule TrainViz.Control do
         end
       end)
 
-  Runs are identified by the same name given to `run:` (or `nil`).
+  Runs are identified by the same name given to `run:` (or `nil`); `:big` and `"big"`
+  are the same run.
+
+  A training followed from another machine (`TrainViz.Remote`) gets the requests too.
   """
 
   @poll 100
 
-  @doc "Asks the run to `:pause`, `:resume` (continue) or `:stop`."
+  @doc """
+  Asks the run to `:pause`, `:resume` (continue) or `:stop`: here, and in the trainings
+  followed with `TrainViz.Remote`.
+  """
   def request(run, action) when action in [:pause, :resume, :stop] do
+    apply_request(run, action)
+    TrainViz.Remote.relay(run, action)
+  end
+
+  @doc false
+  # The request on this node only (what a relayed request does when it arrives).
+  def apply_request(run, action) when action in [:pause, :resume, :stop] do
     state = if action == :resume, do: :run, else: action
     :persistent_term.put(key(run), state)
     :ok
@@ -53,5 +66,6 @@ defmodule TrainViz.Control do
     end
   end
 
-  defp key(run), do: {__MODULE__, run}
+  defp key(nil), do: {__MODULE__, nil}
+  defp key(run), do: {__MODULE__, to_string(run)}
 end

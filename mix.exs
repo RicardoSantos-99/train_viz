@@ -31,7 +31,7 @@ defmodule TrainViz.MixProject do
              is_it_fast_enough learning_rate_and_optimizers how_is_it_learning hyperparameters
              is_the_difference_real what_is_it_getting_wrong when_the_target_is_a_number
              convolutions why_this_prediction
-             record_and_replay outside_livebook without_axon)
+             record_and_replay training_elsewhere outside_livebook without_axon)
 
   defp docs do
     [
@@ -61,7 +61,7 @@ defmodule TrainViz.MixProject do
           TrainViz.Seeds,
           TrainViz.Sharpness
         ],
-        Runs: [TrainViz.Run, TrainViz.Runs, TrainViz.Recorder],
+        Runs: [TrainViz.Run, TrainViz.Runs, TrainViz.Recorder, TrainViz.Remote],
         "Outside Livebook": [TrainViz.Report, TrainViz.Terminal]
       ]
     ]
