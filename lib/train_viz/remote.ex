@@ -78,7 +78,16 @@ defmodule TrainViz.Remote do
     * `:id` — a follower with the same id replaces the previous one (re-evaluating a
       cell); by default one per node or path.
 
-  Of `follow/2` only: `:cookie` — the node's cookie, if it is not this node's;
+  ## What the events carry
+
+  Each event emitted here has `:remote`, the node or the path it came from. Read from a
+  recording, it also has `:emitted_at`, when it was recorded (milliseconds since 1970):
+  a backlog arrives at once, and `TrainViz.Kino.Progress` measures the elapsed time and
+  the time left with it, not with when it was read.
+
+  ## Options of follow/2 only
+
+  `:cookie` — the node's cookie, if it is not this node's;
   `:recording` — follow that file on the node instead of its live events.
   """
 
@@ -166,7 +175,8 @@ defmodule TrainViz.Remote do
               "or --sname (a Livebook runtime already is)"
     end
 
-    if cookie, do: Node.set_cookie(node, cookie)
+    if cookie,
+      do: Node.set_cookie(node, if(is_binary(cookie), do: String.to_atom(cookie), else: cookie))
 
     unless node in Node.list() or Node.connect(node) == true do
       raise ArgumentError,
@@ -174,7 +184,7 @@ defmodule TrainViz.Remote do
               "reachable from here, and with the same cookie?"
     end
 
-    unless :erpc.call(node, Code, :ensure_loaded?, [__MODULE__], 10_000) do
+    unless match?({:module, _}, :erpc.call(node, :code, :ensure_loaded, [__MODULE__], 10_000)) do
       raise ArgumentError,
             "#{node} has no TrainViz.Remote: the TrainViz there is older than this one"
     end
@@ -225,7 +235,8 @@ defmodule TrainViz.Remote do
       seen: MapSet.new(),
       connected: false,
       forwarder: nil,
-      offset: nil
+      offset: nil,
+      started: nil
     }
 
     case source do
@@ -260,9 +271,10 @@ defmodule TrainViz.Remote do
 
   @impl true
   def handle_info(:poll, %{source: {:file, path}} = state) do
-    {frames, offset} = TrainViz.Recorder.read_frames(path, state.offset, @batch)
-    events = frames |> Enum.flat_map(&event/1) |> Enum.filter(&wanted?(state.run, &1))
-    state = emit(%{state | offset: offset}, Enum.map(events, &keep(&1, state.params)))
+    {frames, offset} = TrainViz.Recorder.read_frames(path, restart(path, state.offset), @batch)
+    {events, started} = events(frames, state.started)
+    events = events |> Enum.filter(&wanted?(state.run, &1)) |> Enum.map(&keep(&1, state.params))
+    state = emit(%{state | offset: offset, started: started}, events)
     # A backlog is read at once; then every `poll` milliseconds.
     Process.send_after(self(), :poll, if(length(frames) == @batch, do: 0, else: state.poll))
     {:noreply, state}
@@ -376,10 +388,11 @@ defmodule TrainViz.Remote do
     end
   end
 
-  defp same_run?(nil, nil), do: true
-  defp same_run?(nil, _), do: false
-  defp same_run?(_, nil), do: false
-  defp same_run?(a, b), do: to_string(a) == to_string(b)
+  # `:big` and `"big"` are the same run.
+  defp same_run?(a, b), do: name(a) == name(b)
+
+  defp name(run) when is_atom(run) and run != nil, do: Atom.to_string(run)
+  defp name(run), do: run
 
   defp control({:file, path}, run, action),
     do: TrainViz.Recorder.append_control(path, run, action)
@@ -465,14 +478,10 @@ defmodule TrainViz.Remote do
     end
   end
 
-  defp recorded(receiver, ref, path, offset, opts) do
-    {frames, offset} = TrainViz.Recorder.read_frames(path, offset, @batch)
-
-    events =
-      frames
-      |> Enum.flat_map(&event/1)
-      |> Enum.filter(&wanted?(opts[:run], &1))
-      |> Enum.map(&keep(&1, opts[:params]))
+  defp recorded(receiver, ref, path, offset, opts, started \\ nil) do
+    {frames, offset} = TrainViz.Recorder.read_frames(path, restart(path, offset), @batch)
+    {events, started} = events(frames, started)
+    events = events |> Enum.filter(&wanted?(opts[:run], &1)) |> Enum.map(&keep(&1, opts[:params]))
 
     # The offset goes along even without events: a reconnection resumes from it.
     if events != [] or frames != [],
@@ -483,19 +492,44 @@ defmodule TrainViz.Remote do
     receive do
       {:DOWN, ^ref, _, _, _} -> :ok
     after
-      wait -> recorded(receiver, ref, path, offset, opts)
+      wait -> recorded(receiver, ref, path, offset, opts, started)
+    end
+  end
+
+  # A file shorter than what was read was replaced (a training started again at the same
+  # path, without appending): read it from the start.
+  defp restart(path, offset) do
+    case File.stat(path) do
+      {:ok, %{size: size}} when size < offset -> 0
+      _ -> offset
     end
   end
 
   ## Events
 
-  defp event(data) do
-    case TrainViz.Recorder.decode(data) do
-      {t, measurements, meta} when is_integer(t) -> [{measurements, meta}]
-      _ -> []
-    end
+  # The events among the frames, each with the time it was recorded (`:emitted_at`, in
+  # milliseconds since 1970) when its session's header was read: so a backlog read at
+  # once keeps its pace for the widgets that measure time.
+  defp events(frames, started) do
+    Enum.flat_map_reduce(frames, started, fn data, started ->
+      case decode(data) do
+        {:header, %{started_at: %DateTime{} = at}} ->
+          {[], DateTime.to_unix(at, :millisecond)}
+
+        {t, measurements, meta} when is_integer(t) ->
+          meta = if started, do: Map.put(meta, :emitted_at, started + t), else: meta
+          {[{measurements, meta}], started}
+
+        _ ->
+          {[], started}
+      end
+    end)
+  end
+
+  defp decode(data) do
+    TrainViz.Recorder.decode(data)
   rescue
-    _ -> []
+    _ -> nil
   end
 
   defp wanted?(nil, _event), do: true

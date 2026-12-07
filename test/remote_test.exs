@@ -1,6 +1,10 @@
 defmodule TrainViz.RemoteTest do
   use ExUnit.Case, async: false
 
+  import Kino.Test
+
+  setup :configure_livebook_bridge
+
   alias TrainViz.{Control, Recorder, Remote}
 
   setup do
@@ -106,6 +110,55 @@ defmodule TrainViz.RemoteTest do
     assert_raise ArgumentError, ~r/unknown option/, fn -> Remote.tail(path, colour: 1) end
   end
 
+  test "a recording replaced by a shorter one is read again from its start", %{dir: dir} do
+    path = Path.join(dir, "again.tvr")
+    rec = TrainViz.record(path, run: "first", until: :stop, git: false)
+    TrainViz.emit(%{}, %{type: :start, run: "first"})
+    for e <- 0..2, do: TrainViz.emit(%{"loss" => 1.0}, epoch("first", e))
+    Recorder.stop(rec)
+
+    tail = Remote.tail(path, poll: 30)
+
+    # Each event read carries when it was recorded, for the widgets that measure time.
+    assert_receive {:got, _, %{run: "first", type: :epoch, emitted_at: at}}, 2000
+    assert is_integer(at) and abs(System.os_time(:millisecond) - at) < 60_000
+
+    File.rm!(path)
+    rec = TrainViz.record(path, run: "second", until: :stop, git: false)
+    TrainViz.emit(%{}, %{type: :start, run: "second"})
+    Recorder.stop(rec)
+    assert_receive {:got, _, %{type: :start, run: "second"}}, 2000
+
+    Remote.stop(tail)
+  end
+
+  test "a backlog read at once keeps the training's pace in Progress", %{dir: dir} do
+    path = Path.join(dir, "paced.tvr")
+    rec = TrainViz.record(path, run: "paced", until: :stop, git: false)
+    TrainViz.emit(%{}, %{type: :start, run: "paced", epochs: 10})
+
+    for e <- 0..2 do
+      Process.sleep(300)
+      TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: e, run: "paced"})
+    end
+
+    Recorder.stop(rec)
+
+    widget = TrainViz.Kino.Progress.new(run: "paced", id: :remote_progress)
+    tail = Remote.tail(path, poll: 30)
+    assert_receive {:got, _, %{type: :epoch, epoch: 2}}, 2000
+    Process.sleep(100)
+
+    # Read in a few milliseconds, recorded over about 900: elapsed and the time per epoch
+    # are the training's.
+    %{elapsed: elapsed, eta: eta} = connect(widget)
+    assert elapsed >= 850
+    assert_in_delta eta, 7 * 300, 600
+
+    Remote.stop(tail)
+    TrainViz.stop(:remote_progress)
+  end
+
   test "a node that is not there" do
     assert_raise ArgumentError, ~r/could not connect|not distributed/, fn ->
       Remote.follow(:"nobody@127.0.0.1")
@@ -132,7 +185,8 @@ defmodule TrainViz.RemoteTest do
     end
 
     test "live events, some layers, control, a dropped forwarder", %{node: node} do
-      follower = Remote.follow(node, run: "gpu", params: ["d1"], id: :node_test)
+      cookie = Atom.to_string(Node.get_cookie())
+      follower = Remote.follow(node, run: "gpu", params: ["d1"], id: :node_test, cookie: cookie)
       label = to_string(node)
 
       :erpc.call(node, TrainViz, :emit, [%{"loss" => 0.5}, epoch("gpu", 0)])

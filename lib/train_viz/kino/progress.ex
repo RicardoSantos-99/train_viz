@@ -39,7 +39,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           if Map.get(meta, :type) in [:start, :step, :epoch, :generation, :done] do
             Kino.JS.Live.cast(
               widget,
-              {:event, now(), measurements, Map.drop(meta, [:params, :gradients, :fitness])}
+              {:event, time(meta), measurements, Map.drop(meta, [:params, :gradients, :fitness])}
             )
           end
 
@@ -52,6 +52,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     defp now, do: System.monotonic_time(:millisecond)
+
+    # When the event happened, on this clock: events read from a recording all at once
+    # (TrainViz.Remote) carry the time they were recorded, so the elapsed time and the
+    # estimate are the training's, not the reading's.
+    defp time(%{emitted_at: at}) when is_integer(at),
+      do: now() - max(0, System.os_time(:millisecond) - at)
+
+    defp time(_meta), do: now()
 
     @doc false
     # Pure state transition, so it can be tested without a browser.
@@ -186,7 +194,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def init(opts, ctx) do
-      {:ok, assign(ctx, state: %{fresh(opts.total) | run: opts.run}, seen_run: nil)}
+      {:ok, assign(ctx, state: %{fresh(opts.total) | run: opts.run})}
     end
 
     @impl true
@@ -197,7 +205,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       state = apply_event(ctx.assigns.state, t, measurements, meta)
       state = if meta[:type] in [:start, :done], do: %{state | control: "run"}, else: state
       broadcast_event(ctx, "state", view(state, now()))
-      {:noreply, assign(ctx, state: state, seen_run: Map.get(meta, :run))}
+      {:noreply, assign(ctx, state: state)}
     end
 
     @impl true
@@ -205,10 +213,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         when action in ["pause", "resume", "stop"] do
       state = ctx.assigns.state
 
-      TrainViz.Control.request(
-        state.run || ctx.assigns.seen_run,
-        String.to_existing_atom(action)
-      )
+      TrainViz.Control.request(state.run, String.to_existing_atom(action))
 
       control = if action == "resume", do: "run", else: action
       state = %{state | control: control}

@@ -66,6 +66,6 @@ defmodule TrainViz.Control do
     end
   end
 
-  defp key(nil), do: {__MODULE__, nil}
-  defp key(run), do: {__MODULE__, to_string(run)}
+  defp key(run) when is_atom(run) and run != nil, do: {__MODULE__, Atom.to_string(run)}
+  defp key(run), do: {__MODULE__, run}
 end
