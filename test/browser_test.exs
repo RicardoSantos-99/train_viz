@@ -46,6 +46,10 @@ defmodule TrainViz.BrowserTest do
       decision: K.Decision.new(model, x, y, id: id.(:decision), run: "w"),
       embeddings: K.Embeddings.new(model, x, y, id: id.(:embeddings), run: "w"),
       examples: K.Examples.new(model, x, y, classes: classes, id: id.(:examples), run: "w"),
+      calibration:
+        K.Calibration.new(model, x, y, classes: classes, id: id.(:calibration), run: "w"),
+      calibration_class:
+        K.Calibration.new(model, x, y, class: 1, id: id.(:calibration_class), run: "w"),
       attribution:
         K.Attribution.new(model, x,
           y: y,

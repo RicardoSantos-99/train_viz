@@ -140,16 +140,20 @@ defmodule TrainViz.RemoteTest do
     TrainViz.emit(%{}, %{type: :start, run: "far"})
     assert_receive {:got, _, %{type: :start, run: "far"}}, 2000
 
-    # A run of this node, never seen in the file: nothing is written for it.
-    Control.request("near", :pause)
-    assert {[], _} = Recorder.read_frames(control, 0)
-
-    # A frame the recorder cannot read, then a good request: the good one still applies.
+    # A frame the recorder cannot read, then a good one: the good one still applies.
+    # (Written here directly: on one node, Control.request/2 applies it here at once.)
     File.write!(control, [<<2::32>>, <<131, 255>>], [:append])
     Control.reset("far")
-    Control.request("far", :pause)
+    Recorder.append_control(path, "far", :pause)
     wait_until(fn -> Control.status("far") == :pause end)
-    assert {[_, _], _} = Recorder.read_frames(control, 0)
+
+    # A run of this node, never seen in the file, then the run followed: the follower
+    # handles them in order, so once the second is written the first would be there.
+    Control.request("near", :pause)
+    Control.request("far", :resume)
+    wait_until(fn -> match?({[_, _, _], _}, Recorder.read_frames(control, 0)) end)
+    {[_, _, last], _} = Recorder.read_frames(control, 0)
+    assert :erlang.binary_to_term(last) == {:train_viz_control, "far", :resume}
 
     assert %{runs: ["far"]} = Remote.status(:only)
     assert Remote.status(:nothing) == nil

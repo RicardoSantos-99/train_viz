@@ -109,5 +109,10 @@ defmodule TrainViz.AxonTest do
 
     # without the trainer's step state, the metrics pass through
     assert TrainViz.Axon.interval_loss(%{"x" => 1}, %{step_state: %{}}, key) == %{"x" => 1}
+
+    # A training that diverged: its NaN loss passes through, the training goes on.
+    nan = %{"loss" => :nan}
+    assert TrainViz.Axon.interval_loss(nan, state.(15, :nan), key) == nan
+    assert %{"loss" => 0.3} = TrainViz.Axon.interval_loss(%{"loss" => 0.3}, state.(20, 0.3), key)
   end
 end

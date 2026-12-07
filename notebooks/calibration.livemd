@@ -1,0 +1,168 @@
+# Calibration: can its confidence be trusted?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+A classifier gives a probability with each answer. Accuracy says how often the answer is
+right; calibration says whether the probability means what it says: among the answers
+given with 90% confidence, are 90% right?
+
+This notebook trains a network much larger than its data needs, for longer than it
+needs, and watches its confidence part from its accuracy on a validation set. Then it
+fixes the confidence with one number, without changing a single answer.
+
+## Data
+
+Three classes around three centers, spread wide enough to overlap: no model can be
+right everywhere, so an honest one must sometimes be unsure. 300 examples to train, and
+two sets of 2000 not used for training: one to watch (validation), one to judge the fix
+on (test).
+
+```elixir
+classes = ["north", "south-west", "south-east"]
+
+data = fn n, seed ->
+  key = Nx.Random.key(seed)
+  {c, key} = Nx.Random.randint(key, 0, 3, shape: {n})
+  {noise, _} = Nx.Random.normal(key, 0.0, 0.9, shape: {n, 2})
+  angle = c |> Nx.as_type(:f32) |> Nx.multiply(2 * :math.pi() / 3) |> Nx.add(:math.pi() / 2)
+  centers = Nx.stack([Nx.cos(angle), Nx.sin(angle)], axis: 1) |> Nx.multiply(1.5)
+  {Nx.add(centers, noise), c}
+end
+
+{x_train, y_train} = data.(300, 1)
+{x_val, y_val} = data.(2000, 2)
+{x_test, y_test} = data.(2000, 3)
+:ok
+```
+
+## The model, and the widgets
+
+Two layers of 128 units for two inputs: room to learn the noise of 300 examples.
+
+```elixir
+model =
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(128, activation: :relu)
+  |> Axon.dense(3, activation: :softmax)
+```
+
+```elixir
+TrainViz.Kino.Progress.new(run: "calibration")
+```
+
+The calibration widget predicts the validation set at the end of every epoch:
+
+```elixir
+TrainViz.Kino.Calibration.new(model, x_val, y_val, classes: classes, run: "calibration")
+```
+
+## Training
+
+```elixir
+targets = Nx.equal(Nx.new_axis(y_train, 1), Nx.iota({1, 3}))
+
+state =
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-2),
+    log: 0
+  )
+  |> TrainViz.Axon.attach(run: "calibration")
+  |> Axon.Loop.run(
+    Stream.zip(Nx.to_batched(x_train, 50), Nx.to_batched(targets, 50)),
+    Axon.ModelState.empty(),
+    epochs: 200
+  )
+
+:ok
+```
+
+## What the widget shows
+
+* **Confidence and accuracy by epoch**: the accuracy is near its best (about 87%, what
+  these overlapping classes allow) after a few epochs, then slips by two or three
+  points as the network learns the noise of its 300 examples. The mean confidence goes
+  the other way: it climbs past 94%. The space between the two lines is the
+  overconfidence.
+* **NLL by epoch**: the validation loss is lowest after a few epochs, then climbs to two
+  or three times that. The findings say from which epoch ("Confidence outgrew
+  correctness") and why it is mostly confidence: temperature scaling would take the
+  NLL nearly back to its lowest, which it could not do if the answers themselves had
+  become wrong. This is what overfitting usually looks like in a classifier's
+  validation loss: fewer wrong answers than overly sure ones.
+* **The reliability diagram** at the last epoch: most predictions sit in the last bin,
+  above 93%, and every bar from 0.5 up stops under the diagonal. The red between a bar
+  and the diagonal is the overconfidence there. Move the slider back to the first
+  epochs: the bars are closer to the diagonal.
+* **The dashed lines** are ECE and NLL after temperature scaling, fitted at every epoch:
+  they stay low. The confidence can be fixed afterwards; the answers were fine all
+  along.
+
+Pick one class in the selector: the reliability of its probability alone, as for a
+binary classifier.
+
+## Fixing it: temperature scaling
+
+Dividing the logits by one number `T` before the softmax changes no answer (the largest
+stays the largest) and only how sure they are. `T` is fitted on the validation set, by
+minimizing its NLL, and judged on the test set, which played no part in it.
+
+```elixir
+predict = fn x -> Axon.predict(model, state, x) end
+val_labels = Nx.to_flat_list(y_val)
+test_labels = Nx.to_flat_list(y_test)
+
+fit = TrainViz.Calibration.temperature(predict.(x_val), val_labels)
+```
+
+```elixir
+probs = predict.(x_test)
+scaled = TrainViz.Calibration.scale(probs, fit.t)
+before = TrainViz.Calibration.measure(probs, test_labels)
+after_t = TrainViz.Calibration.measure(scaled, test_labels)
+
+rows =
+  for {name, key} <- [
+        {"accuracy", :accuracy},
+        {"mean confidence", :confidence},
+        {"ECE", :ece},
+        {"NLL", :nll},
+        {"Brier", :brier}
+      ] do
+    %{"measure" => name, "before" => Float.round(before[key], 3), "after T" => Float.round(after_t[key], 3)}
+  end
+
+Kino.DataTable.new(rows,
+  keys: ["measure", "before", "after T"],
+  name: "Test set, T = #{Float.round(fit.t, 2)}"
+)
+```
+
+The accuracy is the same to the last digit: no answer changed. The mean confidence
+comes down to about the accuracy, and ECE and NLL fall to a fraction of what they were.
+
+The other fix is to stop earlier: at the epoch the findings name, the probabilities were
+still honest. Early stopping on the validation *loss* (not the accuracy) does it.
+
+## In short
+
+* An accuracy that holds while the validation loss climbs is a classifier becoming
+  overconfident.
+* The reliability diagram shows where: the bars under the diagonal.
+* One number, fitted on held-out data, fixes most of it without changing an answer.
+
+More in the guide `guides/can_its_confidence_be_trusted.md`.

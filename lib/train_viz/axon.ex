@@ -521,7 +521,8 @@ if Code.ensure_loaded?(Axon) do
     @doc false
     def interval_loss(metrics, %{step_state: %{i: i, loss: loss}}, key) do
       i = Nx.to_number(i)
-      total = Nx.to_number(loss) * i
+      # A diverged loss is :nan or :infinity: kept as it is, not multiplied.
+      total = with l when is_number(l) <- Nx.to_number(loss), do: l * i
       {i0, total0} = Process.get({__MODULE__, key}, {0, 0.0})
       Process.put({__MODULE__, key}, {i, total})
 

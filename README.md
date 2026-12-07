@@ -186,7 +186,15 @@ Guide: [`guides/how_is_it_learning.md`](guides/how_is_it_learning.md).
 Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.md),
 [`guides/why_this_prediction.md`](guides/why_this_prediction.md),
 [`guides/convolutions.md`](guides/convolutions.md),
+[`guides/can_its_confidence_be_trusted.md`](guides/can_its_confidence_be_trusted.md),
 [`guides/when_the_target_is_a_number.md`](guides/when_the_target_is_a_number.md).
+
+* `TrainViz.Kino.Calibration` and `TrainViz.Calibration`: whether a classifier's
+  confidence can be taken at its word. The reliability diagram (the share right by
+  confidence, against the diagonal), the confidence of right and wrong answers, ECE,
+  NLL and Brier by epoch, the epoch from which the confidence outgrew the correctness,
+  and the temperature that would fix it without changing an answer (`temperature/3`,
+  `scale/2`). Top label or one class at a time.
 
 * `TrainViz.Kino.Regression` and `TrainViz.Regression`: when the target is a number.
   Predicted × actual, residuals against the prediction and against any feature (with
@@ -334,6 +342,10 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   ReLUs.
 * `notebooks/attention.livemd` (*EXLA*): a two-layer transformer written with Axon learning to
   reverse a sequence of digits, and the anti-diagonal its attention draws.
+* `notebooks/calibration.livemd` (*EXLA*): a network too large for its data, trained
+  too long: its accuracy holds while its confidence climbs, and temperature scaling,
+  fitted on validation and judged on a test set, takes it back without changing an
+  answer.
 * `notebooks/regression.livemd` (*EXLA*): California housing prices: a target capped at
   500,000 dollars, a leak made on purpose, the errors and their geography, and a second
   training on the log of the price.

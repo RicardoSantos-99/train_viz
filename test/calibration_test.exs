@@ -1,0 +1,206 @@
+defmodule TrainViz.CalibrationTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.Calibration
+
+  # True probabilities q of class 1, and labels drawn from them: `honest` is calibrated.
+  defp honest(n \\ 3000) do
+    key = Nx.Random.key(1)
+    {q, key} = Nx.Random.uniform(key, 0.0, 1.0, shape: {n})
+    {u, _} = Nx.Random.uniform(key, 0.0, 1.0, shape: {n})
+    {Nx.stack([Nx.subtract(1, q), q], axis: 1), Nx.less(u, q) |> Nx.to_flat_list()}
+  end
+
+  test "measures by hand" do
+    probs = Nx.tensor([[0.95, 0.05], [0.85, 0.15], [0.25, 0.75], [0.35, 0.65]])
+    labels = [0, 1, 1, 1]
+    m = Calibration.measure(probs, labels, bins: 10)
+
+    # Confidences 0.95 (right), 0.85 (wrong), 0.75 and 0.65 (right).
+    assert_in_delta m.accuracy, 0.75, 1.0e-6
+    assert_in_delta m.confidence, 0.8, 1.0e-6
+    assert_in_delta m.gap, 0.05, 1.0e-6
+    assert_in_delta m.ece, (0.05 + 0.85 + 0.25 + 0.35) / 4, 1.0e-6
+    assert_in_delta m.mce, 0.85, 1.0e-6
+
+    nll = -Enum.sum(Enum.map([0.95, 0.15, 0.75, 0.65], &:math.log/1)) / 4
+    assert_in_delta m.nll, nll, 1.0e-5
+    assert_in_delta m.brier, (0.005 + 1.445 + 0.125 + 0.245) / 4, 1.0e-5
+
+    assert length(m.bins) == 10
+    assert %{count: 1, right: 0, accuracy: +0.0, from: 0.8} = Enum.at(m.bins, 8)
+    assert %{count: 0, confidence: nil, accuracy: nil} = Enum.at(m.bins, 0)
+    assert length(m.classes) == 2
+
+    # The probability of class 1: 0.4 on average, for 3 examples of 4.
+    c = Calibration.measure(probs, labels, bins: 10, class: 1)
+    assert_in_delta c.confidence, 0.4, 1.0e-6
+    assert_in_delta c.gap, 0.4 - 0.75, 1.0e-6
+    assert %{count: 1, right: 1} = Enum.at(c.bins, 1)
+    assert c.classes == nil
+
+    assert_raise ArgumentError, ~r/expected 4 labels/, fn ->
+      Calibration.measure(probs, [0, 1])
+    end
+
+    assert_raise ArgumentError, ~r/class: must be/, fn ->
+      Calibration.measure(probs, labels, class: 2)
+    end
+
+    assert_raise ArgumentError, ~r/NaN/, fn ->
+      Calibration.measure(Nx.tensor([[:nan, 0.5], [0.5, 0.5]]), [0, 1])
+    end
+  end
+
+  test "temperature: finds the sharpening, keeps every prediction" do
+    {probs, labels} = honest()
+    assert Calibration.measure(probs, labels).ece < 0.03
+
+    # Logits doubled: an overconfident model; temperature 2 undoes it.
+    sharp = Calibration.scale(probs, 0.5)
+    t = Calibration.temperature(sharp, labels)
+    assert_in_delta t.t, 2.0, 0.3
+    assert t.ece_scaled < t.ece / 3 and t.nll_scaled < t.nll
+
+    assert Nx.to_flat_list(Nx.argmax(Calibration.scale(sharp, t.t), axis: 1)) ==
+             Nx.to_flat_list(Nx.argmax(sharp, axis: 1))
+  end
+
+  test "findings: overconfidence growing over the epochs, and a calibrated model" do
+    {probs, labels} = honest(1500)
+
+    # Softer, honest, then sharper and sharper: the accuracy does not move.
+    observations =
+      [1.3, 1.0, 0.8, 0.6, 0.45]
+      |> Enum.with_index()
+      |> Enum.map(fn {t, e} ->
+        probs |> Calibration.scale(t) |> Calibration.observe(labels) |> Map.put(:epoch, e)
+      end)
+
+    r = Calibration.analyze(observations)
+    assert r.epochs == [0, 1, 2, 3, 4]
+    assert [%{epoch: 0, ece: _, nll: _} | _] = r.metrics
+    ids = Enum.map(r.findings, & &1.id)
+    assert "confidence_outgrew" in ids and "overconfident" in ids and "temperature" in ids
+    outgrew = Enum.find(r.findings, &(&1.id == "confidence_outgrew"))
+    assert outgrew.title =~ "epoch 1" and outgrew.level == "warning"
+    assert r.temperature.t > 1.5
+
+    # The accuracy fell, but temperature scaling takes back most of the NLL's rise: still
+    # confidence. Without that, a rise with falling accuracy is not called so.
+    m = fn e, acc, nll, scaled -> %{epoch: e, accuracy: acc, nll: nll, nll_scaled: scaled} end
+    metrics = [m.(0, 0.88, 0.40, 0.39), m.(1, 0.88, 0.33, 0.33), m.(2, 0.85, 0.80, 0.40)]
+    last = %{ece: 0.1, gap: 0.1, confidence: 0.95, accuracy: 0.85, temperature: nil}
+    assert "confidence_outgrew" in Enum.map(Calibration.findings(metrics, last), & &1.id)
+    metrics = List.replace_at(metrics, 2, m.(2, 0.85, 0.80, 0.75))
+    refute "confidence_outgrew" in Enum.map(Calibration.findings(metrics, last), & &1.id)
+
+    calibrated = Calibration.analyze([Calibration.observe(probs, labels)])
+    assert [%{id: "calibrated", level: "good"}] = calibrated.findings
+    assert Calibration.analyze([]).findings == []
+  end
+
+  test "follows an Axon training" do
+    key = Nx.Random.key(7)
+    {x, _} = Nx.Random.uniform(key, -1.0, 1.0, shape: {300, 2})
+    y = x |> Nx.sum(axes: [1]) |> Nx.greater(0) |> Nx.as_type(:f32)
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
+
+    tracker = Calibration.track(model, x, y, samples: 200, bins: 10, id: :calibration_test)
+
+    model
+    |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
+      log: 0
+    )
+    |> TrainViz.Axon.attach(run: "cal")
+    |> Axon.Loop.run(
+      Stream.zip(Nx.to_batched(x, 30), Nx.to_batched(Nx.new_axis(y, 1), 30)),
+      Axon.ModelState.empty(),
+      epochs: 4
+    )
+
+    result = Calibration.result(tracker)
+    Calibration.stop(tracker)
+
+    assert length(result.metrics) == 4
+    assert List.last(result.metrics).accuracy > 0.9
+    assert length(result.last.bins) == 10 and result.last.n == 200
+    assert is_float(result.temperature.t) and result.findings != []
+
+    assert_raise ArgumentError, ~r/bins: must be/, fn ->
+      Calibration.track(model, x, y, bins: 1)
+    end
+
+    assert_raise ArgumentError, ~r/class labels/, fn ->
+      Calibration.track(model, x, Nx.add(y, 0.5))
+    end
+
+    assert_raise ArgumentError, ~r/unknown option/, fn ->
+      Calibration.track(model, x, y, bin: 3)
+    end
+  end
+end
+
+defmodule TrainViz.Kino.CalibrationTest do
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  setup :configure_livebook_bridge
+
+  test "draws the calibration epoch by epoch" do
+    {x, _} = Nx.Random.uniform(Nx.Random.key(2), -1.0, 1.0, shape: {120, 2})
+    y = x[[.., 0]] |> Nx.greater(0) |> Nx.as_type(:s32)
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :softmax)
+
+    widget =
+      TrainViz.Kino.Calibration.new(model, x, y,
+        classes: ["left", "right", "never"],
+        id: :calibration_widget
+      )
+
+    data = connect(widget)
+    assert data.n == 120 and data.bins == 15 and data.classes == ["left", "right", "never"]
+    assert data.epochs == [] and data.findings == []
+
+    model
+    |> Axon.Loop.trainer(
+      :categorical_cross_entropy,
+      Polaris.Optimizers.adam(learning_rate: 0.1),
+      log: 0
+    )
+    |> TrainViz.Axon.attach(run: "calw")
+    |> Axon.Loop.run(
+      Stream.zip(
+        Nx.to_batched(x, 20),
+        Nx.to_batched(Nx.equal(Nx.new_axis(y, 1), Nx.iota({1, 3})), 20)
+      ),
+      Axon.ModelState.empty(),
+      epochs: 3
+    )
+
+    assert_broadcast_event(widget, "update", %{epochs: [_ | _], findings: [_ | _]}, 3000)
+    Process.sleep(400)
+
+    data = connect(widget)
+    assert [%{epoch: 0, metrics: %{ece: _, nll: _}, temperature: %{t: _}} = e | _] = data.epochs
+    assert length(data.epochs) == 3
+    assert length(e.top) == 15 and length(e.by_class) == 3 and length(e.class_ece) == 3
+    assert [count, right, _mean] = Enum.find(e.top, fn [c | _] -> c > 0 end)
+    assert right <= count
+
+    assert connect(TrainViz.Kino.Calibration.new(model, x, y, class: 1, id: :cal_class)).class ==
+             1
+
+    TrainViz.stop(:cal_class)
+
+    assert_raise ArgumentError, ~r/class: must be/, fn ->
+      TrainViz.Kino.Calibration.new(model, x, y, class: "dog")
+    end
+
+    TrainViz.emit(%{}, %{type: :start, run: "calw"})
+    assert_broadcast_event(widget, "reset", %{}, 1000)
+
+    TrainViz.stop(:calibration_widget)
+  end
+end

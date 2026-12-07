@@ -1,0 +1,95 @@
+# Can its confidence be trusted?
+
+A classifier gives a probability with each answer. Accuracy says how often the answer
+is right; calibration says whether the probability means what it says: among the
+predictions made with 90% confidence, are 90% right? It matters as soon as something
+is decided from the probability: a threshold, a ranking, sending the uncertain cases to
+a person, combining models.
+
+Deep networks trained long are usually *overconfident*: they say 99% and are right 90%
+of the time. It does not show in the accuracy, and it grows while the accuracy holds.
+
+## During training
+
+```elixir
+TrainViz.Kino.Calibration.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
+```
+
+Rendered before the training, it predicts `x_val` at the end of every epoch (from the
+weights in the epoch events of `TrainViz.Axon.attach/2`), with a slider and ▶:
+
+* **the reliability diagram**: the predictions grouped by their confidence; each bar is
+  the share right in its group, the dashed diagonal where it would equal the
+  confidence. Red between a bar and the diagonal: overconfident there; blue:
+  underconfident. Faint bars hold few predictions: their height is noise;
+* **the confidence of the predictions**, right and wrong: a calibrated model can still
+  be of little use if every prediction sits near the same confidence;
+* **confidence and accuracy by epoch**: the space between the two lines is the gap;
+* **ECE and NLL by epoch**, solid, and dashed what they would be after temperature
+  scaling (below);
+* the metrics at the epoch, and the findings in words.
+
+The selector next to the slider switches from the predicted class's confidence to the
+probability of one class. For a binary classifier, class 1 gives the usual diagram: of
+the examples given a probability of 0.3 of being positive, are 30% positive?
+
+The same without a widget, for a script or a test:
+
+```elixir
+tracker = TrainViz.Calibration.track(model, x_val, y_val)
+# ... train ...
+TrainViz.Calibration.result(tracker).findings
+```
+
+## What the numbers mean
+
+* **ECE** (expected calibration error): the gap between confidence and accuracy in
+  each group, weighted by its size. Below 0.03 is well calibrated for most uses; 0.1
+  means the probabilities are off by 10 points on average.
+* **Gap**: the mean confidence minus the accuracy. Positive is overconfident.
+* **NLL**: the validation loss of a classifier (cross-entropy of the true class). A
+  confident mistake costs it a lot, so it is the first to rise when the confidence
+  outgrows the correctness: an NLL climbing while the accuracy holds is
+  overconfidence, not a worse model at answering.
+* **Brier**: the squared distance between the probabilities and the one-hot answer;
+  between the two in how much it punishes a confident mistake.
+
+## Confidence that outgrows correctness
+
+On the validation set, a long training often goes like this: the accuracy rises, then
+flattens; the NLL falls, then climbs back. From that point the training keeps lowering
+its own loss by making its probabilities more extreme, not by being right more often.
+The widget says from which epoch ("Confidence outgrew correctness from epoch 31").
+
+Stopping there (early stopping on the validation loss, not on the accuracy) keeps
+honest probabilities. So does what follows.
+
+## Temperature scaling
+
+Divide the logits by one number `T` before the softmax. It changes no prediction (the
+largest logit stays the largest) and only how sure the model is: `T > 1` softens,
+`T < 1` sharpens. `T` is fitted on a validation set by minimizing the NLL.
+
+The widget fits it at every epoch and shows what it would give (the dashed lines, and
+the temperature chip). To use it:
+
+```elixir
+probs_val = Axon.predict(model, state, x_val)
+fit = TrainViz.Calibration.temperature(probs_val, Nx.to_flat_list(y_val))
+fit.t                                   # e.g. 1.8
+
+probs_test = Axon.predict(model, state, x_test) |> TrainViz.Calibration.scale(fit.t)
+TrainViz.Calibration.measure(probs_test, Nx.to_flat_list(y_test)).ece
+```
+
+Fit `T` on one set and judge it on another: on the set it was fitted to, it always looks
+a little better than it is. `scale/2` takes probabilities (it takes their log as the
+logits); dividing the logits of the model's last layer by `T` is the same.
+
+When `T` does not fix it (the reliability bars far from the diagonal in a shape a
+single number cannot bend), the miscalibration differs between kinds of examples:
+look at it class by class, and at the examples it is most confidently wrong about
+(`TrainViz.Kino.Examples`, its "mislabeled" and "never learned" tabs).
+
+`notebooks/calibration.livemd` shows all of this on a small network that becomes
+overconfident.
