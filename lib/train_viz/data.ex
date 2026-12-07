@@ -306,25 +306,32 @@ defmodule TrainViz.Data do
     |> Tuple.to_list()
   end
 
-  # The largest gap between the two empirical distributions (Kolmogorov–Smirnov).
+  # The largest gap between the two empirical distributions (Kolmogorov–Smirnov),
+  # measured at each distinct value once both sides have passed all its copies: in the
+  # middle of a run of equal values (a cap, an integer target) the gap means nothing.
   defp ks(a, b) do
     a = Enum.sort(a)
     b = Enum.sort(b)
     ks(a, b, length(a), length(b), 0, 0, 0.0)
   end
 
-  defp ks([], _, _, _, _, _, d), do: d
-  defp ks(_, [], _, _, _, _, d), do: d
+  defp ks([], [], _, _, _, _, d), do: d
 
-  defp ks([x | xs] = a, [y | ys] = b, na, nb, i, j, d) do
-    cond do
-      x < y -> step(xs, b, na, nb, i + 1, j, d)
-      y < x -> step(a, ys, na, nb, i, j + 1, d)
-      true -> step(xs, ys, na, nb, i + 1, j + 1, d)
-    end
+  defp ks(a, b, na, nb, i, j, d) do
+    v =
+      case {a, b} do
+        {[x | _], [y | _]} -> min(x, y)
+        {[x | _], []} -> x
+        {[], [y | _]} -> y
+      end
+
+    {a, i} = drop_upto(a, v, i)
+    {b, j} = drop_upto(b, v, j)
+    ks(a, b, na, nb, i, j, max(d, abs(i / na - j / nb)))
   end
 
-  defp step(a, b, na, nb, i, j, d), do: ks(a, b, na, nb, i, j, max(d, abs(i / na - j / nb)))
+  defp drop_upto([x | xs], v, i) when x <= v, do: drop_upto(xs, v, i + 1)
+  defp drop_upto(xs, _v, i), do: {xs, i}
 
   # Far from the median, in median absolute deviations (scaled to a standard deviation).
   defp target_outliers(values) do
@@ -375,16 +382,26 @@ defmodule TrainViz.Data do
   # Each feature's correlation with the target, on the sampled rows: Pearson, and
   # Spearman (Pearson on the ranks: any monotonic relation).
   defp correlations(flat, values, picked, names) do
-    y = if picked, do: Enum.map(picked, &Enum.at(values, &1)), else: values
+    y =
+      if picked do
+        values = List.to_tuple(values)
+        Enum.map(picked, &elem(values, &1))
+      else
+        values
+      end
 
-    keep =
-      y |> Enum.with_index() |> Enum.filter(&is_number(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
+    {keep, kept} =
+      y
+      |> Enum.with_index()
+      |> Enum.filter(&is_number(elem(&1, 0)))
+      |> Enum.map(fn {v, i} -> {i, v} end)
+      |> Enum.unzip()
 
     if length(keep) < 10 do
       []
     else
       x = Nx.take(flat, Nx.tensor(keep))
-      y = Nx.tensor(Enum.map(keep, &Enum.at(y, &1)), type: :f32)
+      y = Nx.tensor(kept, type: :f32)
 
       ok =
         x
@@ -423,9 +440,27 @@ defmodule TrainViz.Data do
     Nx.divide(num, den)
   end
 
-  # Ranks along the first axis (ties broken by position).
+  # Ranks along the first axis; equal values share the mean of their ranks (a 0/1
+  # column ranked by position would correlate with the row order, not the target).
   defp ranks(t) do
-    t |> Nx.argsort(axis: 0) |> Nx.argsort(axis: 0) |> Nx.as_type(:f32)
+    shape = Nx.shape(t)
+    m = elem(shape, 0)
+    t = Nx.reshape(t, {m, :auto})
+    order = Nx.argsort(t, axis: 0)
+    sorted = Nx.take_along_axis(t, order, axis: 0)
+    pos = Nx.iota(Nx.shape(sorted), axis: 0, type: :f32)
+    edge = Nx.broadcast(0, {1, Nx.axis_size(t, 1)}) |> Nx.as_type(:u8)
+    same = Nx.equal(sorted[1..-1//1], sorted[0..-2//1])
+    same_before = Nx.concatenate([edge, same])
+    same_after = Nx.concatenate([same, edge])
+    # The first and last position of each run of equal values.
+    first = same_before |> Nx.select(0.0, pos) |> Nx.cumulative_max(axis: 0)
+    last = same_after |> Nx.select(m * 1.0, pos) |> Nx.cumulative_min(axis: 0, reverse: true)
+    mean = Nx.divide(Nx.add(first, last), 2)
+
+    mean
+    |> Nx.take_along_axis(Nx.argsort(order, axis: 0), axis: 0)
+    |> Nx.reshape(shape)
   end
 
   ## Features
@@ -1077,6 +1112,20 @@ defmodule TrainViz.Data do
   end
 
   defp target_leak_findings(_), do: []
+
+  # Many zeros at the bottom are rarely a cut: no sale, no rain, nothing bought.
+  defp target_capped_findings(%{target: %{capped: %{side: :min, value: zero} = c}})
+       when zero == 0 do
+    [
+      finding(
+        "target_capped",
+        "info",
+        "Many targets are exactly zero",
+        "#{c.rows} rows (#{pct(c.rows, round(c.rows / c.share))}) have a target of 0, its smallest value.",
+        "A mass at zero is often real (nothing happened), and a squared loss pulls every prediction toward it. Consider predicting whether it is zero apart from how much it is when it is not."
+      )
+    ]
+  end
 
   defp target_capped_findings(%{target: %{capped: %{} = c}}) do
     [

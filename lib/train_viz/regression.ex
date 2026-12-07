@@ -236,10 +236,19 @@ defmodule TrainViz.Regression do
       {before, tail} = Enum.split(errors, t - k)
       recent = Enum.sum(tail) / k
 
-      lowest =
-        before |> Enum.chunk_every(k, 1, :discard) |> Enum.map(&(Enum.sum(&1) / k)) |> Enum.min()
+      # The rolling sums of k epochs, each from the one before: one pass, not t·k.
+      {first, rest} = Enum.split(before, k)
+      sum = Enum.sum(first)
 
-      {recent - lowest, lowest}
+      {_, lowest} =
+        rest
+        |> Enum.zip(before)
+        |> Enum.reduce({sum, sum}, fn {entering, leaving}, {s, low} ->
+          s = s + entering - leaving
+          {s, min(low, s)}
+        end)
+
+      {recent - lowest / k, lowest / k}
     end
   end
 

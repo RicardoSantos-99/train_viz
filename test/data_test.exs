@@ -202,6 +202,32 @@ defmodule TrainViz.DataTargetTest do
     assert hd(r.findings).id in ["target_leak", "leakage"]
   end
 
+  test "ties: in the distribution gap, in the ranks, and a mass at zero" do
+    # Ratings from 1 to 5, in the same proportions in train and test: no gap, though
+    # walking through each run of equal values would find one in its middle.
+    ratings = fn n -> Nx.remainder(Nx.iota({n}), 5) |> Nx.add(1) |> Nx.as_type(:f32) end
+    {u, _} = Nx.Random.uniform(Nx.Random.key(4), 0.0, 1.0, shape: {200, 1})
+    r = Data.check(u, ratings.(200), test: {u[0..49], ratings.(50)}, task: :regression)
+    assert r.target.ks < 1.0e-9
+    refute "target_shift" in Enum.map(r.findings, & &1.id)
+
+    # A 0/1 feature that splits the target in two: with tied ranks shared, Spearman is
+    # √3/2 (0.866); ranking the ties by row position would give 0.75.
+    b = Nx.remainder(Nx.iota({200}), 2) |> Nx.as_type(:f32)
+    {noise, _} = Nx.Random.uniform(Nx.Random.key(5), 0.0, 0.5, shape: {200})
+    r = Data.check(Nx.new_axis(b, 1), Nx.add(b, noise), features: ["owner"])
+    assert [%{name: "owner", spearman: s}] = r.target.correlations
+    assert_in_delta s, 0.866, 0.01
+
+    # 30% of zeros, then a spread of values: a mass at zero, not a cap.
+    i = Nx.iota({200}, type: :f32)
+    y = Nx.select(Nx.less(i, 60), 0.0, Nx.divide(i, 10))
+    r = Data.check(Nx.new_axis(i, 1), y)
+    assert r.target.capped.side == :min and r.target.capped.rows == 60
+    zero = Enum.find(r.findings, &(&1.id == "target_capped"))
+    assert zero.title =~ "exactly zero" and zero.level == "info"
+  end
+
   test "the task decides when the target looks like classes" do
     x = Nx.iota({100, 2}, type: :f32)
     ratings = Nx.remainder(Nx.iota({100}), 5) |> Nx.add(1)
