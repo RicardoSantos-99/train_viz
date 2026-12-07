@@ -165,6 +165,12 @@ defmodule TrainViz.SeedsTest do
              "The sign test does see a difference (p = 0.041): b is better more often than not"
   end
 
+  test "a training that does not say its run name" do
+    result = Seeds.run([a: 1, b: 2], fn _, _, _ -> :ok end, seeds: 3)
+    assert Enum.all?(result.runs, &(&1.status == :failed))
+    assert hd(result.runs).error =~ "no epoch event for run \"a seed 1\""
+  end
+
   test "the sign test" do
     assert Seeds.sign_test(10, 10) == 1.0
     assert Seeds.sign_test(20, 0) == 2 * 0.5 ** 20
@@ -194,6 +200,10 @@ defmodule TrainViz.SeedsTest do
     assert [%{paired: true, n: 4, wins: 4, better: "adam"}] = result.comparisons
     assert result.metric == "validation_loss"
     assert Enum.all?(result.runs, &is_float(&1.seconds))
+
+    assert_raise ArgumentError, ~r/has no :units to group it by/, fn ->
+      dir |> TrainViz.Runs.list() |> Seeds.from_runs(group: :units)
+    end
   end
 
   test "options are checked" do
@@ -241,15 +251,16 @@ defmodule TrainViz.Kino.SeedsTest do
     data = connect(widget)
     assert data.runs == [] and data.configs == []
 
-    result = TrainViz.Seeds.run([sgd: 1.0, adam: 0.9], &train/3, seeds: 5, id: "w")
+    result =
+      TrainViz.Seeds.run([adam: 0.9, sgd: 1.0], &train/3, seeds: 5, id: "w", baseline: :sgd)
 
     assert_broadcast_event(widget, "update", %{done: true, total: 10}, 2000)
     data = connect(widget)
-    assert data.configs == ["sgd", "adam"] and data.seeds == [1, 2, 3, 4, 5]
+    assert data.configs == ["adam", "sgd"] and data.seeds == [1, 2, 3, 4, 5]
     assert data.metric == "loss" and data.baseline == "sgd"
     assert length(data.runs) == 10
     assert Enum.all?(data.runs, &(&1.status == :completed and length(&1.history) == 3))
-    assert [%{name: "sgd", ci: [_, _], curve: [_, _, _]}, %{name: "adam"}] = data.groups
+    assert [%{name: "adam", ci: [_, _], curve: [_, _, _]}, %{name: "sgd"}] = data.groups
     assert [%{better: "adam", ci: [lo, _], gains: [_, _, _, _, _]}] = data.comparisons
     assert lo > 0
     TrainViz.stop(:seeds_widget_test)

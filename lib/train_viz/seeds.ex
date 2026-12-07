@@ -37,6 +37,11 @@ defmodule TrainViz.Seeds do
   so with `max_concurrency` the configurations share the machine evenly and their times
   can be compared.
 
+  The configurations are a keyword list (or a list of `{name, config}`), in the order
+  they are compared, or a map, sorted by name; the first is the baseline. A
+  configuration can be anything the function knows what to do with: an optimizer, a
+  map of hyperparameters, a model.
+
   ## Options
 
     * `:seeds` — how many (`20`: the seeds 1 to 20) or which (`[7, 11, 42]`); default 10;
@@ -54,8 +59,9 @@ defmodule TrainViz.Seeds do
 
   ## Result
 
-  `%{runs: [run], groups: [group], comparisons: [comparison], metric, mode, value,
-  confidence}`:
+  `%{runs: [run], groups: [group], comparisons: [comparison], baseline, metric, mode,
+  value, confidence, resamples, scale}` (`scale` is 100 when the metric is told in
+  points):
 
     * a run is `%{config, seed, run, value, status, epochs, history, seconds}`, `status`
       `:completed` or `:failed` (with `:error`), `value` `nil` when the metric was never
@@ -113,7 +119,10 @@ defmodule TrainViz.Seeds do
       total: length(jobs),
       metric: metric_name(metric),
       mode: mode,
-      value: pick
+      value: pick,
+      baseline: opts |> Keyword.get(:baseline, elem(hd(configs), 0)) |> label(),
+      confidence: Keyword.get(opts, :confidence, 0.95),
+      resamples: Keyword.get(opts, :resamples, 2000)
     })
 
     runs =
@@ -273,6 +282,14 @@ defmodule TrainViz.Seeds do
     seen = Agent.get(state, &Map.get(&1, job.run, %{history: [], metric: nil}))
     history = Enum.reverse(seen.history)
 
+    # Neither a number nor an epoch: the training did not say which run it is.
+    error =
+      if error == nil and history == [] and not is_number(returned),
+        do:
+          "no epoch event for run #{inspect(job.run)} and no number returned: give the run " <>
+            "name to the training (TrainViz.Axon.attach(run: run)) or return the metric",
+        else: error
+
     value =
       cond do
         error != nil -> nil
@@ -368,8 +385,19 @@ defmodule TrainViz.Seeds do
               to_string(m)
           end
 
+        config =
+          case attribute(run, group) do
+            nil ->
+              raise ArgumentError,
+                    "run #{inspect(run.name)} has no #{inspect(group)} to group it by " <>
+                      "(its hyperparameters: #{inspect(run.hyperparams)})"
+
+            value ->
+              label(value)
+          end
+
         %{
-          config: label(attribute(run, group)),
+          config: config,
           seed: attribute(run, seed) || seed_from_name(run.name) || -i - 1,
           run: run.name,
           value: if(completed?, do: pick_value(history, pick, mode)),
@@ -469,6 +497,7 @@ defmodule TrainViz.Seeds do
       mode: mode,
       value: Keyword.get(opts, :value, :last),
       confidence: confidence,
+      resamples: resamples,
       scale: scale
     }
   end

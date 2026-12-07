@@ -55,6 +55,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             value: result.value,
             baseline: result.baseline,
             confidence: result.confidence,
+            resamples: Map.get(result, :resamples, 2000),
             runs: Map.new(runs, &{&1.run || "#{&1.config} seed #{&1.seed}", &1}),
             done: true
           })
@@ -97,6 +98,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         value: :last,
         baseline: nil,
         confidence: 0.95,
+        resamples: 2000,
         runs: %{},
         done: false,
         scheduled: false
@@ -122,7 +124,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           metric: meta.metric,
           label: if(meta.metric == "auto", do: nil, else: meta.metric),
           mode: meta.mode,
-          value: meta.value
+          value: meta.value,
+          baseline: Map.get(meta, :baseline),
+          confidence: Map.get(meta, :confidence, 0.95),
+          resamples: Map.get(meta, :resamples, 2000)
         )
 
       broadcast_event(ctx, "update", payload(ctx.assigns))
@@ -213,6 +218,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             mode: a.mode,
             value: a.value,
             confidence: a.confidence,
+            # Fewer resamples while it runs (it is redone at every update), all at the end.
+            resamples: if(a.done, do: a.resamples, else: min(a.resamples, 400)),
             baseline: a.baseline,
             configs: a.configs
           )
