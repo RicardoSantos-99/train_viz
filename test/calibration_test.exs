@@ -47,6 +47,14 @@ defmodule TrainViz.CalibrationTest do
       Calibration.measure(probs, labels, class: 2)
     end
 
+    assert_raise ArgumentError, ~r/a label is 2, but the model gives 2 class/, fn ->
+      Calibration.measure(probs, [0, 1, 2, 1])
+    end
+
+    assert_raise ArgumentError, ~r/bins: must be/, fn ->
+      Calibration.measure(probs, labels, bins: 0)
+    end
+
     assert_raise ArgumentError, ~r/NaN/, fn ->
       Calibration.measure(Nx.tensor([[:nan, 0.5], [0.5, 0.5]]), [0, 1])
     end

@@ -32,6 +32,7 @@ weights in the epoch events of `TrainViz.Axon.attach/2`), with a slider and ▶:
 The selector next to the slider switches from the predicted class's confidence to the
 probability of one class. For a binary classifier, class 1 gives the usual diagram: of
 the examples given a probability of 0.3 of being positive, are 30% positive?
+(`class: 1` opens the widget on it.)
 
 The same without a widget, for a script or a test:
 

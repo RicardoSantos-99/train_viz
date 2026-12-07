@@ -93,6 +93,15 @@ defmodule TrainViz.Calibration do
 
     if k < 2, do: raise(ArgumentError, "expected probabilities with one column per class")
 
+    top = Enum.max(labels, fn -> 0 end)
+
+    if top >= k,
+      do:
+        raise(
+          ArgumentError,
+          "a label is #{top}, but the model gives #{k} class probabilities (labels 0 to #{k - 1})"
+        )
+
     if probs |> Nx.is_nan() |> Nx.any() |> Nx.to_number() == 1,
       do:
         raise(
@@ -100,7 +109,7 @@ defmodule TrainViz.Calibration do
           "the probabilities are not all numbers (NaN): did the training diverge?"
         )
 
-    count = Keyword.get(opts, :bins, @bins)
+    count = bins!(opts)
     label = labels |> Nx.tensor(type: :s32) |> Nx.new_axis(1)
     onehot = Nx.equal(Nx.iota({n, k}, axis: 1), label)
     own = probs |> Nx.take_along_axis(label, axis: 1) |> Nx.reshape({n})
@@ -140,8 +149,17 @@ defmodule TrainViz.Calibration do
         |> Nx.to_number(),
       bins: bins,
       classes:
-        if(k <= @max_classes and opts[:class] == nil, do: class_errors(probs, labels, count))
+        if(k <= @max_classes and opts[:class] == nil and not Keyword.get(opts, :scaled, false),
+          do: class_errors(probs, labels, count)
+        )
     }
+  end
+
+  defp bins!(opts) do
+    case Keyword.get(opts, :bins, @bins) do
+      b when is_integer(b) and b >= 2 -> b
+      b -> raise ArgumentError, "bins: must be an integer of at least 2, got: #{inspect(b)}"
+    end
   end
 
   # Equal-width bins over [0, 1]: count, right answers, mean value in each.
@@ -202,7 +220,11 @@ defmodule TrainViz.Calibration do
 
   Options: `:bins`. See "Temperature scaling" in the moduledoc.
   """
-  def temperature(probs, labels, opts \\ []) do
+  def temperature(probs, labels, opts \\ []),
+    do: fit(probs, labels, opts, measure(probs, labels, opts))
+
+  # With the measure of the probabilities as they are, when it is already known.
+  defp fit(probs, labels, opts, before) do
     n = Nx.axis_size(probs, 0)
     logits = probs |> Nx.max(@floor) |> Nx.log() |> Nx.to_list()
     rows = Enum.zip(logits, labels)
@@ -210,8 +232,7 @@ defmodule TrainViz.Calibration do
     # NLL is convex in 1/T: a golden-section search over log(1/T) finds its minimum.
     nll = fn u -> nll(rows, :math.exp(u)) / n end
     beta = :math.exp(golden(nll, :math.log(0.02), :math.log(50.0)))
-    before = measure(probs, labels, opts)
-    scaled = measure(scale(probs, 1 / beta), labels, opts)
+    scaled = measure(scale(probs, 1 / beta), labels, [scaled: true] ++ opts)
 
     %{
       t: 1 / beta,
@@ -270,7 +291,8 @@ defmodule TrainViz.Calibration do
   """
   def observe(probs, labels, opts \\ []) do
     probs = Nx.backend_copy(probs, Nx.BinaryBackend)
-    probs |> measure(labels, opts) |> Map.put(:temperature, temperature(probs, labels, opts))
+    measured = measure(probs, labels, opts)
+    Map.put(measured, :temperature, fit(probs, labels, opts, measured))
   end
 
   @doc """
@@ -460,10 +482,7 @@ defmodule TrainViz.Calibration do
     y = TrainViz.Args.tensor!(y, "y")
     TrainViz.Args.same_rows!(x, y)
     TrainViz.Predict.check_input!(model, x)
-    bins = Keyword.get(opts, :bins, @bins)
-
-    unless is_integer(bins) and bins >= 2,
-      do: raise(ArgumentError, "bins: must be an integer of at least 2, got: #{inspect(bins)}")
+    bins!(opts)
 
     {[x, y], indices} = TrainViz.Args.sample([x, y], Keyword.get(opts, :samples, 2000))
     {x, TrainViz.Examples.labels!(y, who), indices}
