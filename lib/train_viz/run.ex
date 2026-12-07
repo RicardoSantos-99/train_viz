@@ -216,4 +216,75 @@ defmodule TrainViz.Run do
 
     {final, best}
   end
+
+  @doc false
+  # The analyses a run's events allow, in the order they are shown (by
+  # TrainViz.Kino.Runs and TrainViz.Report).
+  def analyses(%__MODULE__{has: has, topology: topology}) do
+    has = MapSet.new(has)
+
+    [
+      {:curves, MapSet.member?(has, :steps) or MapSet.member?(has, :epochs)},
+      {:health, MapSet.member?(has, :epochs)},
+      {:histograms, MapSet.member?(has, :params)},
+      {:gradient_flow, MapSet.member?(has, :gradients)},
+      {:performance, MapSet.member?(has, :timing)},
+      {:generations, MapSet.member?(has, :generations)},
+      {:graph, topology != nil and MapSet.member?(has, :params)}
+    ]
+    |> Enum.filter(&elem(&1, 1))
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  @doc false
+  # The run as JSON-ready data, for the widgets and the report.
+  def to_json(%__MODULE__{} = run) do
+    %{
+      key: run.key,
+      name: run.name && to_string(run.name),
+      file: run.path && Path.basename(run.path),
+      session: run.session && to_string(run.session),
+      status: run.status && to_string(run.status),
+      started_at: run.started_at && DateTime.to_iso8601(run.started_at),
+      duration_ms: run.duration_ms,
+      epochs: run.epochs,
+      epochs_planned: run.epochs_planned,
+      steps: run.steps,
+      events: run.events,
+      params: run.params,
+      hyperparams: Map.new(run.hyperparams, fn {k, v} -> {to_string(k), text(v)} end),
+      metrics: numbers(run.metrics),
+      best: Map.new(run.best, fn {k, {v, e}} -> {k, %{value: finite(v), epoch: e}} end),
+      history: Enum.map(run.history, fn %{epoch: e, metrics: m} -> [e, numbers(m)] end),
+      has: Enum.map(run.has, &to_string/1),
+      analyses: run |> analyses() |> Enum.map(&to_string/1),
+      layers: run.topology && Enum.map(run.topology.layers, & &1.units),
+      data:
+        run.data &&
+          %{
+            fingerprint: text(run.data.fingerprint),
+            shapes: Enum.map(run.data.shapes, &shape/1)
+          },
+      backend: run.backend,
+      compiler: run.compiler,
+      versions:
+        run.versions && Map.new(run.versions, fn {k, v} -> {to_string(k), to_string(v)} end),
+      git: run.git && %{commit: run.git.commit, dirty: run.git.dirty},
+      note: run.note,
+      tags: run.tags,
+      artifacts: Enum.map(run.artifacts, &%{kind: text(&1.kind), path: &1.path})
+    }
+  end
+
+  defp numbers(map), do: Map.new(map, fn {k, v} -> {to_string(k), finite(v)} end)
+
+  # Numbers only: Nx gives NaN and infinities as atoms, which JSON cannot carry.
+  defp finite(v) when is_number(v), do: v
+  defp finite(_), do: nil
+
+  defp shape(shape), do: shape |> Tuple.to_list() |> Enum.join("×")
+
+  defp text(v) when is_binary(v), do: v
+  defp text(v) when is_atom(v) or is_number(v), do: to_string(v)
+  defp text(v), do: inspect(v)
 end

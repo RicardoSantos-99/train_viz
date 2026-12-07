@@ -1,0 +1,372 @@
+defmodule TrainViz.BrowserTest do
+  # Every widget's JavaScript, run in a real browser (headless Chrome): each widget is
+  # fed real events, then opened twice in one page, as TrainViz.Report pages are built:
+  #   * "live": its first payload, then every event it sent afterwards, in order, as
+  #     Livebook delivers them while a training goes on;
+  #   * "last": its payload at the end, as when a notebook is opened again.
+  # The page records errors (thrown, rejected, console.error) and whether each widget
+  # drew something. Run with `mix test --include browser`; CI runs it.
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  alias TrainViz.Kino, as: K
+
+  @moduletag :browser
+  @moduletag :tmp_dir
+  @moduletag timeout: 600_000
+
+  setup :configure_livebook_bridge
+
+  test "every widget draws, from its first payload and events, and from its last", %{
+    tmp_dir: dir
+  } do
+    {x, _} = Nx.Random.uniform(Nx.Random.key(11), -1.0, 1.0, shape: {120, 2})
+    y = Nx.add(Nx.greater(x[[.., 0]], 0), Nx.greater(x[[.., 1]], 0)) |> Nx.as_type(:s64)
+    y1 = Nx.equal(Nx.new_axis(y, 1), Nx.iota({1, 3})) |> Nx.as_type(:f32)
+    classes = ~w(none one both)
+
+    model =
+      Axon.input("x", shape: {nil, 2})
+      |> Axon.dense(8, activation: :tanh)
+      |> Axon.dense(3, activation: :softmax)
+
+    id = &{:browser_test, &1}
+    loss = :categorical_cross_entropy
+
+    # Widgets that watch a training.
+    training = [
+      health: K.Health.new(id: id.(:health), run: "w"),
+      histograms: K.Histograms.new(model, id: id.(:histograms), run: "w"),
+      gradient_flow: K.GradientFlow.new(model, id: id.(:gradient_flow), run: "w"),
+      performance: K.Performance.new(id: id.(:performance), run: "w"),
+      graph: K.Graph.new(model, id: id.(:graph), run: "w"),
+      progress: K.Progress.new(id: id.(:progress), run: "w"),
+      confusion: K.Confusion.new(model, x, y, classes: classes, id: id.(:confusion), run: "w"),
+      decision: K.Decision.new(model, x, y, id: id.(:decision), run: "w"),
+      embeddings: K.Embeddings.new(model, x, y, id: id.(:embeddings), run: "w"),
+      examples: K.Examples.new(model, x, y, classes: classes, id: id.(:examples), run: "w"),
+      attribution:
+        K.Attribution.new(model, x,
+          y: y,
+          classes: classes,
+          examples: 3,
+          id: id.(:attribution),
+          run: "w"
+        ),
+      landscape:
+        K.Landscape.new(model, {x, y1}, loss: loss, resolution: 5, id: id.(:landscape), run: "w"),
+      sharpness:
+        K.Sharpness.new(model, {x, y1}, loss: loss, directions: 2, id: id.(:sharpness), run: "w"),
+      samples:
+        K.Samples.new(fn state -> Axon.predict(model, state, x[0..2]) end,
+          id: id.(:samples),
+          run: "w"
+        )
+    ]
+
+    # A convolutional network, attention weights, data, a race, a search, a population.
+    conv_model =
+      Axon.input("x", shape: {nil, 6, 6, 1})
+      |> Axon.conv(2, kernel_size: 3, activation: :relu)
+      |> Axon.flatten()
+      |> Axon.dense(3, activation: :softmax)
+
+    {conv_x, _} = Nx.Random.uniform(Nx.Random.key(3), shape: {20, 6, 6, 1})
+    conv_y = Nx.iota({20}) |> Nx.remainder(3)
+    {raw, _} = Nx.Random.uniform(Nx.Random.key(0), shape: {2, 2, 5, 5})
+    attention = Nx.divide(raw, Nx.sum(raw, axes: [-1], keep_axes: true))
+
+    others = [
+      conv:
+        K.Conv.new(conv_model, conv_x,
+          y: conv_y,
+          examples: 4,
+          classes: classes,
+          id: id.(:conv),
+          run: "c"
+        ),
+      attention:
+        K.Attention.new({attention[0] |> Nx.new_axis(0), attention[1] |> Nx.new_axis(0)},
+          tokens: ~w(the cat sat on it)
+        ),
+      data: K.Data.new(x, y, test: {x[0..29], y[0..29]}),
+      race: K.Race.new(:himmelblau, [sgd: 0.01, adam: 0.1], steps: 40),
+      search: K.Search.new(id: id.(:search)),
+      generations: K.Generations.new(id: id.(:generations), range: {0, 1})
+    ]
+
+    widgets = training ++ others
+    first = Map.new(widgets, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
+    flush()
+
+    # The events.
+    TrainViz.record(Path.join(dir, "run.tvr"), run: "w", model: model, data: x)
+
+    data =
+      Stream.zip(
+        Nx.to_batched(x, 20, leftover: :discard),
+        Nx.to_batched(y1, 20, leftover: :discard)
+      )
+
+    model
+    |> Axon.Loop.trainer(loss, Polaris.Optimizers.adam(learning_rate: 0.05), log: 0)
+    |> Axon.Loop.metric(:accuracy)
+    |> TrainViz.Axon.attach(
+      run: "w",
+      every: 2,
+      model: model,
+      loss: loss,
+      validation: {x, y1},
+      gradients: {x[0..31], y1[0..31]}
+    )
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
+
+    {init, _} = Axon.build(conv_model)
+    conv_state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
+    TrainViz.emit(%{}, %{type: :start, run: "c", epoch: 0, params: conv_state.data})
+    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, run: "c", epoch: 0, params: conv_state.data})
+
+    TrainViz.Search.run(
+      %{lr: {:log, 1.0e-3, 1.0}, act: [:relu, :tanh]},
+      fn config, run ->
+        for epoch <- 0..2 do
+          TrainViz.emit(%{"loss" => config.lr * (3 - epoch)}, %{
+            type: :epoch,
+            run: run,
+            epoch: epoch
+          })
+        end
+      end,
+      trials: 4,
+      id: "s"
+    )
+
+    for g <- 0..4 do
+      TrainViz.Genetic.generation(g, Enum.map(1..30, &(&1 / 30 * g / 4)),
+        population: Nx.iota({30, 5})
+      )
+    end
+
+    %Kino.Layout{items: [runs | _]} = K.Runs.new(dir, id: id.(:runs))
+    widgets = widgets ++ [runs: runs]
+    first = Map.put(first, :runs, connect(runs, nil, 30_000))
+
+    events = collect(Map.new(widgets, fn {kind, w} -> {w.ref, kind} end))
+    last = Map.new(widgets, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
+
+    for {kind, _} <- widgets, do: TrainViz.stop(id.(kind))
+
+    result = browse(dir, widgets, first, last, events)
+
+    assert result["errors"] == [], Enum.join(result["errors"], "\n\n")
+
+    for {kind, _} <- widgets, variant <- ["live", "last"] do
+      key = "#{kind}-#{variant}"
+      w = result["widgets"][key]
+      assert w, "#{key} was not started"
+
+      assert w["complaint"] == nil, "#{key} says: #{w["complaint"]}"
+
+      assert w["painted"] > 0 or w["svgs"] > 0 or w["text"] > 0,
+             "#{key} drew nothing: #{inspect(w)}"
+
+      if w["canvases"] > 0 and kind not in [:progress] do
+        assert w["painted"] > 0, "#{key} left its canvases blank: #{inspect(w)}"
+      end
+    end
+
+    # The widgets that follow a training did receive its events.
+    for kind <- Keyword.keys(training) -- [:samples] do
+      assert result["widgets"]["#{kind}-live"]["events"] > 0, "#{kind} got no events"
+    end
+  end
+
+  test "a report draws every part, offline", %{tmp_dir: dir} do
+    model =
+      Axon.input("x", shape: {nil, 2})
+      |> Axon.dense(4, activation: :relu)
+      |> Axon.dense(1, activation: :sigmoid)
+
+    {x, _} = Nx.Random.uniform(Nx.Random.key(5), -1.0, 1.0, shape: {64, 2})
+    y = Nx.greater(x[[.., 0]], 0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
+    data = Stream.zip(Nx.to_batched(x, 16), Nx.to_batched(y, 16))
+
+    model
+    |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.05),
+      log: 0
+    )
+    |> TrainViz.Axon.attach(
+      run: "report",
+      every: 1,
+      model: model,
+      loss: :binary_cross_entropy,
+      validation: {x, y},
+      gradients: {x, y},
+      record: [path: dir, data: x, note: "checked in a browser"]
+    )
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
+
+    Process.sleep(100)
+    [run] = TrainViz.Runs.list(dir)
+    html = TrainViz.Report.html(run)
+    assert html =~ ~s(<body>)
+    path = Path.join(dir, "report.html")
+    File.write!(path, String.replace(html, "<body>", ~s(<body data-test="true">), global: false))
+    result = chrome(path)
+
+    assert result["errors"] == [], Enum.join(result["errors"], "\n\n")
+
+    assert Map.keys(result["widgets"]) |> Enum.sort() ==
+             Enum.sort(~w(report health performance histograms gradient_flow graph))
+
+    for {key, w} <- result["widgets"] do
+      assert w["complaint"] == nil, "#{key} says: #{w["complaint"]}"
+      assert w["painted"] > 0 or w["svgs"] > 0 or w["text"] > 0, "#{key} drew nothing"
+      if w["canvases"] > 0, do: assert(w["painted"] > 0, "#{key} left its canvases blank")
+    end
+
+    # The curves: by epoch (loss, accuracy... with validation) and by step.
+    assert result["widgets"]["report"]["painted"] >= 2
+  end
+
+  # The page, in Chrome, as many times as needed: the widgets that ask their server for
+  # something when they open (the maps of an example, a projection's history) are
+  # answered here, by the widget's own server, and the page is loaded again with the
+  # answers delivered after the other events, as Livebook would.
+  defp browse(dir, widgets, first, last, events, answers \\ %{}, asked \\ MapSet.new(), pass \\ 1) do
+    page =
+      TrainViz.Report.page(
+        "widgets",
+        nil,
+        Enum.flat_map(widgets, fn {kind, w} ->
+          for {variant, payload, sent} <- [
+                {"live", first[kind], Map.get(events, kind, [])},
+                {"last", last[kind], []}
+              ] do
+            key = "#{kind}-#{variant}"
+
+            %{
+              id: key,
+              title: "#{kind} (#{variant})",
+              module: w.module,
+              payload: payload,
+              events: sent ++ Map.get(answers, key, [])
+            }
+          end
+        end),
+        test: true
+      )
+
+    path = Path.join(dir, "widgets.html")
+    File.write!(path, page)
+    result = chrome(path)
+
+    new =
+      for {key, w} <- result["widgets"],
+          request <- w["pushed"],
+          not MapSet.member?(asked, {key, request}),
+          do: {key, request}
+
+    if new == [] or pass == 4 do
+      result
+    else
+      by_key = Map.new(widgets, fn {kind, w} -> {Atom.to_string(kind), w} end)
+
+      answers =
+        Enum.reduce(new, answers, fn {key, [event, payload]}, answers ->
+          widget = by_key[key |> String.split("-") |> Enum.drop(-1) |> Enum.join("-")]
+          send(widget.pid, {:event, event, payload, %{origin: inspect(self())}})
+          replies = Map.get(collect(%{widget.ref => key}), key, [])
+          Map.update(answers, key, replies, &(&1 ++ replies))
+        end)
+
+      asked = Enum.reduce(new, asked, &MapSet.put(&2, &1))
+      browse(dir, widgets, first, last, events, answers, asked, pass + 1)
+    end
+  end
+
+  defp flush do
+    receive do
+      {:runtime_broadcast, _, _, _} -> flush()
+      {:event, _, _, _} -> flush()
+    after
+      0 -> :ok
+    end
+  end
+
+  # The events each widget sent, until none has sent one for a while (some compute in
+  # the background: the landscape, the projections, the samples).
+  defp collect(kinds, acc \\ %{}, deadline \\ System.monotonic_time(:millisecond) + 120_000) do
+    receive do
+      message when elem(message, 0) in [:runtime_broadcast, :event] ->
+        {ref, event, payload} =
+          case message do
+            {:runtime_broadcast, "js_live", ref, {:event, event, payload, _}} ->
+              {ref, event, payload}
+
+            {:event, event, payload, %{ref: ref}} ->
+              {ref, event, payload}
+          end
+
+        acc =
+          case kinds[ref] do
+            nil -> acc
+            kind -> Map.update(acc, kind, [{event, payload}], &[{event, payload} | &1])
+          end
+
+        if System.monotonic_time(:millisecond) > deadline,
+          do: reverse(acc),
+          else: collect(kinds, acc, deadline)
+    after
+      1_500 -> reverse(acc)
+    end
+  end
+
+  defp reverse(acc), do: Map.new(acc, fn {k, v} -> {k, Enum.reverse(v)} end)
+
+  defp chrome(path) do
+    chrome = Application.fetch_env!(:train_viz, :chrome)
+
+    # Chrome's own log lines (GPU, display) go to stderr: out of the test output.
+    {out, 0} =
+      System.cmd(
+        "sh",
+        [
+          "-c",
+          ~s(exec "$0" "$@" 2>/dev/null),
+          chrome,
+          "--headless=new",
+          "--disable-gpu",
+          "--no-sandbox",
+          "--no-first-run",
+          "--window-size=1200,900",
+          "--virtual-time-budget=60000",
+          "--dump-dom",
+          "file://" <> Path.expand(path)
+        ]
+      )
+
+    case Regex.run(~r{<pre id="tv-result">(.*?)</pre>}s, out) do
+      [_, json] -> json |> unescape() |> decode()
+      nil -> flunk("the page never finished:\n" <> String.slice(out, -2000, 2000))
+    end
+  end
+
+  defp unescape(html) do
+    html
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&amp;", "&")
+  end
+
+  # The result is small and plain: Erlang's json (OTP 27+), or Elixir's JSON.
+  defp decode(json) do
+    cond do
+      # null as nil, as Livebook gives it to the widgets.
+      Code.ensure_loaded?(:json) -> json |> :json.decode(:ok, %{null: nil}) |> elem(0)
+      Code.ensure_loaded?(JSON) -> apply(JSON, :decode!, [json])
+    end
+  end
+end

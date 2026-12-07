@@ -1,0 +1,76 @@
+# Outside Livebook
+
+Much training runs as a script (`mix run`, `elixir train.exs`) or on a server, where
+there is no notebook to draw in. TrainViz works there too: progress in the terminal
+while it trains, the run recorded to disk, and a report to open afterwards in any
+browser.
+
+```elixir
+TrainViz.Terminal.start()
+
+model
+|> Axon.Loop.trainer(:categorical_cross_entropy, :adam)
+|> TrainViz.Axon.attach(
+  run: "mnist",
+  model: model,
+  loss: :categorical_cross_entropy,
+  validation: {x_test, y_test},
+  record: [path: "runs", data: x]
+)
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 5)
+
+[run | _] = TrainViz.Runs.list("runs", name: "mnist")
+TrainViz.Report.write(run, "mnist-report.html")
+```
+
+`examples/mnist.exs` is this, complete: `elixir examples/mnist.exs` trains a small
+convolutional network on MNIST with EXLA.
+
+## In the terminal
+
+`TrainViz.Terminal.start/1` prints a line when a run starts (epochs, parameters,
+hyperparameters), one per epoch with its metrics, a sparkline of the loss so far, the
+epoch's duration and the time left, the problems `TrainViz.Health` finds as they
+appear (with what to try), and a last line with the run's status, duration and best
+metric:
+
+    ▶ mnist · 2 epochs · 5.3 k parameters · batch=128 lr=0.001 optimizer=:adam
+    ✓ epoch 1/2  loss 0.4713 ▄  accuracy 0.8701  val_loss 0.1988  val_accuracy 0.9410  2.4 s  ETA 2.4 s
+    ✓ epoch 2/2  loss 0.1357 █▁  accuracy 0.9592  val_loss 0.1322  val_accuracy 0.9570  1.7 s
+    ■ mnist completed in 4.1 s · best val_loss 0.1322 (epoch 1)
+
+(`elixir examples/mnist.exs 2`, with EXLA on a laptop's CPU.)
+
+On an interactive terminal a progress bar is redrawn in place during each epoch; in a
+log (CI, a file) it is left out, and so are the colors (`progress:` and `color:`
+decide). `run:` follows one run only, `metrics:` picks the metrics to print, `device:`
+writes elsewhere than the standard output.
+
+## The report
+
+`TrainViz.Report.write/3` turns a run (or a recording's path) into one HTML file. It
+holds the run's header (status, duration, hyperparameters, model, data fingerprint,
+backend, versions, git commit, note, tags), its final and best metrics, its curves by
+epoch (training and validation together) and by step, and then the analyses its events
+allow: Health, Performance, the weight histograms, gradient flow, generations, the
+network. Those are the notebook's own widgets, fed the run's events and kept as they
+look at the end, with their JavaScript inside the file: it opens offline, can be
+attached to an issue or a pull request, and needs nothing installed to read.
+
+The report is a picture of the end of the run: the widgets can be explored (hover,
+sliders over the epochs they kept, tabs) but not asked for something new, since there
+is no server behind them. The widgets need Kino in the project, even in a script
+(`{:kino, "~> 0.14"}`); without it the report has the header and the curves.
+
+Options: `run:` (which run of a file), `title:`, `analyses:` (a subset), `smoothing:` and
+`max_points:` for the curves by step.
+
+## Tested in a browser
+
+Every widget's JavaScript is checked in a headless Chrome (`test/browser_test.exs`, run
+by `mix test` when Chrome or Chromium is found, and always on CI): each widget is fed
+the events of real trainings, opened once from its first state followed by every event
+it sent, as Livebook delivers them, and once from its last state, and must draw
+without errors. The requests a widget makes to its server when it opens (the maps of
+an example, a projection's history) are answered by that server and delivered in turn.
+The same check runs on a report.

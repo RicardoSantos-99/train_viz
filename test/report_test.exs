@@ -1,0 +1,156 @@
+defmodule TrainViz.ReportTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.{Report, Runs}
+
+  @moduletag :tmp_dir
+
+  # A run with weights, gradients, timing and validation, by hand.
+  def record_run(dir, name \\ "adam") do
+    path = Path.join(dir, "#{name}.tvr")
+    topology = TrainViz.Topology.new(3, [{2, :tanh}])
+    TrainViz.record(path, run: name, model: topology, hyperparams: [lr: 0.1], note: "a <note>")
+
+    params = %{
+      "dense_0" => %{"kernel" => Nx.iota({3, 2}, type: :f32), "bias" => Nx.tensor([0.0, 0.1])}
+    }
+
+    timing = %{steps: 2, compute: 0.08, data: 0.01, overhead: 0.01, seconds: 0.1}
+    base = %{run: name}
+    TrainViz.emit(%{}, Map.merge(base, %{type: :start, epochs: 3, params: params}))
+
+    for e <- 0..2 do
+      loss = 1.0 / (e + 1)
+
+      TrainViz.emit(
+        %{"loss" => loss},
+        Map.merge(base, %{type: :step, step: e * 2 + 1, epoch: e, timing: timing})
+      )
+
+      TrainViz.emit(
+        %{"loss" => loss, "validation_loss" => loss + 0.1, "accuracy" => 1 - loss / 2},
+        Map.merge(base, %{
+          type: :epoch,
+          epoch: e,
+          step: e * 2 + 2,
+          params: params,
+          gradients: params,
+          timing: timing
+        })
+      )
+    end
+
+    TrainViz.emit(%{}, Map.merge(base, %{type: :done, status: :completed, epoch: 2}))
+    Process.sleep(50)
+    path
+  end
+
+  defp script(html, id) do
+    [_, json] = Regex.run(~r{<script type="application/json" id="#{id}">(.*?)</script>}s, html)
+    json |> :json.decode(:ok, %{null: nil}) |> elem(0)
+  end
+
+  test "a self-contained page: the run, its curves and its widgets", %{tmp_dir: dir} do
+    path = record_run(dir)
+    [run] = Runs.list(dir)
+
+    # Nothing else sees the report's replay of the run.
+    me = self()
+    TrainViz.listen(:report_spy, fn _, meta -> send(me, {:spied, meta[:run]}) end)
+    out = Report.write(run, Path.join(dir, "out/report.html"))
+    TrainViz.stop(:report_spy)
+    refute_received {:spied, _}
+
+    html = File.read!(out)
+    assert html =~ "<!DOCTYPE html>" and html =~ "<title>adam · TrainViz report</title>"
+    # No network: every script is inline.
+    refute html =~ ~r/<script[^>]+src=/
+    # (the SVG namespace is a name, not a request)
+    refute html |> String.replace("http://www.w3.org/2000/svg", "") |> String.contains?("http")
+
+    header = script(html, "tv-report")
+    assert header["title"] == "adam"
+    assert header["run"]["note"] == "a <note>"
+    assert header["run"]["hyperparams"] == %{"lr" => "0.1"}
+    assert header["steps"]["loss"] == [[1, 1.0], [3, 0.5], [5, 1 / 3]]
+
+    assert Enum.map(header["sections"], & &1["id"]) ==
+             ~w(health performance histograms gradient_flow graph)
+
+    # The note's "<" cannot close the script it is in.
+    refute html =~ "a <note>"
+
+    modules = script(html, "tv-modules")
+
+    assert Map.keys(modules["mains"]) |> Enum.sort() ==
+             Enum.sort([
+               "report",
+               "TrainViz.Kino.Health",
+               "TrainViz.Kino.Performance",
+               "TrainViz.Kino.Histograms",
+               "TrainViz.Kino.GradientFlow",
+               "TrainViz.Kino.Graph"
+             ])
+
+    assert Map.has_key?(modules["files"], "ui.js") and Map.has_key?(modules["files"], "chart.js")
+
+    # The widgets' state at the end of the run.
+    assert script(html, "tv-p-health")["checks"] > 0
+    assert [_, _, _] = script(html, "tv-p-performance")["epochs"]
+
+    # The widgets are gone afterwards.
+    refute Enum.any?(:telemetry.list_handlers([]), &match?({{TrainViz.Report, _}, _}, &1.id))
+    assert File.exists?(path)
+  end
+
+  test "from a file, by run name; options", %{tmp_dir: dir} do
+    record_run(dir, "a")
+    path = record_run(dir, "b")
+
+    File.write!(
+      Path.join(dir, "both.tvr"),
+      File.read!(Path.join(dir, "a.tvr")) <> File.read!(path)
+    )
+
+    both = Path.join(dir, "both.tvr")
+
+    assert script(Report.html(both), "tv-report")["title"] == "b"
+    html = Report.html(both, run: "a", title: "Run A", analyses: [:health])
+    assert script(html, "tv-report")["title"] == "Run A"
+    assert script(html, "tv-report")["run"]["name"] == "a"
+    assert [%{"id" => "health"}] = script(html, "tv-report")["sections"]
+
+    assert_raise ArgumentError, ~r/no run named "c"/, fn -> Report.html(both, run: "c") end
+
+    assert_raise ArgumentError, ~r/unknown analysis :loss/, fn ->
+      Report.html(path, analyses: [:loss])
+    end
+
+    assert_raise ArgumentError, ~r/unknown option/, fn -> Report.html(path, colour: :red) end
+
+    # A run without recorded weights has no weights to show.
+    [run] = Runs.list(path)
+    no_weights = %{run | has: run.has -- [:params, :gradients]}
+    sections = script(Report.html(no_weights), "tv-report")["sections"]
+    assert Enum.map(sections, & &1["id"]) == ~w(health performance)
+  end
+
+  test "JSON for the page" do
+    json = fn term -> term |> TrainViz.JSON.encode() |> IO.iodata_to_binary() end
+
+    assert json.(%{a: [1, 2.5, nil, true], b: {:x, "y"}}) in [
+             ~s({"a":[1,2.5,null,true],"b":["x","y"]}),
+             ~s({"b":["x","y"],"a":[1,2.5,null,true]})
+           ]
+
+    assert json.("</script> & \"q\" \\ \n é \u2028") ==
+             ~s("\\u003c/script\\u003e \\u0026 \\"q\\" \\\\ \\n é \\u2028")
+
+    assert json.(~U[2026-01-02 03:04:05Z]) == ~s("2026-01-02T03:04:05Z")
+    assert json.(MapSet.new([1])) == "[1]"
+
+    for term <- [%{"k" => [1.0e-12, -3, "ü<"]}, [%{}, []]] do
+      assert term |> json.() |> :json.decode() == term
+    end
+  end
+end

@@ -1,6 +1,7 @@
 # TrainViz
 
-Live visualization of neural network training in Elixir, in Livebook.
+Live visualization of neural network training in Elixir, in Livebook, and outside it:
+in the terminal and in a report to open in any browser.
 
 Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and widgets only
 **listen**. That way the same visualizer works for a hand-written perceptron, for an
@@ -208,10 +209,19 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   Attribution explains it (adding it to its examples if needed). `link:` names a group
   or turns it off.
 
-### Beyond Axon, and across runs
+### Beyond Axon, across runs, outside Livebook
 
 Guides: [`guides/without_axon.md`](guides/without_axon.md),
-[`guides/record_and_replay.md`](guides/record_and_replay.md).
+[`guides/record_and_replay.md`](guides/record_and_replay.md),
+[`guides/outside_livebook.md`](guides/outside_livebook.md).
+
+* `TrainViz.Terminal.start/1`: a training's progress in the terminal, for scripts and
+  servers: a line per epoch with the metrics, a sparkline of the loss and the time left,
+  a progress bar during the epoch, the problems `TrainViz.Health` finds as they appear.
+* `TrainViz.Report.write/3`: a run as one self-contained HTML file (header, final and
+  best metrics, curves by epoch and by step, and the widgets its events allow: Health,
+  Performance, histograms, gradient flow, the network), opening offline in any browser.
+  `examples/mnist.exs` trains MNIST from a script, with both.
 
 * `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
   notebook; `hyperparams:` records each one's configuration.
@@ -326,6 +336,10 @@ there, several times faster than `Nx.dot` on that backend.
 ```bash
 mix test
 ```
+
+With Chrome or Chromium installed (or `CHROME=path`), `mix test` also opens every widget
+in a headless browser (`test/browser_test.exs`); without it those tests are skipped,
+except on CI.
 
 ```bash
 sh scripts/check_js.sh
