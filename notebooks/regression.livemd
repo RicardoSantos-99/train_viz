@@ -1,0 +1,258 @@
+# Regression: California housing prices
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:req, "~> 0.5"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+When the target is a number, accuracy and confusion matrices do not apply: the
+question is how far the predictions are, for which examples, and whether the errors have
+a shape. This notebook predicts the median house value of California districts from the
+1990 census (Pace and Barry, 1997; the version from Aurélien Géron's book, 20,640
+districts), and looks at the data before training and at the errors during it.
+
+## Data
+
+Each row is a district: its location, the median age of its houses, totals of rooms,
+bedrooms, people and households, the median income (in tens of thousands of dollars)
+and how close it is to the ocean. The target is the median house value, here in
+hundreds of thousands of dollars.
+
+```elixir
+url = "https://raw.githubusercontent.com/ageron/handson-ml2/master/datasets/housing/housing.csv"
+[header | lines] = Req.get!(url).body |> String.split("\n", trim: true)
+
+oceans = ["<1H OCEAN", "INLAND", "ISLAND", "NEAR BAY", "NEAR OCEAN"]
+features = Enum.take(String.split(header, ","), 8) ++ oceans
+
+# 207 districts have no bedroom count: left out.
+rows =
+  for line <- lines, fields = String.split(line, ","), "" not in fields do
+    {numbers, [ocean]} = Enum.split(fields, 9)
+    {value, inputs} = numbers |> Enum.map(&String.to_float/1) |> List.pop_at(8)
+    {inputs ++ Enum.map(oceans, &if(&1 == ocean, do: 1.0, else: 0.0)), value / 100_000}
+  end
+
+:rand.seed(:exsss, {1, 2, 3})
+rows = Enum.shuffle(rows)
+x_all = Nx.tensor(Enum.map(rows, &elem(&1, 0)))
+y_all = Nx.tensor(Enum.map(rows, &elem(&1, 1)))
+
+{x_train, y_train} = {x_all[0..15999], y_all[0..15999]}
+{x_val, y_val} = {x_all[16000..-1//1], y_all[16000..-1//1]}
+{Nx.shape(x_train), Nx.shape(x_val)}
+```
+
+## Before training
+
+`TrainViz.Kino.Data` sees that the target is a number (not a few class indices) and
+adds a **Target** tab: its distribution in train and validation, its statistics, the
+values far from the others, and each feature's correlation with it.
+
+```elixir
+TrainViz.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: features)
+```
+
+Three things stand out:
+
+* **The target is capped**: about 4.7% of the districts are worth exactly 5.00001, the
+  tallest bar of the histogram, at its right edge. The census recorded every value above
+  500,000 dollars as 500,001. For those districts the true value is unknown: higher, by any
+  amount. A model can only learn that they are "at least 5".
+* **Correlations**: the median income goes with the value (Pearson about 0.69), being
+  inland against it (about −0.48); the rest is weak on its own. Nothing near ±1: no
+  feature gives the price away.
+* **Features on very different scales** (total rooms in thousands, the ocean columns 0
+  or 1) and **extreme values** (districts with tens of thousands of people): the
+  features must be standardized before training.
+
+Train and validation have the same distribution of prices (the split is random), which
+the Kolmogorov–Smirnov gap under the histogram confirms.
+
+### What a leak looks like
+
+Suppose the table had an "assessed value" column, filled in by the tax office after each
+sale. It would predict the price almost perfectly, in training and in validation, and
+would not exist for a house not yet sold:
+
+```elixir
+{noise, _key} = Nx.Random.normal(Nx.Random.key(1), 0.0, 0.03, shape: {16000})
+assessed = y_train |> Nx.multiply(Nx.add(1.0, noise)) |> Nx.new_axis(1)
+
+TrainViz.Data.check(Nx.concatenate([x_train, assessed], axis: 1), y_train,
+  features: features ++ ["assessed value"]
+).findings
+|> hd()
+```
+
+The check puts it first, as critical: a feature that follows the target almost exactly
+(correlation above 0.95) is the target in disguise far more often than a gift.
+
+## Training
+
+The features standardized with the training set's mean and standard deviation (the
+validation set uses the same, as a new house would), and a network with two hidden
+layers of 64 units, trained on the squared error.
+
+```elixir
+mean = Nx.mean(x_train, axes: [0])
+sd = x_train |> Nx.standard_deviation(axes: [0]) |> Nx.max(1.0e-6)
+standardize = fn x -> x |> Nx.subtract(mean) |> Nx.divide(sd) end
+
+{xs_train, xs_val} = {standardize.(x_train), standardize.(x_val)}
+
+model =
+  Axon.input("x", shape: {nil, 13})
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dense(1)
+```
+
+Render the widget before training: it predicts the validation set at the end of each
+epoch.
+
+```elixir
+TrainViz.Kino.Regression.new(model, xs_val, y_val,
+  features: features,
+  target: "value",
+  run: "plain"
+)
+```
+
+```elixir
+data = Stream.zip(Nx.to_batched(xs_train, 64), Nx.to_batched(Nx.new_axis(y_train, 1), 64))
+
+model
+|> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
+  seed: 0,
+  log: 0
+)
+|> TrainViz.Axon.attach(
+  run: "plain",
+  model: model,
+  loss: :mean_squared_error,
+  validation: {xs_val, Nx.new_axis(y_val, 1)}
+)
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
+```
+
+## What the errors say
+
+**Metrics**: after 30 epochs R² is about 0.77 (the model explains three quarters of the
+variance of prices between districts) and the RMSE about 0.55: a typical error of 55,000
+dollars, on houses worth 180,000 in the middle.
+
+**Predicted × actual**: the cloud follows the diagonal, and then hits a wall: the column
+of dots at an actual value of 5 are the capped districts, predicted anywhere from 2 to 5.
+They are not all mistakes of the model: their true value is unknown.
+
+**Residuals × prediction**: the cap again, as a straight line of dots rising to zero at
+a prediction of 5 (each is a prediction minus 5). Apart from it, the mean residual
+(orange) stays near zero across the predictions: no bias that grows with the price.
+
+**Residuals × a feature**: pick `median_income`. The orange mean dips at the high
+incomes, where most of the capped districts are; pick `longitude` or `latitude`: the
+errors have a geography, which the model does not see as such (it gets the coordinates
+as two separate numbers).
+
+**Histogram**: centered on zero, narrower than a normal curve in the middle and with a
+longer left tail: the districts the model undervalues, capped ones first.
+
+**Largest errors**: mostly districts at 5.00001 predicted around 2 or 3. Click one: its
+prediction over the epochs, and its inputs.
+
+**Errors that grew**: about 70 of the 1000 districts followed have a mean error over
+the last epochs clearly above the lowest they had earlier. The validation RMSE still falls overall, so this is not
+overfitting yet, but it is where it would start: some districts get worse while the
+average gets better.
+
+Slide the epoch back to the first one and press ▶: the cloud tightens around the
+diagonal, fast at first, then slowly.
+
+## Two changes
+
+Two changes follow from what the check and the widget showed:
+
+* **leave out the capped districts**, whose true value is unknown (in training and in
+  validation);
+* **predict the log of the value**: prices are skewed (many cheap districts, a few
+  expensive ones), and an error of 50,000 dollars is not the same on a house worth
+  100,000 as on one worth 450,000. On a log scale, errors become relative.
+
+The widget is given `inverse: &Nx.exp/1`, so the predictions are turned back into
+values before anything is measured: the metrics and residuals stay in hundreds of
+thousands of dollars, comparable with the first run.
+
+```elixir
+keep = y_all |> Nx.less(5.0) |> Nx.to_flat_list()
+picked = for {1, i} <- Enum.with_index(keep), do: i
+{x_kept, y_kept} = {Nx.take(x_all, Nx.tensor(picked)), Nx.take(y_all, Nx.tensor(picked))}
+n_train = 15200
+
+{x2_train, y2_train} = {standardize.(x_kept[0..(n_train - 1)]), y_kept[0..(n_train - 1)]}
+{x2_val, y2_val} = {standardize.(x_kept[n_train..-1//1]), y_kept[n_train..-1//1]}
+{Nx.shape(x2_train), Nx.shape(x2_val)}
+```
+
+```elixir
+TrainViz.Kino.Regression.new(model, x2_val, Nx.log(y2_val),
+  features: features,
+  target: "value",
+  inverse: &Nx.exp/1,
+  run: "log"
+)
+```
+
+```elixir
+data = Stream.zip(Nx.to_batched(x2_train, 64), Nx.to_batched(Nx.log(Nx.new_axis(y2_train, 1)), 64))
+
+model
+|> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
+  seed: 0,
+  log: 0
+)
+|> TrainViz.Axon.attach(
+  run: "log",
+  model: model,
+  loss: :mean_squared_error,
+  validation: {x2_val, Nx.log(Nx.new_axis(y2_val, 1))}
+)
+|> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
+```
+
+The RMSE falls to about 0.51 (51,000 dollars), and the wall is gone from predicted ×
+actual. R² goes **down**, to about 0.73: not because the model got worse, but because R²
+measures the error against the spread of the target, and leaving out the most expensive
+districts narrowed that spread. Compare RMSEs, then, and even those only in part: the
+validation set changed too (the capped districts, impossible to predict, are gone from
+it). And one training of each says which won this time: to know whether the log helps
+beyond the luck of the initial weights, train both over several seeds
+(`notebooks/seeds.livemd`).
+
+## Without a notebook
+
+`TrainViz.Regression.track/4` follows the same during a training run from a script, and
+`TrainViz.Regression.result/1` returns the metrics per epoch, every example's
+prediction history, and the lists:
+
+<!-- livebook:{"force_markdown":true} -->
+
+```elixir
+tracker = TrainViz.Regression.track(model, xs_val, y_val)
+# ... train ...
+result = TrainViz.Regression.result(tracker)
+List.last(result.metrics)   # %{r2: ..., rmse: ..., mae: ..., bias: ..., max_error: ...}
+result.worst                # rows of x_val, largest error first
+```

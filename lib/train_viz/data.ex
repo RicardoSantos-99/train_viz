@@ -23,7 +23,14 @@ defmodule TrainViz.Data do
       between train and test;
     * **outliers**: the rows furthest from the others (for tables, the largest |z| of
       their values; for images, the distance to the mean image of their class);
-    * **images**: the mean image per class, and pixels outside 0–1.
+    * **images**: the mean image per class, and pixels outside 0–1;
+    * **a numeric target** (regression: `y` holds numbers that are not a few class
+      indices, or `task: :regression`): its distribution in train and test (statistics,
+      histogram, the largest gap between the two: Kolmogorov–Smirnov), values far from
+      the others (robust z above 3.5, from the median and the median absolute
+      deviation), many rows at exactly the largest (or smallest) value (a capped
+      target), a long tail, and each feature's correlation with it (Pearson and
+      Spearman): one near ±1 gives the target away.
 
   Rows are compared byte for byte: a duplicate is an exact copy.
 
@@ -32,6 +39,9 @@ defmodule TrainViz.Data do
     * `:test` — `{x_test, y_test}` or `x_test`, for the leakage, drift and test balance;
     * `:features` (or `:inputs`) — names for the features of tabular data;
     * `:classes` — names for the classes;
+    * `:task` — `:classification` or `:regression`, when the guess from `y` is wrong (a
+      target with few integer values, such as a rating from 1 to 5, looks like
+      classes);
     * `:image` — the layout of images (see `TrainViz.Image`), `false` for tables;
       guessed from the shape by default;
     * `:samples` — how many rows the statistics, histograms, outliers and mean images
@@ -54,7 +64,7 @@ defmodule TrainViz.Data do
 
     TrainViz.Args.options!(
       opts,
-      [:test, :features, :inputs, :classes, :image, :samples, :sample],
+      [:test, :features, :inputs, :classes, :image, :samples, :sample, :task],
       "TrainViz.Data.check/3"
     )
 
@@ -84,9 +94,19 @@ defmodule TrainViz.Data do
     if test,
       do: TrainViz.Args.same_rows!(elem(test, 0), elem(test, 1), {"the test x", "the test y"})
 
+    task = Keyword.get(opts, :task, :auto)
+
+    unless task in [:auto, :classification, :regression],
+      do:
+        raise(
+          ArgumentError,
+          "task must be :auto, :classification or :regression, got: #{inspect(task)}"
+        )
+
     opts =
       opts
       |> Keyword.put(:test, test)
+      |> Keyword.put(:task, task)
       |> Keyword.put(:features, opts[:features] || opts[:inputs])
       |> Keyword.put(:samples, Keyword.get(opts, :samples, opts[:sample]))
 
@@ -115,8 +135,8 @@ defmodule TrainViz.Data do
     if raw_test && Nx.axis_size(raw_test, 1) != width,
       do: raise(ArgumentError, "x and the test set have rows of different sizes")
 
-    labels = labels(y)
-    test_labels = labels(y_test)
+    {labels, targets} = labels_or_targets(y, opts[:task])
+    {test_labels, test_targets} = labels_or_targets(y_test, opts[:task])
     names = feature_names(opts[:features], width, image)
 
     # Statistics come from a sample of the rows; counts of NaN, duplicates and leakage
@@ -150,7 +170,8 @@ defmodule TrainViz.Data do
       leakage: raw_test && leakage(rows, rows(raw_test)),
       drift: test_stats && drift(stats, test_stats, names, image),
       outliers: outliers(flat, stats, sample_labels || labels, image, picked),
-      means: image && class_means(flat, sample_labels || labels)
+      means: image && class_means(flat, sample_labels || labels),
+      target: targets && target(targets, test_targets, flat, picked, names, image)
     }
 
     Map.put(report, :findings, findings(report))
@@ -184,6 +205,227 @@ defmodule TrainViz.Data do
         test: test && Map.get(test, c, 0)
       }
     end
+  end
+
+  defp labels_or_targets(nil, _task), do: {nil, nil}
+
+  defp labels_or_targets(y, :regression), do: {nil, target_values(y)}
+
+  defp labels_or_targets(y, task) do
+    case {Embeddings.labels(y), task} do
+      {{:classes, labels}, _} -> {labels, nil}
+      {_, :classification} -> {labels(y), nil}
+      {{:values, _}, :auto} -> {nil, target_values(y)}
+    end
+  end
+
+  defp target_values(y) do
+    n = Nx.axis_size(y, 0)
+
+    case Nx.reshape(y, {n, :auto}) |> Nx.shape() do
+      {_, 1} ->
+        y |> Nx.as_type(:f32) |> Nx.to_flat_list() |> Enum.map(&number/1)
+
+      {_, k} ->
+        raise ArgumentError,
+              "a regression target must have one value per row, got #{k} per row"
+    end
+  end
+
+  ## A numeric target
+
+  @target_bins 30
+  @robust_z 3.5
+  @leak 0.95
+
+  defp target(values, test_values, flat, picked, names, image) do
+    finite = Enum.filter(values, &is_number/1)
+    test_finite = test_values && Enum.filter(test_values, &is_number/1)
+    all = finite ++ (test_finite || [])
+    {lo, hi} = if all == [], do: {0.0, 1.0}, else: Enum.min_max(all)
+
+    %{
+      train: target_stats(finite),
+      test: test_finite && target_stats(test_finite),
+      missing: length(values) - length(finite),
+      histogram: %{
+        lo: lo,
+        hi: hi,
+        train: counts(finite, lo, hi),
+        test: test_finite && counts(test_finite, lo, hi)
+      },
+      ks: test_finite && finite != [] && test_finite != [] && ks(finite, test_finite),
+      outliers: target_outliers(values),
+      capped: capped(finite),
+      correlations: if(image == nil, do: correlations(flat, values, picked, names), else: [])
+    }
+  end
+
+  defp target_stats([]), do: nil
+
+  defp target_stats(values) do
+    sorted = Enum.sort(values)
+    n = length(sorted)
+    mean = Enum.sum(sorted) / n
+    std = :math.sqrt(Enum.sum(Enum.map(sorted, &((&1 - mean) ** 2))) / n)
+
+    %{
+      n: n,
+      mean: mean,
+      std: std,
+      min: hd(sorted),
+      q1: quantile(sorted, 0.25),
+      median: quantile(sorted, 0.5),
+      q3: quantile(sorted, 0.75),
+      max: List.last(sorted),
+      skew:
+        if(std > 0,
+          do: Enum.sum(Enum.map(sorted, &((&1 - mean) ** 3))) / n / std ** 3,
+          else: 0.0
+        )
+    }
+  end
+
+  defp quantile(sorted, q) do
+    pos = q * (length(sorted) - 1)
+    i = floor(pos)
+    a = Enum.at(sorted, i)
+    b = Enum.at(sorted, min(i + 1, length(sorted) - 1))
+    a + (b - a) * (pos - i)
+  end
+
+  defp counts(values, lo, hi) do
+    span = if hi > lo, do: hi - lo, else: 1.0
+    zero = List.duplicate(0, @target_bins)
+
+    values
+    |> Enum.reduce(zero |> List.to_tuple(), fn v, acc ->
+      b = min(@target_bins - 1, trunc((v - lo) / span * @target_bins))
+      put_elem(acc, b, elem(acc, b) + 1)
+    end)
+    |> Tuple.to_list()
+  end
+
+  # The largest gap between the two empirical distributions (Kolmogorov–Smirnov).
+  defp ks(a, b) do
+    a = Enum.sort(a)
+    b = Enum.sort(b)
+    ks(a, b, length(a), length(b), 0, 0, 0.0)
+  end
+
+  defp ks([], _, _, _, _, _, d), do: d
+  defp ks(_, [], _, _, _, _, d), do: d
+
+  defp ks([x | xs] = a, [y | ys] = b, na, nb, i, j, d) do
+    cond do
+      x < y -> step(xs, b, na, nb, i + 1, j, d)
+      y < x -> step(a, ys, na, nb, i, j + 1, d)
+      true -> step(xs, ys, na, nb, i + 1, j + 1, d)
+    end
+  end
+
+  defp step(a, b, na, nb, i, j, d), do: ks(a, b, na, nb, i, j, max(d, abs(i / na - j / nb)))
+
+  # Far from the median, in median absolute deviations (scaled to a standard deviation).
+  defp target_outliers(values) do
+    finite = values |> Enum.with_index() |> Enum.filter(&is_number(elem(&1, 0)))
+    sorted = finite |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+
+    if length(sorted) < 10 do
+      %{count: 0, rows: []}
+    else
+      median = quantile(sorted, 0.5)
+      mad = sorted |> Enum.map(&abs(&1 - median)) |> Enum.sort() |> quantile(0.5)
+
+      if mad == 0 do
+        %{count: 0, rows: []}
+      else
+        far =
+          for {v, row} <- finite,
+              z = 0.6745 * (v - median) / mad,
+              abs(z) > @robust_z,
+              do: %{row: row, value: v, z: Float.round(z, 1)}
+
+        %{count: length(far), rows: far |> Enum.sort_by(&(-abs(&1.z))) |> Enum.take(10)}
+      end
+    end
+  end
+
+  # Many rows at exactly the largest (or smallest) value, in a target with many values.
+  defp capped(values) do
+    n = length(values)
+    frequencies = Enum.frequencies(values)
+
+    if n < 50 or map_size(frequencies) < 20 do
+      nil
+    else
+      {lo, hi} = Enum.min_max(values)
+
+      [{:max, hi}, {:min, lo}]
+      |> Enum.map(fn {side, v} -> %{side: side, value: v, rows: frequencies[v]} end)
+      |> Enum.filter(&(&1.rows >= 5 and &1.rows / n >= 0.005))
+      |> Enum.max_by(& &1.rows, fn -> nil end)
+      |> case do
+        nil -> nil
+        c -> Map.put(c, :share, c.rows / n)
+      end
+    end
+  end
+
+  # Each feature's correlation with the target, on the sampled rows: Pearson, and
+  # Spearman (Pearson on the ranks: any monotonic relation).
+  defp correlations(flat, values, picked, names) do
+    y = if picked, do: Enum.map(picked, &Enum.at(values, &1)), else: values
+
+    keep =
+      y |> Enum.with_index() |> Enum.filter(&is_number(elem(&1, 0))) |> Enum.map(&elem(&1, 1))
+
+    if length(keep) < 10 do
+      []
+    else
+      x = Nx.take(flat, Nx.tensor(keep))
+      y = Nx.tensor(Enum.map(keep, &Enum.at(y, &1)), type: :f32)
+
+      ok =
+        x
+        |> Nx.is_nan()
+        |> Nx.logical_or(Nx.is_infinity(x))
+        |> Nx.any(axes: [0])
+        |> Nx.to_flat_list()
+
+      pearson = x |> pearson(y) |> Nx.to_flat_list()
+      spearman = x |> ranks() |> pearson(ranks(y)) |> Nx.to_flat_list()
+
+      [names, pearson, spearman, ok]
+      |> Enum.zip_with(fn [name, p, s, bad] ->
+        %{name: name, pearson: corr(p, bad), spearman: corr(s, bad)}
+      end)
+      |> Enum.with_index(fn c, i -> Map.put(c, :index, i) end)
+      |> Enum.sort_by(&(-max(abs(&1.pearson || 0), abs(&1.spearman || 0))))
+    end
+  end
+
+  defp corr(v, 0) when is_float(v), do: Float.round(v, 3)
+  defp corr(_, _), do: nil
+
+  # Columns of x against y; a constant column gives NaN.
+  defp pearson(x, y) do
+    x = Nx.subtract(x, Nx.mean(x, axes: [0]))
+    y = Nx.subtract(y, Nx.mean(y))
+    num = Nx.dot(Nx.transpose(x), y)
+
+    den =
+      Nx.multiply(
+        Nx.sqrt(Nx.sum(Nx.multiply(x, x), axes: [0])),
+        Nx.sqrt(Nx.sum(Nx.multiply(y, y)))
+      )
+
+    Nx.divide(num, den)
+  end
+
+  # Ranks along the first axis (ties broken by position).
+  defp ranks(t) do
+    t |> Nx.argsort(axis: 0) |> Nx.argsort(axis: 0) |> Nx.as_type(:f32)
   end
 
   ## Features
@@ -548,6 +790,7 @@ defmodule TrainViz.Data do
   defp findings(r) do
     [
       &leakage_findings/1,
+      &target_leak_findings/1,
       &bad_findings/1,
       &conflict_findings/1,
       &class_findings/1,
@@ -556,7 +799,11 @@ defmodule TrainViz.Data do
       &far_findings/1,
       &scale_findings/1,
       &constant_findings/1,
-      &pixel_findings/1
+      &pixel_findings/1,
+      &target_capped_findings/1,
+      &target_outlier_findings/1,
+      &target_shift_findings/1,
+      &target_skew_findings/1
     ]
     |> Enum.flat_map(& &1.(r))
     |> Enum.sort_by(&level_order(&1.level))
@@ -807,6 +1054,88 @@ defmodule TrainViz.Data do
   end
 
   defp pixel_findings(_), do: []
+
+  defp target_leak_findings(%{target: %{correlations: [_ | _] = cs}}) do
+    leaks =
+      Enum.filter(cs, &(abs(&1.pearson || 0) >= @leak or abs(&1.spearman || 0) >= @leak))
+
+    if leaks == [] do
+      []
+    else
+      [
+        finding(
+          "target_leak",
+          "critical",
+          "Features that give the target away",
+          Enum.map_join(Enum.take(leaks, 5), ", ", fn c ->
+            "#{c.name} (Pearson #{c.pearson}, Spearman #{c.spearman})"
+          end) <> " follow the target almost exactly.",
+          "A feature computed from the target, or measured after it, will not be there when predicting, and the test score will lie. Check how it was made; drop it if it is the target in disguise."
+        )
+      ]
+    end
+  end
+
+  defp target_leak_findings(_), do: []
+
+  defp target_capped_findings(%{target: %{capped: %{} = c}}) do
+    [
+      finding(
+        "target_capped",
+        "warning",
+        "The target is capped",
+        "#{c.rows} rows (#{pct(c.rows, round(c.rows / c.share))}) have exactly the #{if c.side == :max, do: "largest", else: "smallest"} value, #{fmt(c.value)}.",
+        "Values beyond a limit were cut to it: the model cannot learn past it, and those rows will carry large errors. Drop them, or keep in mind that their true value is unknown."
+      )
+    ]
+  end
+
+  defp target_capped_findings(_), do: []
+
+  defp target_outlier_findings(%{target: %{outliers: %{count: k, rows: [top | _]}, train: t}})
+       when k > 0 do
+    [
+      finding(
+        "target_outliers",
+        "warning",
+        "Target values far from the others",
+        "#{k} rows (#{pct(k, t.n)}) have a target more than #{@robust_z} robust standard deviations from the median (row #{top.row}: #{fmt(top.value)}).",
+        "A squared loss weighs them heavily. Check them for typos or unit errors; a log of the target or a robust loss (Huber) tames a genuine long tail."
+      )
+    ]
+  end
+
+  defp target_outlier_findings(_), do: []
+
+  defp target_shift_findings(%{target: %{ks: ks, train: t, test: u}})
+       when is_float(ks) and ks > 0.1 do
+    [
+      finding(
+        "target_shift",
+        "warning",
+        "The target differs between train and test",
+        "Mean #{fmt(t.mean)} in train, #{fmt(u.mean)} in test; the largest gap between their distributions is #{round(ks * 100)}% of the rows (Kolmogorov–Smirnov).",
+        "The test set does not measure what the model was trained on: check how it was split (by time, by place?)."
+      )
+    ]
+  end
+
+  defp target_shift_findings(_), do: []
+
+  defp target_skew_findings(%{target: %{train: %{skew: skew, min: min}}})
+       when skew > 1.5 and min > 0 do
+    [
+      finding(
+        "target_skew",
+        "info",
+        "The target has a long tail",
+        "Its skewness is #{Float.round(skew, 1)}: a few large values, many small ones.",
+        "Predicting its log often trains better and spreads the error evenly; give TrainViz.Kino.Regression `inverse: &Nx.exp/1` to see the errors in the target's own units."
+      )
+    ]
+  end
+
+  defp target_skew_findings(_), do: []
 
   defp names_text(features) do
     names = Enum.map(features, & &1.name)

@@ -77,7 +77,21 @@ defmodule TrainViz.BrowserTest do
     {raw, _} = Nx.Random.uniform(Nx.Random.key(0), shape: {2, 2, 5, 5})
     attention = Nx.divide(raw, Nx.sum(raw, axes: [-1], keep_axes: true))
 
+    # A regression: a number from the same points.
+    reg_y = x |> Nx.dot(Nx.tensor([1.5, -0.5])) |> Nx.add(Nx.sin(Nx.multiply(x[[.., 0]], 6)))
+
+    reg_model =
+      Axon.input("x", shape: {nil, 2}) |> Axon.dense(8, activation: :tanh) |> Axon.dense(1)
+
     others = [
+      regression:
+        K.Regression.new(reg_model, x, reg_y,
+          features: ["a", "b"],
+          target: "price",
+          id: id.(:regression),
+          run: "r"
+        ),
+      data_regression: K.Data.new(x, reg_y, test: {x[0..29], reg_y[0..29]}),
       conv:
         K.Conv.new(conv_model, conv_x,
           y: conv_y,
@@ -127,6 +141,20 @@ defmodule TrainViz.BrowserTest do
     conv_state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
     TrainViz.emit(%{}, %{type: :start, run: "c", epoch: 0, params: conv_state.data})
     TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, run: "c", epoch: 0, params: conv_state.data})
+
+    reg_model
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.05),
+      log: 0
+    )
+    |> TrainViz.Axon.attach(run: "r")
+    |> Axon.Loop.run(
+      Stream.zip(
+        Nx.to_batched(x, 20, leftover: :discard),
+        Nx.to_batched(Nx.new_axis(reg_y, 1), 20, leftover: :discard)
+      ),
+      Axon.ModelState.empty(),
+      epochs: 3
+    )
 
     TrainViz.Search.run(
       %{lr: {:log, 1.0e-3, 1.0}, act: [:relu, :tanh]},
@@ -190,7 +218,7 @@ defmodule TrainViz.BrowserTest do
     end
 
     # The widgets that follow a training did receive its events.
-    for kind <- Keyword.keys(training) -- [:samples] do
+    for kind <- (Keyword.keys(training) -- [:samples]) ++ [:regression, :seeds] do
       assert result["widgets"]["#{kind}-live"]["events"] > 0, "#{kind} got no events"
     end
   end

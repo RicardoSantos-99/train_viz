@@ -10,8 +10,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     The check runs in the background: the widget says so until it is done.
 
+    With a numeric target (regression), a Target tab: its distribution in train and
+    test, its statistics, the rows far from the others, a cap, and each feature's
+    correlation with it.
+
     Options: those of `TrainViz.Data.check/3` (`:test`, `:features`, `:classes`,
-    `:image`, `:sample`).
+    `:image`, `:sample`, `:task`).
     """
 
     use Kino.JS
@@ -96,6 +100,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         duplicates: r.duplicates,
         leakage: r.leakage,
         outliers: r.outliers,
+        target: r.target,
         means: means(r),
         train: rows_view(x, y, Enum.uniq(train_rows), r.image, names),
         test: x_test && rows_view(x_test, y_test, Enum.uniq(test_rows), r.image, names)

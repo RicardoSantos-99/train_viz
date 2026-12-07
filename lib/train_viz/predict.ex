@@ -114,7 +114,8 @@ defmodule TrainViz.Predict do
       else: params
   end
 
-  defp batched(x, fun) do
+  @doc false
+  def batched(x, fun) do
     n = Nx.axis_size(x, 0)
 
     if n <= @batch do

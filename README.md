@@ -68,7 +68,9 @@ Guide: [`guides/before_training.md`](guides/before_training.md).
   balance in train and test, per-feature statistics and histograms, NaN, constant
   features, scales, outliers, duplicates (and those whose labels disagree), test rows
   copied from training, train/test drift; for images, the pixel range and the mean image
-  of each class. What deserves attention comes first, with what to do about it.
+  of each class; for a numeric target, its distribution in train and test, far values,
+  a cap, a long tail and the features that give it away. What deserves attention comes
+  first, with what to do about it.
 
 ### Is it learning?
 
@@ -183,8 +185,14 @@ Guide: [`guides/how_is_it_learning.md`](guides/how_is_it_learning.md).
 
 Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.md),
 [`guides/why_this_prediction.md`](guides/why_this_prediction.md),
-[`guides/convolutions.md`](guides/convolutions.md).
+[`guides/convolutions.md`](guides/convolutions.md),
+[`guides/when_the_target_is_a_number.md`](guides/when_the_target_is_a_number.md).
 
+* `TrainViz.Kino.Regression` and `TrainViz.Regression`: when the target is a number.
+  Predicted × actual, residuals against the prediction and against any feature (with
+  their mean in bins), their histogram, R², RMSE, MAE and bias, by epoch with a slider;
+  the largest errors and the examples whose error grew; `inverse:` to measure a log or
+  standardized target in its own units.
 * `TrainViz.Kino.Examples` and `TrainViz.Examples`: the training examples the network
   finds hard. Each one is followed epoch by epoch and sorted: probably mislabeled (area
   under the margin), never learned, forgotten, unstable (forgetting events), easy,
@@ -318,6 +326,9 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   ReLUs.
 * `notebooks/attention.livemd` (*EXLA*): a two-layer transformer written with Axon learning to
   reverse a sequence of digits, and the anti-diagonal its attention draws.
+* `notebooks/regression.livemd` (*EXLA*): California housing prices: a target capped at
+  500,000 dollars, a leak made on purpose, the errors and their geography, and a second
+  training on the log of the price.
 
 ### Beyond Axon
 

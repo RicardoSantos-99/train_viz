@@ -155,3 +155,65 @@ defmodule TrainViz.DataTest do
     end
   end
 end
+
+defmodule TrainViz.DataTargetTest do
+  use ExUnit.Case, async: true
+
+  alias TrainViz.Data
+
+  # A price from size and age; a cap at 5; a few typos; a leaky column.
+  defp data(n, seed) do
+    {x, _} = Nx.Random.uniform(Nx.Random.key(seed), 0.0, 1.0, shape: {n, 2})
+    {noise, _} = Nx.Random.normal(Nx.Random.key(seed + 1), 0.0, 0.1, shape: {n})
+    y = x |> Nx.dot(Nx.tensor([4.0, -1.0])) |> Nx.add(2.0) |> Nx.add(noise) |> Nx.min(5.0)
+    {x, y}
+  end
+
+  test "a numeric target: distribution, cap, far values, leakage, shift" do
+    {x, y} = data(600, 1)
+    y = y |> Nx.put_slice([0], Nx.tensor([-40.0, -30.0]))
+    leak = y |> Nx.multiply(1.01) |> Nx.new_axis(1)
+    x = Nx.concatenate([x, leak], axis: 1)
+    {xt, yt} = data(200, 7)
+    yt = Nx.add(yt, 1.0)
+    xt = Nx.concatenate([xt, Nx.new_axis(yt, 1)], axis: 1)
+
+    r = Data.check(x, y, test: {xt, yt}, features: ["size", "age", "assessed"])
+    assert r.classes == nil
+    t = r.target
+    assert t.train.n == 600 and t.test.n == 200
+    assert t.train.median > 2 and t.test.mean > t.train.mean
+    assert length(t.histogram.train) == 30 and Enum.sum(t.histogram.test) == 200
+    assert t.ks > 0.1
+    assert t.capped.side == :max and t.capped.value == 5.0 and t.capped.rows >= 5
+    assert t.outliers.count >= 2
+    assert Enum.map(Enum.take(t.outliers.rows, 2), & &1.row) |> Enum.sort() == [0, 1]
+    assert [%{name: "assessed", spearman: s} | _] = t.correlations
+    assert s > 0.95
+    size = Enum.find(t.correlations, &(&1.name == "size"))
+    # Two typos pull Pearson down; ranks do not care.
+    assert size.spearman > 0.8 and size.spearman > size.pearson
+
+    ids = Enum.map(r.findings, & &1.id)
+
+    for id <- ~w(target_leak target_capped target_outliers target_shift),
+        do: assert(id in ids, "#{id} missing from #{inspect(ids)}")
+
+    assert hd(r.findings).id in ["target_leak", "leakage"]
+  end
+
+  test "the task decides when the target looks like classes" do
+    x = Nx.iota({100, 2}, type: :f32)
+    ratings = Nx.remainder(Nx.iota({100}), 5) |> Nx.add(1)
+
+    assert Data.check(x, ratings).target == nil
+    r = Data.check(x, ratings, task: :regression)
+    assert r.classes == nil and r.target.train.min == 1.0 and r.target.train.max == 5.0
+
+    assert_raise ArgumentError, ~r/one value per row/, fn ->
+      Data.check(x, Nx.iota({100, 2}, type: :f32), task: :regression)
+    end
+
+    assert_raise ArgumentError, ~r/task must be/, fn -> Data.check(x, ratings, task: :ranking) end
+  end
+end

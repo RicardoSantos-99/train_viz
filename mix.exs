@@ -29,7 +29,8 @@ defmodule TrainViz.MixProject do
 
   @guides ~w(getting_started before_training is_it_learning generalizing something_broken
              is_it_fast_enough learning_rate_and_optimizers how_is_it_learning hyperparameters
-             is_the_difference_real what_is_it_getting_wrong convolutions why_this_prediction
+             is_the_difference_real what_is_it_getting_wrong when_the_target_is_a_number
+             convolutions why_this_prediction
              record_and_replay outside_livebook without_axon)
 
   defp docs do
@@ -55,6 +56,7 @@ defmodule TrainViz.MixProject do
           TrainViz.Manifold,
           TrainViz.Performance,
           TrainViz.Race,
+          TrainViz.Regression,
           TrainViz.Search,
           TrainViz.Seeds,
           TrainViz.Sharpness
