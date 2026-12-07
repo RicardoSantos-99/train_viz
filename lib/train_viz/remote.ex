@@ -42,8 +42,10 @@ defmodule TrainViz.Remote do
   `TrainViz.Control.request/2`, which the buttons of `TrainViz.Kino.Progress` and the
   automatic stop of `TrainViz.Kino.Health` call, reaches the followed trainings: through
   the node, or through `<path>.control`, a file next to the recording that the recorder
-  over there reads every half second (`TrainViz.Recorder`). A run renamed with `:as` is
-  controlled by its new name here.
+  over there reads every half second (`TrainViz.Recorder`). Only the runs a follower has
+  brought here are controlled through it: pausing a run of this node does not pause one
+  with the same name over there. A run renamed with `:as` is controlled by its new name
+  here.
 
   ## What crosses the network
 
@@ -145,11 +147,19 @@ defmodule TrainViz.Remote do
   end
 
   @doc """
-  Where a follower stands: `%{source, connected, events, runs}`: what it follows, whether
-  the node answers (always `true` for a file), how many events it has emitted here, and
-  the names of the runs seen (as named here).
+  Where a follower (its pid or its `:id`) stands: `%{source, connected, events, runs}`:
+  what it follows, whether the node answers (always `true` for a file), how many events
+  it has emitted here, and the names of the runs seen (as named here). `nil` for an id
+  that follows nothing.
   """
-  def status(pid), do: GenServer.call(pid, :status)
+  def status(pid) when is_pid(pid), do: GenServer.call(pid, :status)
+
+  def status(id) do
+    case Map.get(sources(), id) do
+      nil -> nil
+      pid -> status(pid)
+    end
+  end
 
   @doc false
   # From TrainViz.Control.request/2: every follower decides whether the run is its own.
@@ -280,8 +290,16 @@ defmodule TrainViz.Remote do
     {:noreply, state}
   end
 
-  def handle_info({:train_viz_remote, forwarder, events, offset}, %{forwarder: forwarder} = state) do
-    {:noreply, emit(%{state | offset: offset || state.offset}, events)}
+  # `resume`: for a recording, where the forwarder has read to and the start of the
+  # session it reads (a new forwarder, after a dropped connection, goes on from there).
+  def handle_info({:train_viz_remote, forwarder, events, resume}, %{forwarder: forwarder} = state) do
+    state =
+      case resume do
+        {offset, started} -> %{state | offset: offset, started: started}
+        nil -> state
+      end
+
+    {:noreply, emit(state, events)}
   end
 
   def handle_info({:DOWN, _ref, :process, forwarder, reason}, %{forwarder: forwarder} = state) do
@@ -344,6 +362,7 @@ defmodule TrainViz.Remote do
       params: state.params,
       recording: path,
       offset: state.offset,
+      started: state.started,
       from: state.from,
       poll: state.poll
     ]
@@ -373,8 +392,11 @@ defmodule TrainViz.Remote do
   defp local_name(%{as: nil}, run), do: run
   defp local_name(%{as: as}, _run), do: as
 
-  # The runs over there that a request for `run` (as named here) is for.
-  defp targets(%{as: nil, run: nil}, run), do: [run]
+  # The runs over there that a request for `run` (as named here) is for: only runs this
+  # follower has brought here (or the one it was told to follow), so a request for a run
+  # of this node does not reach the other one.
+  defp targets(%{as: nil, run: nil} = state, run),
+    do: state.seen |> Enum.filter(&same_run?(&1, run)) |> Enum.take(1)
 
   defp targets(%{as: nil, run: filter}, run),
     do: if(same_run?(run, filter), do: [filter], else: [])
@@ -383,7 +405,6 @@ defmodule TrainViz.Remote do
     cond do
       not same_run?(run, as) -> []
       state.run != nil -> [state.run]
-      MapSet.size(state.seen) == 0 -> [nil]
       true -> MapSet.to_list(state.seen)
     end
   end
@@ -451,7 +472,7 @@ defmodule TrainViz.Remote do
         path = Path.expand(path)
         offset = opts[:offset] || start_offset(path, opts[:from])
         send(caller, {:ready, self()})
-        recorded(receiver, ref, path, offset, opts)
+        recorded(receiver, ref, path, offset, opts, opts[:started])
     end
   end
 
@@ -478,14 +499,14 @@ defmodule TrainViz.Remote do
     end
   end
 
-  defp recorded(receiver, ref, path, offset, opts, started \\ nil) do
+  defp recorded(receiver, ref, path, offset, opts, started) do
     {frames, offset} = TrainViz.Recorder.read_frames(path, restart(path, offset), @batch)
     {events, started} = events(frames, started)
     events = events |> Enum.filter(&wanted?(opts[:run], &1)) |> Enum.map(&keep(&1, opts[:params]))
 
     # The offset goes along even without events: a reconnection resumes from it.
     if events != [] or frames != [],
-      do: send(receiver, {:train_viz_remote, self(), events, offset})
+      do: send(receiver, {:train_viz_remote, self(), events, {offset, started}})
 
     wait = if length(frames) == @batch, do: 0, else: opts[:poll] || @poll
 

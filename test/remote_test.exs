@@ -132,6 +132,34 @@ defmodule TrainViz.RemoteTest do
     Remote.stop(tail)
   end
 
+  test "requests reach only the runs followed; a bad request is passed over", %{dir: dir} do
+    path = Path.join(dir, "only.tvr")
+    control = path <> ".control"
+    rec = TrainViz.record(path, run: "far", until: :stop, git: false)
+    tail = Remote.tail(path, poll: 30, id: :only)
+    TrainViz.emit(%{}, %{type: :start, run: "far"})
+    assert_receive {:got, _, %{type: :start, run: "far"}}, 2000
+
+    # A run of this node, never seen in the file: nothing is written for it.
+    Control.request("near", :pause)
+    assert {[], _} = Recorder.read_frames(control, 0)
+
+    # A frame the recorder cannot read, then a good request: the good one still applies.
+    File.write!(control, [<<2::32>>, <<131, 255>>], [:append])
+    Control.reset("far")
+    Control.request("far", :pause)
+    wait_until(fn -> Control.status("far") == :pause end)
+    assert {[_, _], _} = Recorder.read_frames(control, 0)
+
+    assert %{runs: ["far"]} = Remote.status(:only)
+    assert Remote.status(:nothing) == nil
+
+    Remote.stop(:only)
+    refute Process.alive?(tail)
+    Recorder.stop(rec)
+    Enum.each(["far", "near"], &Control.reset/1)
+  end
+
   test "a backlog read at once keeps the training's pace in Progress", %{dir: dir} do
     path = Path.join(dir, "paced.tvr")
     rec = TrainViz.record(path, run: "paced", until: :stop, git: false)
@@ -233,6 +261,16 @@ defmodule TrainViz.RemoteTest do
       assert_receive {:got, _, %{type: :start, run: "big (gpu)"}}, 2000
       assert_receive {:got, %{"loss" => 2.0}, %{params_count: 7} = meta}, 2000
       refute Map.has_key?(meta, :params)
+
+      # The forwarder dies: the next one goes on from the offset, and the events still
+      # carry when they were recorded.
+      %{forwarder: forwarder} = :sys.get_state(follower)
+      Process.exit(forwarder, :kill)
+      wait_until(fn -> Remote.status(follower).connected end, 100)
+      :erpc.call(node, TrainViz, :emit, [%{"loss" => 1.5}, epoch("big", 1)])
+      assert_receive {:got, %{"loss" => 1.5}, %{emitted_at: at}}, 4000
+      assert abs(System.os_time(:millisecond) - at) < 60_000
+      refute_receive {:got, %{"loss" => 2.0}, _}, 200
 
       Control.request("big (gpu)", :stop)
       wait_until(fn -> :erpc.call(node, Control, :status, ["big"]) == :stop end)

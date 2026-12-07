@@ -455,26 +455,26 @@ defmodule TrainViz.Recorder do
   @impl true
   def handle_info(:control, state) do
     {frames, offset} = read_frames(state.control, state.control_offset)
-
-    for data <- frames do
-      case :erlang.binary_to_term(data, [:safe]) do
-        {:train_viz_control, run, action} when action in [:pause, :resume, :stop] ->
-          TrainViz.Control.apply_request(run, action)
-
-        _ ->
-          :ok
-      end
-    end
-
+    Enum.each(frames, &apply_control/1)
     Process.send_after(self(), :control, @control_poll)
     {:noreply, %{state | control_offset: offset}}
-  rescue
-    ArgumentError ->
-      Process.send_after(self(), :control, @control_poll)
-      {:noreply, state}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
+
+  # One request; a frame that does not decode (a run named by an atom this node has
+  # never seen, so not one of its runs) is passed over, not read again forever.
+  defp apply_control(data) do
+    case :erlang.binary_to_term(data, [:safe]) do
+      {:train_viz_control, run, action} when action in [:pause, :resume, :stop] ->
+        TrainViz.Control.apply_request(run, action)
+
+      _ ->
+        :ok
+    end
+  rescue
+    ArgumentError -> :ok
+  end
 
   defp call(pid, msg) do
     GenServer.call(pid, msg, :infinity)

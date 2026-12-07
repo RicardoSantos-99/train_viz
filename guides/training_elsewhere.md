@@ -59,6 +59,9 @@ a recording, it is written to `<path>.control`, next to the recording; the recor
 the GPU box reads that file every half second and applies it. The training sees it at
 its next step, as if the button had been pressed over there.
 
+A request goes only to the runs a follower has brought here: pausing a training of the
+notebook's own node does not pause one with the same name on the GPU box.
+
 ## Two machines, or a run with the same name as one here
 
 `:as` renames a followed run here, and the requests for the new name go to the original:
