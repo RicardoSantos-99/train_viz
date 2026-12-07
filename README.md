@@ -130,7 +130,8 @@ Guide: [`guides/is_it_fast_enough.md`](guides/is_it_fast_enough.md).
 ### Which learning rate, optimizer, hyperparameters?
 
 Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_optimizers.md),
-[`guides/hyperparameters.md`](guides/hyperparameters.md).
+[`guides/hyperparameters.md`](guides/hyperparameters.md),
+[`guides/is_the_difference_real.md`](guides/is_the_difference_real.md).
 
 * `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
@@ -148,6 +149,14 @@ Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_opti
   widget draws each trial as it runs, colored by rank: in 3D (one hyperparameter per
   axis), as parallel coordinates or as one slice per hyperparameter, with the trials
   table, a rough importance of each hyperparameter, and each trial's curve on click.
+* `TrainViz.Seeds.run/3` and `TrainViz.Kino.Seeds`: is the difference real, or luck of
+  the seed? Each configuration trained over several seeds (in parallel; with the same
+  seed, the same initial weights and batches, so the comparison is seed by seed). A
+  plain verdict ("adam 0.04 is better than sgd in 20 of 20 seeds, by 0.131 to 0.185 of
+  validation_loss", or "within the seeds' noise"), with bootstrap intervals, the sign
+  test, divergences and time per run. The widget draws the curves as a mean with a
+  band, the final values as distributions and each seed's gain; a seed clicked is
+  picked out everywhere. `TrainViz.Seeds.from_runs/2` compares recorded runs.
 
 ### How is it learning?
 
@@ -289,6 +298,9 @@ download MNIST through `scidata`); the others run on Nx's default backend.
 * `notebooks/hyperparameter_search.livemd`: 30 trials of learning rate, width and
   weight decay on the spirals, half of them stopped early; the good region in 3D, and the
   best configuration against a default.
+* `notebooks/seeds.livemd`: Adam against SGD over twenty seeds on the spirals: Adam
+  wins 15 of them, within the seeds' noise; the learning rate decides more than the
+  optimizer; and what sharing the seeds buys.
 * `notebooks/sharp_minima.livemd` (*EXLA*): the same MNIST network trained with a batch of 32
   and a batch of 2000 from the same start; the large batch ends in a sharper minimum,
   with no consistent difference in test accuracy.

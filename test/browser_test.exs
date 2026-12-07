@@ -93,6 +93,7 @@ defmodule TrainViz.BrowserTest do
       data: K.Data.new(x, y, test: {x[0..29], y[0..29]}),
       race: K.Race.new(:himmelblau, [sgd: 0.01, adam: 0.1], steps: 40),
       search: K.Search.new(id: id.(:search)),
+      seeds: K.Seeds.new(id: id.(:seeds)),
       generations: K.Generations.new(id: id.(:generations), range: {0, 1})
     ]
 
@@ -140,6 +141,18 @@ defmodule TrainViz.BrowserTest do
       end,
       trials: 4,
       id: "s"
+    )
+
+    TrainViz.Seeds.run(
+      [adam: 0.8, sgd: 1.0],
+      fn base, seed, run ->
+        for epoch <- 0..2 do
+          loss = base / (epoch + 1) + seed / 50 + if(base == 1.0 and seed == 2, do: -0.3, else: 0)
+          TrainViz.emit(%{"loss" => loss}, %{type: :epoch, run: run, epoch: epoch})
+        end
+      end,
+      seeds: 4,
+      id: "sd"
     )
 
     for g <- 0..4 do
