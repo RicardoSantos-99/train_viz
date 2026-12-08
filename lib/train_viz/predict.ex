@@ -1,4 +1,13 @@
 defmodule TrainViz.Predict do
+  # Axon is optional: these calls are only made with an Axon model.
+  @compile {:no_warn_undefined,
+            [
+              Axon,
+              Polaris.Optimizers,
+              {TrainViz.Topology, :named_nodes, 1},
+              {TrainViz.Topology, :from_axon, 1}
+            ]}
+
   @moduledoc false
   # Turns a model into `fn params, x -> probabilities end`, computed with Nx on the server,
   # so widgets work with any Axon model (convolutions, dropout, normalization...) and do

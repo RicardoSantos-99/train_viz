@@ -1,4 +1,13 @@
 defmodule TrainViz.Conv do
+  # Axon is optional: these calls are only made with an Axon model.
+  @compile {:no_warn_undefined,
+            [
+              Axon,
+              Polaris.Optimizers,
+              {TrainViz.Topology, :named_nodes, 1},
+              {TrainViz.Topology, :from_axon, 1}
+            ]}
+
   @moduledoc """
   What a convolutional network learns, as pictures: the filters of each convolution and
   the feature maps they produce for one example.

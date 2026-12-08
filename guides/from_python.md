@@ -1,0 +1,138 @@
+# Can I watch a PyTorch training here?
+
+Most neural networks are trained in Python. TrainViz's widgets do not care where the
+events come from: a training in PyTorch, Lightning or the Hugging Face Trainer sends them
+through a small Python package, and every widget that draws metrics draws it, with
+Pause, Stop and the learning rate going back.
+
+The package is `train_viz`, in this library's `priv/python`. It is pure Python (3.9 or
+later) and depends on nothing; the callbacks import Lightning or `transformers` only
+when used.
+
+## Inside Livebook
+
+Livebook runs Python cells with [Pythonx](https://hexdocs.pm/pythonx), in the same
+operating system process as Elixir. Add `{:pythonx, "~> 0.4.12"}` to the setup and the
+Python packages to its `pyproject.toml` cell, then:
+
+```elixir
+tv = TrainViz.Python.listen()
+TrainViz.Kino.Progress.new(run: "adam")
+```
+
+`listen/1` starts the process that receives the events and puts `priv/python` on
+Python's `sys.path`, so `import train_viz` needs no install. Python cells see Elixir's
+variables, `tv` included:
+
+```python
+import torch, train_viz
+
+run = train_viz.Run("adam", pid=tv, hyperparams={"lr": 1e-3})
+run.start(epochs=30, steps_per_epoch=len(loader), optimizer=optimizer)
+for epoch in range(30):
+    for x, y in loader:
+        loss = torch.nn.functional.mse_loss(model(x), y)
+        optimizer.zero_grad(); loss.backward(); optimizer.step()
+        if not run.step(loss=loss):      # False once Stop is pressed
+            break
+    run.epoch(validation_loss=evaluate(model))
+run.done()
+```
+
+* `run.step(loss=...)` after each batch: every `every` steps (default 10) a step event
+  with the mean loss of those steps; other keyword arguments are metrics too.
+* `run.epoch(...)` after each epoch, with its metrics. `val_loss`, `eval_loss`,
+  `val/acc` are named as TrainViz names them (`validation_loss`,
+  `validation_accuracy`); without `loss`, the mean of the epoch's steps.
+* `run.done()` at the end; `with train_viz.Run(...) as run:` does it, as `failed` when
+  the block raises.
+
+Each event goes to Elixir with Pythonx's `send_tagged_object`, as the bytes of
+TrainViz's recording format, and comes out as a TrainViz event: a recording
+(`TrainViz.record/2`), the terminal, the runs table, the report and the diagnosis take
+it like any other.
+
+## Pause, Stop, the learning rate
+
+The buttons of `TrainViz.Kino.Progress`, or `TrainViz.Control` from code, reach the
+Python run:
+
+* **Pause**: `run.step` waits until Resume.
+* **Stop**: `run.step` and `run.epoch` return `False`; the loop breaks, `run.done()`
+  ends the run as `halted`.
+* **The learning rate** (the slider, ÷2 and ×2, `TrainViz.Control.change/2`): the
+  optimizer given to `start` (anything with `param_groups`, as every `torch.optim`
+  optimizer) takes the new rate, in every group. A scheduler given to `start`
+  (`scheduler=`) has its base rates scaled too, so the schedule goes on from the new
+  rate instead of overwriting it at its next step.
+* **Checkpoint**: the bridge keeps none itself; give `on_checkpoint=` to the `Run` (a
+  function of the reason) to save one your way.
+
+`TrainViz.Python` writes these into the Python run while it trains (Python takes them
+at its next step). In a training that holds Python's lock for long (one huge step), they
+wait for it.
+
+## Lightning and the Hugging Face Trainer
+
+```python
+from train_viz.lightning import TrainVizCallback
+
+trainer = L.Trainer(max_epochs=10, callbacks=[TrainVizCallback("mlp", pid=tv)])
+```
+
+The loss that `training_step` returns, the metrics logged by the end of each epoch
+(`self.log("val_loss", ...)`; `_step` variants are left out, `_epoch` ones lose the
+suffix), the hyperparameters of `save_hyperparameters()`. Stop sets
+`trainer.should_stop`; the first optimizer and its schedulers take a new learning rate.
+
+```python
+from train_viz.hf import TrainVizCallback
+
+trainer = Trainer(model=model, args=args, train_dataset=train, eval_dataset=val,
+                  callbacks=[TrainVizCallback("bert", pid=tv)])
+```
+
+The training loss as the Trainer logs it (every `logging_steps`), the evaluation at the
+end of each epoch (`eval_loss` becomes `validation_loss`), the main arguments as
+hyperparameters. Stop sets `control.should_training_stop`; a new learning rate scales
+the scheduler's base rates, so the warmup and decay go on from it.
+
+The options of both are those of `train_viz.Run` (`pid=` or `path=`, `every=`,
+`hyperparams=`...).
+
+## Outside Livebook
+
+On a GPU server or a cluster, the run writes a recording instead:
+
+```python
+run = train_viz.Run("big", path="/shared/runs/big.tvr")
+```
+
+Install the package there, from this repository:
+
+```bash
+pip install "git+https://github.com/RicardoSantos-99/train_viz#subdirectory=priv/python"
+```
+
+The notebook follows the recording as it grows, as any recording
+(`guides/training_elsewhere.md`):
+
+```elixir
+TrainViz.Kino.Progress.new(run: "big")
+TrainViz.Remote.tail("/shared/runs/big.tvr")
+```
+
+Pause, Stop and the learning rate go back through `/shared/runs/big.tvr.control`,
+which the Python run reads every quarter of a second. Afterwards the recording is a run
+like any other: `TrainViz.Kino.Runs`, `TrainViz.Report.write/3`, `TrainViz.diagnose/2`.
+Both `path=` and `pid=` can be given.
+
+## What does not cross
+
+Metrics only. The weights stay in Python: the widgets that predict or look inside a
+model (Regression, Examples, Decision, Histograms, GradientFlow, Landscape) need an
+Axon model or a `TrainViz.Topology`. Sending tensors to Nx would cost a copy per epoch
+and Python's lock while it is made; it may come later.
+
+`notebooks/python.livemd` trains a PyTorch network on California housing, twice, drawn
+by the progress widget and the comparison, recorded, and stopped from the widget.

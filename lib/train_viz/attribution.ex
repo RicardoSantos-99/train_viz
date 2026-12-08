@@ -1,4 +1,13 @@
 defmodule TrainViz.Attribution do
+  # Axon is optional: these calls are only made with an Axon model.
+  @compile {:no_warn_undefined,
+            [
+              Axon,
+              Polaris.Optimizers,
+              {TrainViz.Topology, :named_nodes, 1},
+              {TrainViz.Topology, :from_axon, 1}
+            ]}
+
   @moduledoc """
   Which inputs pushed one prediction: an attribution per input value, for one example
   and one class.
@@ -148,7 +157,7 @@ defmodule TrainViz.Attribution do
     fn params, x -> topology |> TrainViz.Topology.forward(params, x) |> List.last() end
   end
 
-  def scores(%Axon{} = model, output) do
+  def scores(%{__struct__: Axon} = model, output) do
     model = if output == :logits, do: logits(model), else: model
     {_init, predict} = Axon.build(model, mode: :inference)
 
@@ -160,7 +169,7 @@ defmodule TrainViz.Attribution do
 
   # The node before a final squashing activation (a separate node in Axon, also when
   # given as `activation:` to a layer).
-  defp logits(%Axon{output: id, nodes: nodes} = model) do
+  defp logits(%{__struct__: Axon, output: id, nodes: nodes} = model) do
     case nodes[id] do
       %{op_name: op, parent: [parent]} when op in @squash -> %{model | output: parent}
       _ -> model

@@ -1,4 +1,13 @@
 defmodule TrainViz.Race do
+  # Axon is optional: these calls are only made with an Axon model.
+  @compile {:no_warn_undefined,
+            [
+              Axon,
+              Polaris.Optimizers,
+              {TrainViz.Topology, :named_nodes, 1},
+              {TrainViz.Topology, :from_axon, 1}
+            ]}
+
   @moduledoc """
   An optimizer race: several optimizers start from the same point of a 2D function and
   each one walks downhill, step by step. Where each one ends tells how it behaves: which

@@ -1,0 +1,159 @@
+# A PyTorch training, drawn here
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:pythonx, "~> 0.4.12"},
+  {:req, "~> 0.5"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+```pyproject.toml
+[project]
+name = "project"
+version = "0.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+  "torch==2.5.1",
+  "numpy"
+]
+```
+
+## The question
+
+Most neural networks are trained in Python. Can TrainViz's widgets draw a training
+written in PyTorch, and pause it, stop it or change its learning rate while it runs?
+
+Here the training is in Python cells (Livebook runs them with Pythonx, in the same
+operating system process as Elixir). The `train_viz` Python package, in this library's
+`priv/python`, sends its events to an Elixir process; from there they are TrainViz
+events like those of an Axon training.
+
+The data: the median house value of California districts (1990 census; Pace and Barry,
+1997, as in Aurélien Géron's book), as in `notebooks/regression.livemd`.
+
+## Data
+
+Read and split in Elixir; Python cells see Elixir's variables.
+
+```elixir
+url = "https://raw.githubusercontent.com/ageron/handson-ml2/master/datasets/housing/housing.csv"
+[_header | lines] = Req.get!(url).body |> String.split("\n", trim: true)
+oceans = ["<1H OCEAN", "INLAND", "ISLAND", "NEAR BAY", "NEAR OCEAN"]
+
+rows =
+  for line <- lines, fields = String.split(line, ","), "" not in fields do
+    {numbers, [ocean]} = Enum.split(fields, 9)
+    {value, inputs} = numbers |> Enum.map(&String.to_float/1) |> List.pop_at(8)
+    {inputs ++ Enum.map(oceans, &if(&1 == ocean, do: 1.0, else: 0.0)), [value / 100_000]}
+  end
+
+:rand.seed(:exsss, {1, 2, 3})
+{train_rows, val_rows} = rows |> Enum.shuffle() |> Enum.split(16_000)
+{x_train, y_train} = Enum.unzip(train_rows)
+{x_val, y_val} = Enum.unzip(val_rows)
+{length(x_train), length(x_val)}
+```
+
+## The widgets
+
+The process that receives the events of the Python runs, then the widgets: the progress
+of one run (with Pause, Stop and a slider for the learning rate), and every run
+compared.
+
+```elixir
+tv = TrainViz.Python.listen()
+TrainViz.Kino.Progress.new(run: "adam")
+```
+
+```elixir
+TrainViz.Kino.Compare.new(metrics: ["loss"])
+```
+
+The runs are also recorded, as any run of TrainViz: the runs table and the HTML report
+read them afterwards.
+
+```elixir
+dir = Path.join(System.tmp_dir!(), "python_runs")
+File.rm_rf!(dir)
+TrainViz.record(Path.join(dir, "python.tvr"), until: :stop)
+```
+
+## The training, in PyTorch
+
+A network with two hidden layers of 64 units on standardized inputs, written as usual
+in PyTorch. Three lines are TrainViz's: the `Run` (given `tv`, the Elixir process
+above), `run.step` after each batch and `run.epoch` after each epoch. `run.step`
+returns `False` once Stop is pressed, and waits while the run is paused.
+
+```python
+import time
+import torch
+import train_viz
+
+torch.manual_seed(0)
+x, y = torch.tensor(x_train), torch.tensor(y_train)
+xv, yv = torch.tensor(x_val), torch.tensor(y_val)
+mean, sd = x.mean(0), x.std(0).clamp(min=1e-6)
+x, xv = (x - mean) / sd, (xv - mean) / sd
+
+
+def train(name, optimizer_for, epochs=30, batch=32):
+    model = torch.nn.Sequential(
+        torch.nn.Linear(13, 64), torch.nn.ReLU(),
+        torch.nn.Linear(64, 64), torch.nn.ReLU(),
+        torch.nn.Linear(64, 1),
+    )
+    optimizer = optimizer_for(model.parameters())
+    run = train_viz.Run(name, pid=tv, hyperparams={"optimizer": type(optimizer).__name__})
+    run.start(epochs=epochs, steps_per_epoch=len(x) // batch, optimizer=optimizer)
+    for epoch in range(epochs):
+        order = torch.randperm(len(x))
+        for i in range(0, len(x) - batch + 1, batch):
+            idx = order[i:i + batch]
+            loss = torch.nn.functional.mse_loss(model(x[idx]), y[idx])
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            if not run.step(loss=loss):
+                break
+        with torch.no_grad():
+            val_loss = torch.nn.functional.mse_loss(model(xv), yv)
+        if not run.epoch(validation_loss=val_loss):
+            break
+    run.done()
+    return model
+
+
+adam = train("adam", lambda p: torch.optim.Adam(p, lr=1e-3))
+f"validation loss {torch.nn.functional.mse_loss(adam(xv), yv).item():.3f}"
+```
+
+While it trains, the progress widget above moves; Pause holds the loop at its next
+step, the slider sets the optimizer's learning rate (every `param_group`), Stop ends it
+at its next step as `halted`.
+
+A second run, with plain SGD, to compare:
+
+```python
+sgd = train("sgd", lambda p: torch.optim.SGD(p, lr=1e-2, momentum=0.9))
+f"validation loss {torch.nn.functional.mse_loss(sgd(xv), yv).item():.3f}"
+```
+
+## Afterwards
+
+Both runs are in the recording, as any run:
+
+```elixir
+TrainViz.Kino.Runs.new(dir)
+```
+
+## Elsewhere
+
+On a machine without Livebook (a GPU server, a cluster), the same `Run` writes a
+recording instead, `train_viz.Run("adam", path="/shared/runs/adam.tvr")`, which a
+notebook follows with `TrainViz.Remote.tail/2`; Pause, Stop and the learning rate come
+back through `/shared/runs/adam.tvr.control`. `train_viz.lightning.TrainVizCallback`
+and `train_viz.hf.TrainVizCallback` do it for Lightning and the Hugging Face Trainer.
+See `guides/from_python.md`.

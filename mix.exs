@@ -33,7 +33,7 @@ defmodule TrainViz.MixProject do
              can_its_confidence_be_trusted
              when_the_target_is_a_number
              convolutions why_this_prediction
-             record_and_replay training_elsewhere outside_livebook without_axon)
+             record_and_replay training_elsewhere from_python outside_livebook without_axon)
 
   defp docs do
     [
@@ -73,7 +73,7 @@ defmodule TrainViz.MixProject do
           TrainViz.Sharpness,
           TrainViz.Slices
         ],
-        Runs: [TrainViz.Run, TrainViz.Runs, TrainViz.Recorder, TrainViz.Remote],
+        Runs: [TrainViz.Run, TrainViz.Runs, TrainViz.Recorder, TrainViz.Remote, TrainViz.Python],
         "Outside Livebook": [TrainViz.Report, TrainViz.Terminal]
       ]
     ]

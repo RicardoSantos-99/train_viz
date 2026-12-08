@@ -1,0 +1,172 @@
+import os
+import struct
+import tempfile
+import threading
+import time
+import unittest
+
+from train_viz import Atom, Run, metric_name
+from train_viz.etf import decode, encode, frame, read_frames
+
+A = Atom
+
+
+class Optimizer:
+    def __init__(self, lr):
+        self.param_groups = [{"lr": lr}, {"lr": lr * 10}]
+
+
+class Scheduler:
+    def __init__(self):
+        self.base_lrs = [0.1, 1.0]
+
+
+def events(path):
+    frames, _ = read_frames(path, 0)
+    return [decode(f) for f in frames]
+
+
+def control(path, run, action):
+    with open(path + ".control", "ab") as f:
+        f.write(frame((A("train_viz_control"), run, action)))
+
+
+class EtfTest(unittest.TestCase):
+    def test_round_trip(self):
+        term = (A("x"), 1, -7, 2**70, -(2**40), 1.5, "é", b"\xff\x00", [], [1, [2]],
+                {A("k"): {"s": None}}, True, False, None, tuple(range(300)))
+        self.assertEqual(decode(encode(term)), term)
+        self.assertEqual(decode(encode("a" * 5000)), "a" * 5000)  # compressed
+        self.assertEqual(encode(1.0, compress=False)[:2], bytes([131, 70]))
+
+    def test_floats_erlang_lacks(self):
+        self.assertEqual(decode(encode([float("nan"), float("inf"), float("-inf")])),
+                         ["nan", "infinity", "neg_infinity"])
+
+    def test_partial_frames_wait(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "f")
+            with open(p, "wb") as f:
+                f.write(frame(1) + frame(2)[:5])
+            frames, offset = read_frames(p, 0)
+            self.assertEqual([decode(x) for x in frames], [1])
+            self.assertEqual(read_frames(os.path.join(d, "none"), 3), ([], 3))
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "sub", "r.tvr")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_events_as_attach_emits_them(self):
+        opt = Optimizer(0.01)
+        run = Run("py", path=self.path, every=2, hyperparams={"lr": 0.01, "obj": object()},
+                  git=False)
+        run.start(epochs=2, steps_per_epoch=4, optimizer=opt)
+        for e in range(2):
+            for s in range(4):
+                self.assertTrue(run.step(loss=1.0 / (e * 4 + s + 1), acc=0.5))
+            run.epoch(val_loss=0.3, val_acc=0.8)
+        run.done()
+
+        evs = events(self.path)
+        header = evs[0]
+        self.assertEqual(header[0], "train_viz_recording")
+        self.assertEqual(header[1], 2)
+        self.assertEqual(header[2]["run"], "py")
+        self.assertEqual(header[2]["started_at"]["__struct__"], "Elixir.DateTime")
+
+        kinds = [m["type"] for (_, _, m) in evs[1:]]
+        self.assertEqual(kinds, ["start", "step", "step", "epoch", "step", "step", "epoch", "done"])
+        _, _, start = evs[1]
+        self.assertEqual((start["epochs"], start["iterations"], start["learning_rate"]), (2, 4, 0.01))
+        self.assertEqual(start["hyperparams"]["lr"], 0.01)
+        self.assertIsInstance(start["hyperparams"]["obj"], str)
+
+        m, _, meta = evs[2][1], None, evs[2][2]
+        self.assertAlmostEqual(m["loss"], (1 + 1 / 2) / 2)
+        self.assertEqual(m["accuracy"], 0.5)
+        self.assertEqual((meta["step"], meta["epoch"]), (2, 0))
+
+        epoch, meta = evs[4][1], evs[4][2]
+        self.assertAlmostEqual(epoch["loss"], sum(1 / i for i in range(1, 5)) / 4)
+        self.assertEqual((epoch["validation_loss"], epoch["validation_accuracy"]), (0.3, 0.8))
+        self.assertEqual((meta["epoch"], meta["step"]), (0, 4))
+        self.assertEqual(evs[7][2]["epoch"], 1)
+        self.assertEqual((evs[-1][2]["status"], evs[-1][2]["epoch"]), ("completed", 1))
+        # Times go up from the start.
+        ts = [t for (t, _, _) in evs[1:]]
+        self.assertEqual(ts, sorted(ts))
+
+    def test_requests_from_the_control_file(self):
+        opt, sched = Optimizer(0.1), Scheduler()
+        checkpoints = []
+        run = Run("ctl", path=self.path, git=False, on_checkpoint=checkpoints.append)
+        # Before the run: not for it.
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        control(self.path, "ctl", A("stop"))
+        run.start(epochs=3, optimizer=opt, scheduler=sched)
+        self.assertTrue(run.check())
+
+        control(self.path, "other", A("stop"))
+        control(self.path, "ctl", (A("change"), b"id1", (A("learning_rate_by"), 0.5)))
+        control(self.path, "ctl", (A("change"), b"id1", (A("learning_rate_by"), 0.5)))
+        control(self.path, "ctl", (A("change"), b"id2", (A("checkpoint"), "overfitting")))
+        run._poll(force=True)
+        self.assertAlmostEqual(opt.param_groups[0]["lr"], 0.05)
+        self.assertAlmostEqual(opt.param_groups[1]["lr"], 0.5)
+        self.assertEqual(sched.base_lrs, [0.05, 0.5])
+        self.assertEqual(checkpoints, ["overfitting"])
+
+        # Paused: step waits until resumed; then stopped.
+        control(self.path, "ctl", A("pause"))
+        later = threading.Timer(0.4, lambda: control(self.path, "ctl", A("resume")))
+        later.start()
+        began = time.monotonic()
+        run._poll(force=True)
+        self.assertTrue(run.step(loss=1.0))
+        self.assertGreater(time.monotonic() - began, 0.3)
+        control(self.path, "ctl", A("stop"))
+        run._poll(force=True)
+        self.assertFalse(run.step(loss=1.0))
+        run.done()
+
+        changes = [m for (_, _, m) in events(self.path)[1:] if m["type"] == "change"]
+        self.assertEqual([(c["change"], c.get("value"), c.get("reason")) for c in changes],
+                         [("learning_rate", 0.05, None), ("checkpoint", None, "overfitting")])
+        self.assertEqual(events(self.path)[-1][2]["status"], "halted")
+
+    def test_a_change_it_cannot_make(self):
+        run = Run("no", path=self.path, git=False)
+        run.start()
+        run._apply((A("learning_rate"), 0.1))
+        run._apply(A("checkpoint"))
+        run.done()
+        errors = [m.get("error") for (_, _, m) in events(self.path)[1:] if m["type"] == "change"]
+        self.assertTrue(all(errors) and len(errors) == 2)
+
+    def test_context_manager_and_nan(self):
+        with self.assertRaises(RuntimeError):
+            with Run("cm", path=self.path, every=1, git=False) as run:
+                run.step(loss=float("nan"))
+                raise RuntimeError("boom")
+        evs = events(self.path)
+        self.assertEqual(evs[2][1]["loss"], "nan")
+        self.assertEqual(evs[-1][2]["status"], "failed")
+
+    def test_metric_names(self):
+        self.assertEqual([metric_name(n) for n in ["val_loss", "eval_loss", "val/acc", "train_loss",
+                                                   "acc", "f1"]],
+                         ["validation_loss", "validation_loss", "validation_accuracy", "loss",
+                          "accuracy", "f1"])
+
+    def test_needs_a_destination(self):
+        with self.assertRaises(ValueError):
+            Run("x")
+
+
+if __name__ == "__main__":
+    unittest.main()

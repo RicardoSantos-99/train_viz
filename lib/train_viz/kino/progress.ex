@@ -128,7 +128,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         %{type: :done} = m ->
           %{
             state
-            | status: if(m[:status] == :halted, do: "stopped", else: "done"),
+            | status:
+                case m[:status] do
+                  :halted -> "stopped"
+                  # A Python run that raised (TrainViz.Python).
+                  :failed -> "failed"
+                  _ -> "done"
+                end,
               finished: t,
               step: m[:step] || state.step
           }

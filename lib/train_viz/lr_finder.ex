@@ -35,9 +35,9 @@ defmodule TrainViz.LRFinder do
   right before the loss explodes. `steepest` is `nil` when the loss never fell.
   """
 
-  @beta 0.98
-
   if Code.ensure_loaded?(Axon) do
+    @beta 0.98
+
     def run(model, data, opts) do
       TrainViz.Args.options!(
         opts,

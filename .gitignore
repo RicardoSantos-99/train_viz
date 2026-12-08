@@ -22,3 +22,6 @@ erl_crash.dump
 # Ignore package tarball (built via "mix hex.build").
 train_viz-*.tar
 
+
+# Python bytecode (priv/python)
+__pycache__/

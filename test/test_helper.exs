@@ -42,4 +42,18 @@ distributed =
       [:distributed]
   end
 
-ExUnit.start(exclude: browser ++ distributed)
+# The tests of the Python bridge (test/python_test.exs) run Python 3.9 or later: PYTHON=path,
+# or python3 on the PATH. Without it they are skipped, but not on CI.
+python =
+  with exe when is_binary(exe) <- System.get_env("PYTHON") || System.find_executable("python3"),
+       {_, 0} <- System.cmd(exe, ["-c", "import sys; assert sys.version_info >= (3, 9)"]) do
+    Application.put_env(:train_viz, :python, exe)
+    []
+  else
+    _ ->
+      if System.get_env("CI"), do: raise("no Python 3.9 or later (set PYTHON=path)")
+      IO.puts("No Python 3.9 or later found: skipping the tests of the Python bridge.")
+      [:python]
+  end
+
+ExUnit.start(exclude: browser ++ distributed ++ python)

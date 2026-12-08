@@ -1,4 +1,13 @@
 defmodule TrainViz.Embeddings do
+  # Axon is optional: these calls are only made with an Axon model.
+  @compile {:no_warn_undefined,
+            [
+              Axon,
+              Polaris.Optimizers,
+              {TrainViz.Topology, :named_nodes, 1},
+              {TrainViz.Topology, :from_axon, 1}
+            ]}
+
   @moduledoc """
   What each layer does with the data: the activations of a layer for a sample of inputs,
   projected to 2D or 3D with PCA, epoch by epoch. At the start the classes are mixed in

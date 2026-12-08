@@ -266,6 +266,23 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   Attribution explains it (adding it to its examples if needed). `link:` names a group
   or turns it off.
 
+### Can I watch a PyTorch training here?
+
+Guide: [`guides/from_python.md`](guides/from_python.md).
+
+* `TrainViz.Python` and the `train_viz` Python package (in `priv/python`, no
+  dependencies): a training in PyTorch, Lightning or the Hugging Face Trainer sends the
+  events of an Axon training (start, steps, epochs with their metrics, end). Inside
+  Livebook, from a Python cell through Pythonx (`train_viz.Run(name, pid=tv)`); on
+  another machine, by writing a recording that `TrainViz.Remote.tail/2` follows
+  (`path=`). Every widget that draws metrics draws it; a recording, the runs table and
+  the report take it as any run.
+* Pause, Stop and the learning rate go back: `run.step` waits while paused and returns
+  `False` once stopped; the optimizer's `param_groups` (and a scheduler's base rates)
+  take a new rate. `train_viz.lightning.TrainVizCallback` and
+  `train_viz.hf.TrainVizCallback` do it all for Lightning and the Hugging Face Trainer.
+* Metrics only: the weights stay in Python.
+
 ### Beyond Axon, across runs, outside Livebook
 
 Guides: [`guides/without_axon.md`](guides/without_axon.md),
@@ -390,12 +407,15 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   momentum), a rule keeps the best two five epochs later, the best checkpoint of all is
   loaded and trained on.
 
-### Beyond Axon, across machines
+### Beyond Axon, across machines, from Python
 
 * `notebooks/remote.livemd`: a second node on the same computer plays the GPU box; the
   notebook follows its training (the regression widget predicting from the weights that
   cross), pauses and stops it, then reads another training from its recording as it is
   written.
+* `notebooks/python.livemd`: a PyTorch network on California housing, in Python cells,
+  drawn by the progress widget and the comparison: paused, its learning rate halved and
+  stopped from the widget, then a second run with SGD, both recorded.
 * `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
   map, confusion matrix and a comparison of play styles.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients
@@ -431,3 +451,17 @@ except on CI.
 ```bash
 sh scripts/check_js.sh
 ```
+
+The tests of the Python bridge (`test/python_test.exs`) run a training in Python 3.9 or
+later (`python3`, or `PYTHON=path`); the Python package has tests of its own, and those
+of the Lightning and Hugging Face callbacks run where those libraries are installed:
+
+```bash
+python3 -m unittest discover -s priv/python/tests
+```
+
+```bash
+sh scripts/check_bare.sh
+```
+
+checks that TrainViz compiles, without a warning, with none of its optional dependencies.
