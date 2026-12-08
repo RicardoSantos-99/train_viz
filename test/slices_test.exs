@@ -155,6 +155,10 @@ defmodule TrainViz.SlicesTest do
       if meta[:type] == :findings, do: send(me, {:findings, meta})
     end)
 
+    assert_raise ArgumentError, ~r/have 401 entries, one per row is 400/, fn ->
+      Slices.track(model, x, y, by: [{"g", List.duplicate(1, 401)}], samples: 300)
+    end
+
     tracker =
       Slices.track(model, x, y, by: [:class, {:feature, 0}], samples: 300, id: :slices_test)
 

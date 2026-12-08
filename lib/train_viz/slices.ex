@@ -242,11 +242,9 @@ defmodule TrainViz.Slices do
           check_length!(name, labels, ctx.n)
 
         idx ->
+          # The sample's rows are evenly spaced and include the last one.
+          check_length!(name, labels, Enum.max(idx) + 1)
           tuple = List.to_tuple(labels)
-
-          if Enum.max(idx) >= tuple_size(tuple),
-            do: check_length!(name, labels, Enum.max(idx) + 1)
-
           Enum.map(idx, &elem(tuple, &1))
       end
 
