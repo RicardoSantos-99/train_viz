@@ -38,8 +38,8 @@ defmodule TrainViz.MixProject do
   defp docs do
     [
       main: "getting_started",
-      extras: Enum.map(@guides, &"guides/#{&1}.md") ++ ["ROADMAP.md"],
-      groups_for_extras: [Guides: ~r{guides/}, Project: ["ROADMAP.md"]],
+      extras: Enum.map(@guides, &"guides/#{&1}.md"),
+      groups_for_extras: [Guides: ~r{guides/}],
       groups_for_modules: [
         Widgets: [~r/^TrainViz\.Kino/, TrainViz.Selection],
         Training: [
