@@ -469,6 +469,10 @@ defmodule TrainViz.Recorder do
       {:train_viz_control, run, action} when action in [:pause, :resume, :stop] ->
         TrainViz.Control.apply_request(run, action)
 
+      {:train_viz_control, run, {:change, id, change} = action} when is_binary(id) ->
+        TrainViz.Control.check_change!(change)
+        TrainViz.Control.apply_request(run, action)
+
       _ ->
         :ok
     end

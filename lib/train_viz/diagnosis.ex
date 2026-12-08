@@ -235,6 +235,125 @@ defmodule TrainViz.Diagnosis do
     })
   end
 
+  ## Findings that act
+
+  @doc """
+  Acts when a finding appears in a training: keeps a checkpoint, lowers the learning
+  rate, stops. `on` maps a finding's id (or `{source, id}`) to an action:
+
+      TrainViz.Diagnosis.act(
+        %{"overfitting" => :checkpoint, "plateau" => {:learning_rate_by, 0.5}, "nan" => :stop},
+        run: "adam"
+      )
+
+  The actions: `:checkpoint` (the state now, with the finding's id as its reason: see
+  `TrainViz.Checkpoint`), `{:learning_rate, x}`, `{:learning_rate_by, f}` (see
+  `TrainViz.Control.change/2`), `:pause`, `:stop`, or `fun.(finding)`. Each acts once
+  per finding and training, when the finding first shows up active (a "good" finding
+  never acts). `TrainViz.Kino.Diagnosis` does the same with its `:on` option.
+
+  Returns the pid of the process that listens; options: `:run` (only this run; the
+  actions go to the run of the finding's events otherwise), `:id` (listener id), and
+  those of `new/1`.
+  """
+  def act(on, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(run id loss batch_size)a, "TrainViz.Diagnosis.act/2")
+    on = actions!(on)
+    id = Keyword.get(opts, :id, {__MODULE__, :act, opts[:run]})
+    TrainViz.stop(id)
+    # Acting again with the same id replaces the previous one.
+    with pid when is_pid(pid) <- :persistent_term.get({__MODULE__, id}, nil), do: send(pid, :stop)
+
+    pid =
+      spawn(fn ->
+        acting(new(Keyword.take(opts, [:loss, :batch_size])), on, opts[:run], MapSet.new())
+      end)
+
+    :persistent_term.put({__MODULE__, id}, pid)
+
+    TrainViz.listen(
+      id,
+      fn m, meta ->
+        if meta[:type] in [:start, :step, :epoch, :findings], do: send(pid, {:event, m, meta})
+      end,
+      Keyword.take(opts, [:run])
+    )
+
+    pid
+  end
+
+  defp acting(state, on, run, acted) do
+    receive do
+      {:event, m, meta} ->
+        {state, acted} = step_acting(state, acted, on, run || meta[:run], m, meta)
+        acting(state, on, run, acted)
+
+      :stop ->
+        :ok
+    end
+  end
+
+  @doc false
+  # One event through the diagnosis, and the actions it triggers: {state, acted}.
+  def step_acting(state, acted, on, run, measurements, meta) do
+    acted = if meta[:type] == :start, do: MapSet.new(), else: acted
+    state = observe(state, measurements, meta)
+    {due, acted} = due(state, acted, on)
+    for {action, f} <- due, do: perform(run, action, f)
+    {state, acted}
+  end
+
+  @doc false
+  # The actions due for the findings not acted on yet.
+  def due(state, acted, on) do
+    state
+    |> findings()
+    |> Enum.filter(&(&1.active and &1.level != "good"))
+    |> Enum.reduce({[], acted}, fn f, {due, acted} ->
+      action = Map.get(on, {f.source, f.id}) || Map.get(on, f.id)
+
+      if action && not MapSet.member?(acted, {f.source, f.id}),
+        do: {due ++ [{action, f}], MapSet.put(acted, {f.source, f.id})},
+        else: {due, acted}
+    end)
+  end
+
+  @doc false
+  def actions!(on) when is_map(on) or is_list(on) do
+    Map.new(on, fn {key, action} ->
+      key =
+        case key do
+          {source, id} -> {to_string(source), to_string(id)}
+          id when is_binary(id) or is_atom(id) -> to_string(id)
+        end
+
+      check_action!(action)
+      {key, action}
+    end)
+  end
+
+  defp check_action!(action) when action in [:checkpoint, :pause, :stop], do: :ok
+  defp check_action!(fun) when is_function(fun, 1), do: :ok
+
+  defp check_action!({kind, _} = change) when kind in [:learning_rate, :learning_rate_by],
+    do: TrainViz.Control.check_change!(change)
+
+  defp check_action!(other),
+    do:
+      raise(
+        ArgumentError,
+        "an action is :checkpoint, {:learning_rate, x}, {:learning_rate_by, f}, :pause, " <>
+          ":stop or a function of the finding, got: #{inspect(other)}"
+      )
+
+  defp perform(run, :checkpoint, f), do: TrainViz.Control.change(run, {:checkpoint, f.id})
+
+  defp perform(run, action, _f) when action in [:pause, :stop],
+    do: TrainViz.Control.request(run, action)
+
+  defp perform(_run, fun, f) when is_function(fun, 1), do: fun.(f)
+  defp perform(run, change, _f), do: TrainViz.Control.change(run, change)
+
   # Only what a finding says, so that the event is small and recordable.
   defp plain(f) do
     for key <- [:id, :level, :title, :detail, :hint],

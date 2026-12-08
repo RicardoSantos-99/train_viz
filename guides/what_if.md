@@ -1,0 +1,129 @@
+# What if I had changed it at epoch 30?
+
+Halfway through a training, the curves suggest another choice might have been better: a
+higher learning rate, another optimizer. The usual answer is to start again with it,
+from zero. Here the answer is to change the running training, or to fork it.
+
+## Change it while it trains
+
+```elixir
+TrainViz.Kino.Progress.new(run: "adam")
+```
+
+With `TrainViz.Axon.attach/2`, the progress widget has a slider for the **learning rate**
+(÷2 and ×2 beside it) and a **Checkpoint** button. The same from code:
+
+```elixir
+TrainViz.Control.change("adam", {:learning_rate, 3.0e-4})
+TrainViz.Control.change("adam", {:learning_rate_by, 0.5})
+TrainViz.Control.change("adam", :checkpoint)
+```
+
+The change is applied between two steps. The optimizers of `Polaris.Optimizers` built
+with a constant learning rate keep it in their state (as `Axon.Loop.reduce_lr_on_plateau/3`
+assumes), which is where it is read and written: no wrapper is needed. A schedule, or an
+optimizer of another shape, cannot be changed this way, and the change says so.
+
+Each change is a `:change` event: the widget lists it with its epoch and step, and a
+recording keeps it, so a curve that bends can be explained weeks later.
+
+## Checkpoints
+
+```elixir
+loop |> TrainViz.Axon.attach(run: "adam", record: "runs", checkpoint: true)
+```
+
+`checkpoint: true` keeps the training's state each time the validation loss (or the
+loss, without validation) is the best so far; `checkpoint: [best: "validation_accuracy",
+every: 10]` by another metric, and every 10 epochs. A checkpoint is the whole step state
+of the loop: the weights, the optimizer's state, the step count. It goes out as an
+event, so a recording keeps it.
+
+```elixir
+TrainViz.Checkpoint.list("runs/adam.tvr")
+best = TrainViz.Checkpoint.load("runs/adam.tvr")            # epoch: :best, :last or n
+Axon.predict(model, TrainViz.Checkpoint.model_state(best), x)
+
+loop |> TrainViz.Checkpoint.resume(best) |> Axon.Loop.run(data, %{}, epochs: 10)
+```
+
+`resume/2` sets a loop built like the original to train on from the epoch after the
+checkpoint. The loss goes on from where it was; the learning rate is the checkpoint's.
+
+Early in a training almost every epoch is the best so far: each keeps a checkpoint,
+about three times the size of the weights for Adam. Record with `params: false` to keep
+the weights of the other epochs out of the file.
+
+## Findings that act
+
+```elixir
+TrainViz.Kino.Diagnosis.new(run: "adam",
+  on: %{"overfitting" => :checkpoint, "plateau" => {:learning_rate_by, 0.5}, "nan" => :stop}
+)
+```
+
+When a finding of the diagnosis appears (see `guides/something_broken.md`), it acts on
+the training: keep a checkpoint (named after the finding), change the learning rate,
+pause or stop, or call a function. Once per finding and training. Without Livebook,
+`TrainViz.Diagnosis.act/2` does the same.
+
+## Forks
+
+```elixir
+build = fn variant ->
+  optimizer =
+    case variant[:optimizer] do
+      :sgd -> Polaris.Optimizers.sgd(learning_rate: variant[:learning_rate] || 1.0e-3, momentum: 0.9)
+      _ -> Polaris.Optimizers.adam(learning_rate: variant[:learning_rate] || 1.0e-4)
+    end
+
+  Axon.Loop.trainer(model, :mean_squared_error, optimizer)
+end
+
+fork =
+  TrainViz.Fork.start(
+    run: "base",
+    build: build,
+    data: train,
+    attach: [model: model, loss: :mean_squared_error, validation: {x_val, y_val}],
+    keep: [best: 2, by: "validation_loss", after: 5]
+  )
+
+TrainViz.Fork.fork(fork, [[learning_rate: 1.0e-3], [optimizer: :sgd]], at: 4)
+TrainViz.Kino.Fork.new(fork)
+
+build.(%{})
+|> TrainViz.Axon.attach(run: "base")
+|> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
+```
+
+At the end of epoch 4 of "base", its state is copied into two new trainings, "base ›
+learning_rate=0.001" and "base › optimizer=sgd", which start at epoch 5 while the base
+goes on. Each is a process of its own: they train at the same time, sharing the machine.
+
+* **The loop of a branch** is `build.(variant)`: the training as a function of the
+  choices that can change. A branch of a branch adds its change to its parent's.
+* **What it keeps**: the weights, the step count, and the optimizer's state when the
+  optimizer is the same (Adam's moments go on), except the learning rate, which is the
+  branch's own. Another optimizer starts its own state from the base's weights.
+* **The rule**: `keep: [best: n, by: metric, after: k]`, `k` epochs after a fork, keeps
+  the `n` best of the group (the branches and the run they forked from) and stops the
+  others. The base is one of them: a fork can beat the training it came from.
+* **By hand**: the widget's **Stop** and **Keep only this**, and **Fork** buttons for the
+  variants given to `TrainViz.Kino.Fork.new/2`, from any running branch. From code:
+  `TrainViz.Fork.stop/2`, `keep/2`, `fork/3` with `from:`.
+* **Afterwards**: `TrainViz.Fork.await/2` returns the final weights of every branch;
+  each branch is a run of its own (with `record:` in `:attach`, a file of its own),
+  whose `forked_from` says where it came from.
+
+`notebooks/forks.livemd` forks a regression trained with a learning rate too low into
+three, and lets the rule pick.
+
+## Costs
+
+Every branch holds its own copy of the weights and of the optimizer's state, and they
+share the processor (or the accelerator) with the base. Fork a few at a time; stop the
+ones that fall behind early.
+
+A branch is reproducible as far as its data is: the same batches in the same order give
+the same branch.

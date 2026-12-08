@@ -34,6 +34,24 @@ defmodule TrainViz.BrowserTest do
     id = &{:browser_test, &1}
     loss = :categorical_cross_entropy
 
+    data =
+      Stream.zip(
+        Nx.to_batched(x, 20, leftover: :discard),
+        Nx.to_batched(y1, 20, leftover: :discard)
+      )
+
+    trainer = fn v ->
+      model
+      |> Axon.Loop.trainer(
+        loss,
+        Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 0.05), log: 0)
+      |> Axon.Loop.metric(:accuracy)
+    end
+
+    # Branches of "w" after its first epoch.
+    fork = TrainViz.Fork.start(run: "w", build: trainer, data: data)
+    TrainViz.Fork.fork(fork, [[learning_rate: 0.01]], at: 0)
+
     # Widgets that watch a training.
     training = [
       health: K.Health.new(id: id.(:health), run: "w"),
@@ -59,7 +77,8 @@ defmodule TrainViz.BrowserTest do
           id: id.(:slices),
           run: "w"
         ),
-      diagnosis: K.Diagnosis.new(id: id.(:diagnosis), run: "w"),
+      diagnosis: K.Diagnosis.new(id: id.(:diagnosis), run: "w", on: %{"plateau" => :checkpoint}),
+      fork: K.Fork.new(fork, variants: [[[learning_rate: 0.2]]]),
       attribution:
         K.Attribution.new(model, x,
           y: y,
@@ -132,24 +151,30 @@ defmodule TrainViz.BrowserTest do
     # The events.
     TrainViz.record(Path.join(dir, "run.tvr"), run: "w", model: model, data: x)
 
-    data =
-      Stream.zip(
-        Nx.to_batched(x, 20, leftover: :discard),
-        Nx.to_batched(y1, 20, leftover: :discard)
-      )
+    # A change of learning rate and a checkpoint asked while it trains.
+    trainer.(%{})
+    |> Axon.Loop.handle_event(:iteration_completed, fn st ->
+      if st.epoch == 1 and st.iteration == 1 do
+        TrainViz.Control.change("w", {:learning_rate_by, 0.5})
+        TrainViz.Control.change("w", :checkpoint)
+      end
 
-    model
-    |> Axon.Loop.trainer(loss, Polaris.Optimizers.adam(learning_rate: 0.05), log: 0)
-    |> Axon.Loop.metric(:accuracy)
+      {:continue, st}
+    end)
     |> TrainViz.Axon.attach(
       run: "w",
       every: 2,
       model: model,
       loss: loss,
       validation: {x, y1},
-      gradients: {x[0..31], y1[0..31]}
+      gradients: {x[0..31], y1[0..31]},
+      checkpoint: true
     )
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
+
+    TrainViz.Fork.await(fork, 60_000)
+    # The fork widget polls its process: one more round before reading its events.
+    Process.sleep(700)
 
     {init, _} = Axon.build(conv_model)
     conv_state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
@@ -211,6 +236,7 @@ defmodule TrainViz.BrowserTest do
     last = Map.new(widgets, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
 
     for {kind, _} <- widgets, do: TrainViz.stop(id.(kind))
+    TrainViz.Fork.close(fork)
 
     result = browse(dir, widgets, first, last, events)
 

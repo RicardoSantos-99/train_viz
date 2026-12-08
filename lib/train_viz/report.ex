@@ -369,9 +369,17 @@ defmodule TrainViz.Report do
         const key = (current = el.dataset.key);
         const w = (report.widgets[key] = { errors: [], events: 0, pushed: [] });
         const handlers = {};
+        const queue = el.dataset.events ? read(el.dataset.events) : [];
         const ctx = {
           root: el,
-          handleEvent(event, fun) { (handlers[event] = handlers[event] || []).push(fun); },
+          // As Livebook does, an event that came before its handler is handed to it as
+          // soon as it is registered, inside init: the first one of its kind here, the
+          // others after init.
+          handleEvent(event, fun) {
+            (handlers[event] = handlers[event] || []).push(fun);
+            const i = queue.findIndex(([e]) => e === event);
+            if (i >= 0) { const [[, payload]] = queue.splice(i, 1); w.events++; fun(payload); }
+          },
           // Nobody answers: kept for the tests, which answer and load the page again.
           pushEvent(event, payload) { if (w.pushed.length < 20) w.pushed.push([event, payload === undefined ? null : payload]); },
           handleSync() {}, selectSecret() {},
@@ -380,7 +388,7 @@ defmodule TrainViz.Report do
         try {
           const mod = await import(blob(link(mains[el.dataset.module])));
           await mod.init(ctx, read(el.dataset.payload));
-          for (const [event, payload] of el.dataset.events ? read(el.dataset.events) : []) {
+          for (const [event, payload] of queue.splice(0)) {
             for (const fun of handlers[event] || []) await fun(payload);
             report.widgets[key].events++;
           }

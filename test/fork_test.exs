@@ -1,0 +1,445 @@
+defmodule TrainViz.CheckpointTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.Checkpoint
+
+  @moduletag :tmp_dir
+
+  def setup_data do
+    {x, _} = Nx.Random.normal(Nx.Random.key(0), shape: {128, 4})
+    y = Nx.sum(x, axes: [1], keep_axes: true)
+    data = Stream.zip(Nx.to_batched(x, 32), Nx.to_batched(y, 32))
+    model = Axon.input("x", shape: {nil, 4}) |> Axon.dense(1)
+
+    build = fn v ->
+      opt =
+        if v[:opt] == :sgd,
+          do: Polaris.Optimizers.sgd(learning_rate: 1.0e-2),
+          else: Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 1.0e-2)
+
+      Axon.Loop.trainer(model, :mean_squared_error, opt, log: 0)
+    end
+
+    %{data: data, model: model, build: build}
+  end
+
+  defp events(path, run, type) do
+    for {_, m, %{type: ^type, run: ^run} = meta} <- TrainViz.Recorder.stream(path), do: {m, meta}
+  end
+
+  test "keeps the best epoch, every few, on request; loads and resumes one", %{tmp_dir: dir} do
+    %{data: data, build: build} = setup_data()
+    path = Path.join(dir, "c.tvr")
+    TrainViz.record(path, run: "c")
+
+    build.(%{})
+    |> Axon.Loop.handle_event(:iteration_completed, fn st ->
+      if st.epoch == 1 and st.iteration == 1 do
+        TrainViz.Control.change("c", {:learning_rate_by, 0.5})
+        TrainViz.Control.change("c", :checkpoint)
+      end
+
+      {:continue, st}
+    end)
+    |> TrainViz.Axon.attach(run: "c", checkpoint: [best: true, every: 2], every: 1)
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 4)
+
+    Process.sleep(100)
+
+    # The loss falls every epoch: each is the best so far, and one more on request.
+    list = Checkpoint.list(path)
+
+    assert Enum.map(list, &{&1.epoch, &1.reason}) == [
+             {0, :best},
+             {1, :requested},
+             {1, :best},
+             {2, :best},
+             {3, :best}
+           ]
+
+    assert {"loss", last_loss} = List.last(list).metric
+    assert is_float(last_loss)
+
+    # The learning rate, from the optimizer's state, and its change, as events.
+    [{_, start}] = events(path, "c", :start)
+    assert_in_delta start.learning_rate, 1.0e-2, 1.0e-9
+
+    assert [
+             {_, %{change: :learning_rate, value: lr, previous: prev}},
+             {_, %{change: :checkpoint}}
+           ] =
+             events(path, "c", :change)
+
+    assert_in_delta lr, 5.0e-3, 1.0e-9
+    assert_in_delta prev, 1.0e-2, 1.0e-9
+
+    [run] = TrainViz.Runs.list(dir)
+    assert :checkpoints in run.has and :changes in run.has
+
+    best = Checkpoint.load(path)
+    assert best.epoch == 3
+    assert %Axon.ModelState{} = Checkpoint.model_state(best)
+    assert Checkpoint.load(path, epoch: 1).reason == :best
+    assert Checkpoint.load(path, epoch: :last).epoch == 3
+
+    assert_raise ArgumentError,
+                 ~r/no checkpoint at epoch 9 .* \(it has epochs 0, 1, 2, 3\)/,
+                 fn ->
+                   Checkpoint.load(path, epoch: 9)
+                 end
+
+    # Train on: the epochs after it, the loss going on from where it was.
+    TrainViz.record(path, run: "c2")
+
+    build.(%{})
+    |> TrainViz.Axon.attach(run: "c2", every: 1)
+    |> Checkpoint.resume(best)
+    |> Axon.Loop.run(data, %{}, epochs: 2)
+
+    Process.sleep(100)
+    [{_, start}] = events(path, "c2", :start)
+    assert start.epoch == 4 and start.epochs == 6
+
+    epochs = for {m, meta} <- events(path, "c2", :epoch), do: {meta.epoch, m["loss"]}
+    assert [{4, first}, {5, _}] = epochs
+    assert first < last_loss
+    # Steps go on counting.
+    [{_, step} | _] = events(path, "c2", :step)
+    assert step.step > 4 * 4
+
+    assert_raise ArgumentError, ~r/checkpoint:/, fn ->
+      TrainViz.Axon.attach(build.(%{}), checkpoint: [every: 0])
+    end
+  end
+
+  test "a learning rate that cannot change says why" do
+    %{data: data, model: model} = setup_data()
+    parent = self()
+
+    TrainViz.listen(:ckpt_refused, fn _, meta ->
+      if meta[:type] == :change, do: send(parent, meta)
+    end)
+
+    schedule = Polaris.Schedules.exponential_decay(1.0e-2)
+
+    model
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: schedule),
+      log: 0
+    )
+    |> Axon.Loop.handle_event(:iteration_completed, fn st ->
+      if st.iteration == 1, do: TrainViz.Control.change("refused", {:learning_rate, 0.1})
+      {:continue, st}
+    end)
+    |> TrainViz.Axon.attach(run: "refused")
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 1)
+
+    assert_received %{change: :learning_rate, error: error}
+    assert error =~ "schedule"
+    TrainViz.stop(:ckpt_refused)
+
+    assert_raise ArgumentError, ~r/a change is/, fn ->
+      TrainViz.Control.change("x", {:learning_rate, -1})
+    end
+  end
+end
+
+defmodule TrainViz.ForkTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.Fork
+
+  @moduletag :tmp_dir
+
+  # Slow enough for every branch to keep pace with the others.
+  def slow(build, ms) do
+    fn v ->
+      build.(v)
+      |> Axon.Loop.handle_event(:epoch_completed, fn st ->
+        Process.sleep(ms)
+        {:continue, st}
+      end)
+    end
+  end
+
+  test "branches train on from the base's state, each with its change", %{tmp_dir: dir} do
+    %{data: data, build: fast} = TrainViz.CheckpointTest.setup_data()
+    # The rule waits for every member of the group to reach its epoch: the base trains
+    # long enough to still be running then, however slowly the branches start.
+    build = slow(fast, 30)
+
+    fork =
+      Fork.start(
+        run: "base",
+        build: build,
+        data: data,
+        attach: [every: 1, record: dir],
+        keep: [best: 2, after: 2]
+      )
+
+    names = Fork.fork(fork, [[learning_rate: 0.1], [learning_rate: 1.0e-3], %{opt: :sgd}], at: 1)
+    assert names == ["base › learning_rate=0.1", "base › learning_rate=0.001", "base › opt=sgd"]
+
+    build.(%{})
+    |> TrainViz.Axon.attach(run: "base", hyperparams: %{batch: 32}, every: 1)
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
+
+    states = Fork.await(fork, 60_000)
+    assert Map.keys(states) |> Enum.sort() == Enum.sort(names)
+    assert Enum.all?(Map.values(states), &match?(%Axon.ModelState{}, &1))
+
+    [base | branches] = Fork.branches(fork)
+    assert base.name == "base" and base.parent == nil
+
+    by_name = Map.new(branches, &{&1.name, &1})
+    fast = by_name["base › learning_rate=0.1"]
+    slow = by_name["base › learning_rate=0.001"]
+    sgd = by_name["base › opt=sgd"]
+
+    for b <- branches do
+      assert b.parent == "base" and b.forked_at == 1
+      assert [{2, _} | _] = b.history
+    end
+
+    loss = fn b, e -> b.history |> List.keyfind(e, 0) |> elem(1) |> Map.fetch!("loss") end
+    base_at = fn e -> loss.(base, e) end
+
+    # Each branch has its own learning rate; the same at the start of the fork, though.
+    assert loss.(fast, 3) < base_at.(3)
+    assert loss.(slow, 3) > base_at.(3)
+    # The rule: 2 epochs after the fork (epoch 3), the two best of the four go on.
+    assert fast.status == :completed and sgd.status == :completed
+    assert {slow.status, base.status} == {:halted, :halted}
+
+    # A branch is a run of its own, which says where it comes from.
+    Process.sleep(100)
+    runs = TrainViz.Runs.list(dir)
+    run = Enum.find(runs, &(&1.name == "base › learning_rate=0.1"))
+    assert run.forked_from == %{run: "base", epoch: 1}
+    assert run.hyperparams == %{batch: 32, learning_rate: 0.1}
+    assert run.epochs_planned == 20
+
+    Fork.close(fork)
+  end
+
+  test "keep one, stop the rest, fork a branch" do
+    %{data: data, build: build} = TrainViz.CheckpointTest.setup_data()
+    build = slow(build, 30)
+
+    fork = Fork.start(run: "k", build: build, data: data)
+    [a, b] = Fork.fork(fork, [[name: "a", learning_rate: 0.05], [name: "b"]], at: 0)
+    assert [a, b] == ["a", "b"]
+
+    task =
+      Task.async(fn ->
+        build.(%{})
+        |> TrainViz.Axon.attach(run: "k")
+        |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
+      end)
+
+    wait = fn wait, test, n ->
+      cond do
+        test.() -> :ok
+        n == 0 -> flunk("timed out")
+        true -> Process.sleep(20) && wait.(wait, test, n - 1)
+      end
+    end
+
+    running? = fn name ->
+      Enum.any?(Fork.branches(fork), &(&1.name == name and &1.status == :running))
+    end
+
+    wait.(wait, fn -> running?.("a") and running?.("b") end, 500)
+
+    # A branch of a branch adds to its changes.
+    [c] = Fork.fork(fork, [[learning_rate: 0.2]], from: "a")
+    assert c == "a › learning_rate=0.2"
+    wait.(wait, fn -> running?.(c) end, 500)
+    assert Enum.find(Fork.branches(fork), &(&1.name == c)).variant == %{learning_rate: 0.2}
+
+    Fork.keep(fork, "a")
+    Task.await(task, 60_000)
+    Fork.await(fork, 60_000)
+
+    status = Map.new(Fork.branches(fork), &{&1.name, &1.status})
+    assert status == %{"k" => :halted, "a" => :completed, "b" => :halted, c => :halted}
+
+    assert {:error, _} = Fork.fork(fork, [[x: 1]], from: "nobody")
+    assert_raise ArgumentError, fn -> Fork.fork(fork, [:bad]) end
+    assert_raise ArgumentError, ~r/needs build:/, fn -> Fork.start(run: "k", data: data) end
+    Fork.close(fork)
+  end
+end
+
+defmodule TrainViz.ActTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.Diagnosis
+
+  defp findings(source, ids, epoch),
+    do: %{
+      type: :findings,
+      source: source,
+      findings: Enum.map(ids, &%{id: &1, level: "warning", title: &1}),
+      run: "act",
+      epoch: epoch
+    }
+
+  test "a finding acts once when it appears" do
+    on =
+      Diagnosis.actions!(%{
+        "overfitting" => :checkpoint,
+        {"slices", "got_worse"} => {:learning_rate_by, 0.5}
+      })
+
+    state = Diagnosis.new()
+    TrainViz.Control.reset("act")
+
+    {state, acted} =
+      Diagnosis.step_acting(
+        state,
+        MapSet.new(),
+        on,
+        "act",
+        %{},
+        findings("slices", ["got_worse"], 0)
+      )
+
+    assert TrainViz.Control.take_changes("act") == [{:learning_rate_by, 0.5}]
+
+    # Reported again: no second action. Another source with the same id: not mapped.
+    {state, acted} =
+      Diagnosis.step_acting(state, acted, on, "act", %{}, findings("slices", ["got_worse"], 1))
+
+    {_state, acted} =
+      Diagnosis.step_acting(
+        state,
+        acted,
+        on,
+        "act",
+        %{},
+        findings("calibration", ["overfitting", "got_worse"], 1)
+      )
+
+    assert TrainViz.Control.take_changes("act") == [{:checkpoint, "overfitting"}]
+
+    # A new training acts again.
+    {state, _} =
+      Diagnosis.step_acting(Diagnosis.new(), acted, on, "act", %{}, %{type: :start, run: "act"})
+
+    Diagnosis.step_acting(
+      state,
+      MapSet.new(),
+      on,
+      "act",
+      %{},
+      findings("slices", ["got_worse"], 0)
+    )
+
+    assert TrainViz.Control.take_changes("act") == [{:learning_rate_by, 0.5}]
+    TrainViz.Control.reset("act")
+
+    assert_raise ArgumentError, ~r/an action is/, fn -> Diagnosis.actions!(%{"x" => :explode}) end
+  end
+
+  test "act/2 listens, and stops the run on a critical finding" do
+    TrainViz.Control.reset("act2")
+    pid = Diagnosis.act(%{"nan" => :stop, "plateau" => fn _finding -> :ok end}, run: "act2")
+    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "act2"})
+    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 3, epoch: 1, run: "act2"})
+    Process.sleep(100)
+    assert TrainViz.Control.status("act2") == :stop
+
+    # Acting again with the same id replaces it.
+    Diagnosis.act(%{}, run: "act2")
+    Process.sleep(50)
+    refute Process.alive?(pid)
+    TrainViz.Control.reset("act2")
+    TrainViz.stop({Diagnosis, :act, "act2"})
+  end
+end
+
+defmodule TrainViz.Kino.ForkTest do
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  alias TrainViz.Kino.Progress
+
+  setup :configure_livebook_bridge
+
+  test "Progress keeps the learning rate, the changes and the checkpoints" do
+    s = Progress.fresh(nil)
+    s = Progress.apply_event(s, 0, %{}, %{type: :start, epochs: 4, run: "p", learning_rate: 0.01})
+    assert Progress.view(s, 0).learning_rate == 0.01
+
+    s =
+      Progress.apply_event(s, 10, %{}, %{
+        type: :change,
+        change: :learning_rate,
+        value: 0.005,
+        previous: 0.01,
+        epoch: 1,
+        step: 12
+      })
+
+    s = Progress.apply_event(s, 20, %{}, %{type: :checkpoint, epoch: 1, reason: :requested})
+
+    s =
+      Progress.apply_event(s, 30, %{}, %{
+        type: :change,
+        change: :learning_rate,
+        error: "no",
+        epoch: 1,
+        step: 13
+      })
+
+    v = Progress.view(s, 30)
+
+    assert v.learning_rate == 0.005
+
+    assert [%{error: true}, %{at: "epoch 1, step 12", text: "learning rate 0.01 → 0.005"}] =
+             v.changes
+
+    assert v.checkpoints == 1 and v.last_checkpoint == %{epoch: 1, reason: "requested"}
+  end
+
+  test "Progress's slider and button ask the run" do
+    TrainViz.Control.reset("slider")
+    widget = Progress.new(run: "slider", id: :slider_progress)
+    _ = connect(widget)
+    push_event(widget, "learning_rate", %{"value" => 0.02})
+    push_event(widget, "checkpoint", %{})
+    Process.sleep(100)
+    assert TrainViz.Control.take_changes("slider") == [{:learning_rate, 0.02}, :checkpoint]
+    TrainViz.Control.reset("slider")
+    TrainViz.stop(:slider_progress)
+  end
+
+  test "the fork widget follows the branches" do
+    %{data: data, build: build} = TrainViz.CheckpointTest.setup_data()
+    fork = TrainViz.Fork.start(run: "kf", build: build, data: data)
+    widget = TrainViz.Kino.Fork.new(fork, variants: [[[learning_rate: 0.1], [opt: :sgd]]])
+    payload = connect(widget)
+    assert payload.variants == ["learning_rate=0.1 · opt=sgd"]
+    assert [%{name: "kf", status: "waiting"}] = payload.branches
+
+    TrainViz.Fork.fork(fork, [[learning_rate: 0.1]], at: 0)
+
+    build.(%{})
+    |> TrainViz.Axon.attach(run: "kf")
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
+
+    TrainViz.Fork.await(fork, 60_000)
+
+    assert_broadcast_event(widget, "update", %{branches: [_, _]}, 3000)
+    payload = connect(widget)
+    assert payload.metric == "loss" and "loss" in payload.metrics
+    [base, branch] = payload.branches
+    assert base.status == "completed" and length(base.history) == 3
+
+    assert %{parent: "kf", forked_at: 0, status: "completed", history: [[1, %{"loss" => _}], _]} =
+             branch
+
+    TrainViz.Fork.close(fork)
+  end
+end

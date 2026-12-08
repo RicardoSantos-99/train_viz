@@ -12,6 +12,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     holds the training until resumed). For a hand-written loop, call
     `TrainViz.Control.check/1` in it.
 
+    With `TrainViz.Axon.attach/2` it also changes the training while it runs (see
+    `TrainViz.Control.change/2`): a slider for the **learning rate** (for an optimizer
+    of `Polaris.Optimizers` with a constant one; ÷2 and ×2 beside it), a **Checkpoint**
+    button that keeps the state now (`TrainViz.Checkpoint`), and the list of the changes
+    made, with the epoch and step of each.
+
     The estimate uses the mean time of the last epochs (or generations) and the total
     announced by the `:start` event (`epochs` of `Axon.Loop.run/4`) or given in `:total`.
 
@@ -36,10 +42,19 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       TrainViz.listen(
         id,
         fn measurements, meta ->
-          if Map.get(meta, :type) in [:start, :step, :epoch, :generation, :done] do
+          if Map.get(meta, :type) in [
+               :start,
+               :step,
+               :epoch,
+               :generation,
+               :done,
+               :change,
+               :checkpoint
+             ] do
             Kino.JS.Live.cast(
               widget,
-              {:event, time(meta), measurements, Map.drop(meta, [:params, :gradients, :fitness])}
+              {:event, time(meta), measurements,
+               Map.drop(meta, [:params, :gradients, :fitness, :checkpoint])}
             )
           end
 
@@ -74,8 +89,21 @@ if Code.ensure_loaded?(Kino.JS.Live) do
               status: "running",
               started: t,
               total: state.fixed_total || meta[:epochs],
-              hyperparams: Map.get(meta, :hyperparams, %{})
+              hyperparams: Map.get(meta, :hyperparams, %{}),
+              learning_rate: meta[:learning_rate]
           }
+
+        %{type: :change} = m ->
+          state =
+            if m[:change] == :learning_rate and is_number(m[:value]),
+              do: %{state | learning_rate: m[:value]},
+              else: state
+
+          %{state | changes: Enum.take([change_text(m) | state.changes], 8)}
+
+        %{type: :checkpoint} = m ->
+          entry = %{epoch: m[:epoch], reason: to_string(m[:reason])}
+          %{state | checkpoints: [entry | state.checkpoints]}
 
         %{type: :step} = m ->
           state
@@ -124,9 +152,45 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         rate_mark: nil,
         metrics: %{},
         hyperparams: %{},
-        control: "run"
+        control: "run",
+        learning_rate: nil,
+        changes: [],
+        checkpoints: []
       }
     end
+
+    defp change_text(m) do
+      at = "epoch #{m[:epoch]}, step #{m[:step]}"
+
+      text =
+        case m do
+          %{error: error} ->
+            "refused: " <> error
+
+          %{change: :learning_rate, value: v, previous: p} ->
+            "learning rate #{fmt(p)} → #{fmt(v)}"
+
+          %{change: :learning_rate, value: v} ->
+            "learning rate → #{fmt(v)}"
+
+          %{change: :checkpoint} ->
+            "checkpoint kept"
+
+          %{change: :fork, variants: vs} ->
+            "forked into #{length(vs)}"
+
+          %{change: c} ->
+            to_string(c)
+        end
+
+      %{at: at, text: text, error: Map.has_key?(m, :error)}
+    end
+
+    defp fmt(x) when is_float(x) and x != 0 and abs(x) < 1.0e-3,
+      do: :io_lib.format("~.2e", [x]) |> to_string()
+
+    defp fmt(x) when is_float(x), do: x |> Float.round(6) |> to_string()
+    defp fmt(x), do: to_string(x)
 
     defp ensure_started(%{started: nil} = s, t), do: %{s | started: t, status: "running"}
     defp ensure_started(s, _), do: s
@@ -188,7 +252,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           |> Enum.sort_by(fn {k, _} -> {String.starts_with?(k, "validation_"), k} end)
           |> Enum.take(@shown_metrics * 2)
           |> Enum.map(fn {k, v} -> [k, v] end),
-        control: state.control
+        control: state.control,
+        learning_rate: state.learning_rate,
+        changes: state.changes,
+        checkpoints: length(state.checkpoints),
+        last_checkpoint: List.first(state.checkpoints)
       }
     end
 
@@ -209,6 +277,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @impl true
+    def handle_event("learning_rate", %{"value" => value}, ctx)
+        when is_number(value) and value > 0 do
+      TrainViz.Control.change(ctx.assigns.state.run, {:learning_rate, value * 1.0})
+      {:noreply, ctx}
+    end
+
+    def handle_event("checkpoint", _, ctx) do
+      TrainViz.Control.change(ctx.assigns.state.run, :checkpoint)
+      {:noreply, ctx}
+    end
+
     def handle_event("control", %{"action" => action}, ctx)
         when action in ["pause", "resume", "stop"] do
       state = ctx.assigns.state

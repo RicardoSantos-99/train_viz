@@ -22,7 +22,9 @@ defmodule TrainViz.Run do
       numbers only;
     * `:has` — what the events hold, which decides the analyses a run can be opened
       in: `:steps`, `:epochs`, `:validation`, `:params`, `:gradients`, `:timing`,
-      `:generations`, `:start`;
+      `:generations`, `:start`, `:findings`, `:checkpoints` (`TrainViz.Checkpoint`),
+      `:changes` (made while it trained: see `TrainViz.Control.change/2`);
+    * `:forked_from` — `%{run: name, epoch: e}` for a branch of `TrainViz.Fork`;
     * `:params` — the number of parameters of the model, when the weights went by;
     * `:topology` — the model's layers, when the recording was given the model;
     * `:data` — `%{fingerprint: ..., shapes: [...]}` of the data given as `data:`;
@@ -54,6 +56,7 @@ defmodule TrainViz.Run do
     :versions,
     :git,
     :note,
+    :forked_from,
     events: 0,
     hyperparams: %{},
     metrics: %{},
@@ -99,6 +102,8 @@ defmodule TrainViz.Run do
       Map.has_key?(meta, :gradients) && :gradients,
       Map.has_key?(meta, :timing) && :timing,
       type == :findings && :findings,
+      type == :checkpoint && :checkpoints,
+      type == :change && :changes,
       Enum.any?(Map.keys(measurements), &String.starts_with?(to_string(&1), "validation_")) &&
         :validation
     ]
@@ -137,6 +142,7 @@ defmodule TrainViz.Run do
     run
     |> put_new_value(:epochs_planned, Map.get(meta, :epochs))
     |> put_new_value(:params, params_count(meta))
+    |> put_new_value(:forked_from, Map.get(meta, :forked_from))
   end
 
   # Epochs make the history; a run with generations only (TrainViz.Genetic without a
@@ -189,6 +195,7 @@ defmodule TrainViz.Run do
          steps: Map.get(run, :steps),
          hyperparams: Map.get(run, :hyperparams, %{}),
          params: Map.get(run, :params),
+         forked_from: Map.get(run, :forked_from),
          history: history,
          has: run.has |> MapSet.to_list() |> Enum.sort()
        }}
@@ -253,6 +260,9 @@ defmodule TrainViz.Run do
       epochs_planned: run.epochs_planned,
       steps: run.steps,
       events: run.events,
+      forked_from:
+        run.forked_from &&
+          %{run: text(run.forked_from[:run]), epoch: run.forked_from[:epoch]},
       params: run.params,
       hyperparams: Map.new(run.hyperparams, fn {k, v} -> {to_string(k), text(v)} end),
       metrics: numbers(run.metrics),

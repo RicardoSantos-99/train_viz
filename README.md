@@ -166,6 +166,26 @@ Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_opti
   band, the final values as distributions and each seed's gain; a seed clicked is
   picked out everywhere. `TrainViz.Seeds.from_runs/2` compares recorded runs.
 
+### What if I had changed it at epoch 30?
+
+Guide: [`guides/what_if.md`](guides/what_if.md).
+
+* `TrainViz.Fork` and `TrainViz.Kino.Fork`: forks of a running training. At the end of
+  an epoch its state (weights, optimizer's state, step count) is copied into new
+  processes, each with one change (a learning rate, an optimizer, anything the loop is
+  built from), which train on side by side and are drawn live, each line starting where
+  it forked. A rule (`keep: [best: 2, after: 5]`) or a button stops the ones behind;
+  a branch can fork again. Each branch is a run of its own, recorded with where it came
+  from.
+* Live changes (`TrainViz.Control.change/2`): the learning rate of a running Axon
+  training, read from and written to the optimizer's state, with a slider in
+  `TrainViz.Kino.Progress`; a checkpoint now. Each change is an event of the run.
+* `TrainViz.Checkpoint`: `checkpoint: true` keeps the best epoch (or every few, or on
+  request) in the recording, with the whole training state; `load/2` it to predict,
+  `resume/2` to train on from it.
+* Findings that act (`TrainViz.Diagnosis.act/2`, or `on:` in `TrainViz.Kino.Diagnosis`):
+  keep a checkpoint, lower the learning rate or stop when a finding appears.
+
 ### How is it learning?
 
 Guide: [`guides/how_is_it_learning.md`](guides/how_is_it_learning.md).
@@ -365,6 +385,10 @@ download MNIST through `scidata`); the others run on Nx's default backend.
 * `notebooks/regression.livemd` (*EXLA*): California housing prices: a target capped at
   500,000 dollars, a leak made on purpose, the errors and their geography, and a second
   training on the log of the price.
+* `notebooks/forks.livemd` (*EXLA*): California housing again, trained with a learning
+  rate too low; at epoch 4 it forks into three (ten and three times the rate, SGD with
+  momentum), a rule keeps the best two five epochs later, the best checkpoint of all is
+  loaded and trained on.
 
 ### Beyond Axon, across machines
 

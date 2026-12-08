@@ -29,7 +29,7 @@ defmodule TrainViz.MixProject do
 
   @guides ~w(getting_started before_training is_it_learning generalizing something_broken
              is_it_fast_enough learning_rate_and_optimizers how_is_it_learning hyperparameters
-             is_the_difference_real what_is_it_getting_wrong for_whom_does_it_fail
+             is_the_difference_real what_if what_is_it_getting_wrong for_whom_does_it_fail
              can_its_confidence_be_trusted
              when_the_target_is_a_number
              convolutions why_this_prediction
@@ -42,7 +42,14 @@ defmodule TrainViz.MixProject do
       groups_for_extras: [Guides: ~r{guides/}, Project: ["ROADMAP.md"]],
       groups_for_modules: [
         Widgets: [~r/^TrainViz\.Kino/, TrainViz.Selection],
-        Training: [TrainViz.Axon, TrainViz.Control, TrainViz.Genetic, TrainViz.Topology],
+        Training: [
+          TrainViz.Axon,
+          TrainViz.Control,
+          TrainViz.Checkpoint,
+          TrainViz.Fork,
+          TrainViz.Genetic,
+          TrainViz.Topology
+        ],
         Analysis: [
           TrainViz.Attention,
           TrainViz.Attribution,

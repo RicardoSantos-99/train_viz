@@ -1,0 +1,280 @@
+# Forks: what if I had changed it at epoch 5?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:req, "~> 0.5"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+A training is a sequence of choices made before it starts: a learning rate, an
+optimizer. Halfway through, the curves suggest another choice might have been better,
+and the usual answer is to start again with it, from zero, and wait as long again.
+
+This notebook does it differently, on a running training. At the end of an epoch the
+training's state (its weights, its optimizer's state, its step count) is copied into new
+processes, each with one change, and they all train on side by side, drawn live; the
+ones that fall behind are stopped. It also changes the learning rate of a running
+training by hand, keeps checkpoints, lets a finding of the diagnosis act, and trains on
+from the best checkpoint afterwards.
+
+The data: the median house value of California districts (1990 census; Pace and Barry,
+1997, as in Aurélien Géron's book), as in `notebooks/regression.livemd`.
+
+## Data
+
+```elixir
+url = "https://raw.githubusercontent.com/ageron/handson-ml2/master/datasets/housing/housing.csv"
+[header | lines] = Req.get!(url).body |> String.split("\n", trim: true)
+oceans = ["<1H OCEAN", "INLAND", "ISLAND", "NEAR BAY", "NEAR OCEAN"]
+
+rows =
+  for line <- lines, fields = String.split(line, ","), "" not in fields do
+    {numbers, [ocean]} = Enum.split(fields, 9)
+    {value, inputs} = numbers |> Enum.map(&String.to_float/1) |> List.pop_at(8)
+    {inputs ++ Enum.map(oceans, &if(&1 == ocean, do: 1.0, else: 0.0)), value / 100_000}
+  end
+
+:rand.seed(:exsss, {1, 2, 3})
+rows = Enum.shuffle(rows)
+x_all = Nx.tensor(Enum.map(rows, &elem(&1, 0)))
+y_all = Nx.tensor(Enum.map(rows, &[elem(&1, 1)]))
+
+{x_train, y_train} = {x_all[0..15999], y_all[0..15999]}
+{x_val, y_val} = {x_all[16000..-1//1], y_all[16000..-1//1]}
+train = Stream.zip(Nx.to_batched(x_train, 128), Nx.to_batched(y_train, 128))
+{Nx.shape(x_train), Nx.shape(x_val)}
+```
+
+## The training, as a function of its choices
+
+A network with two hidden layers of 64 units, which standardizes its inputs itself. The
+loop is built by a function of a *variant*: the choices that can change. The first
+training is `build.(%{})`; each fork will be `build.(variant)`.
+
+```elixir
+mean = x_train |> Nx.mean(axes: [0]) |> Nx.backend_copy()
+sd = x_train |> Nx.standard_deviation(axes: [0]) |> Nx.max(1.0e-6) |> Nx.backend_copy()
+
+model =
+  Axon.input("x", shape: {nil, 13})
+  |> Axon.nx(fn x -> x |> Nx.subtract(mean) |> Nx.divide(sd) end)
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dense(1)
+
+build = fn variant ->
+  lr = variant[:learning_rate] || 1.0e-4
+
+  optimizer =
+    case variant[:optimizer] do
+      :sgd -> Polaris.Optimizers.sgd(learning_rate: lr, momentum: 0.9)
+      _ -> Polaris.Optimizers.adam(learning_rate: lr)
+    end
+
+  Axon.Loop.trainer(model, :mean_squared_error, optimizer, seed: 0, log: 0)
+end
+
+dir = Path.join(System.tmp_dir!(), "forks")
+File.rm_rf!(dir)
+attach = [
+  model: model,
+  loss: :mean_squared_error,
+  validation: {x_val, y_val},
+  record: dir,
+  checkpoint: true
+]
+:ok
+```
+
+The learning rate, 10⁻⁴, is on the low side for Adam on this problem: a reasonable
+first guess that a look at the curves after a few epochs might question.
+
+## The widgets
+
+The progress, with a slider for the learning rate and a button to keep a checkpoint:
+
+```elixir
+TrainViz.Kino.Progress.new(run: "base")
+```
+
+The diagnosis of the base run. With `on:`, a finding acts when it appears: if the
+validation loss starts climbing while the training loss falls (overfitting), keep a
+checkpoint.
+
+```elixir
+TrainViz.Kino.Diagnosis.new(run: "base", on: %{"overfitting" => :checkpoint})
+```
+
+## The forks
+
+The fork process listens to the base run. Asked before the training, it branches at the
+end of epoch 4 (the fifth) into three: a learning rate ten times higher, three times
+higher, and SGD with momentum instead of Adam. Each branch takes the base's state at that
+epoch; the base goes on unchanged, as the control. The rule: five epochs after the fork,
+the two best by the validation loss go on, the other two are stopped.
+
+```elixir
+fork =
+  TrainViz.Fork.start(
+    run: "base",
+    build: build,
+    data: train,
+    attach: attach,
+    keep: [best: 2, by: "validation_loss", after: 5]
+  )
+
+TrainViz.Fork.fork(
+  fork,
+  [[learning_rate: 1.0e-3], [learning_rate: 3.0e-4], [optimizer: :sgd, learning_rate: 1.0e-3]],
+  at: 4
+)
+```
+
+The branches, live. The buttons stop one, or keep one and stop the others; the button at
+the bottom forks again, from any running branch, into the two variants given here.
+
+```elixir
+TrainViz.Kino.Fork.new(fork,
+  variants: [[[learning_rate: 3.0e-3], [optimizer: :sgd, learning_rate: 3.0e-4]]]
+)
+```
+
+## Training
+
+```elixir
+build.(%{})
+|> TrainViz.Axon.attach([run: "base"] ++ attach)
+|> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
+
+states = TrainViz.Fork.await(fork)
+Map.keys(states)
+```
+
+## What the forks show
+
+The base run, at 10⁻⁴, falls steadily: a validation loss of 0.80 at epoch 4, when the
+forks start. From there, four trainings share the same first five epochs:
+
+| epoch 9 (five after the fork)   | validation loss |
+| ------------------------------- | --------------- |
+| Adam, 10⁻³                      | 0.387           |
+| SGD with momentum, 10⁻³         | 0.427           |
+| Adam, 3·10⁻⁴                    | 0.438           |
+| the base, Adam, 10⁻⁴            | 0.547           |
+
+The rule kept the first two and stopped the others, the base included: a fork can beat
+the training it came from, and then the base is just another branch. Adam at 10⁻³ ended
+at 0.325 after 30 epochs, SGD at 0.358. The learning rate was too low, as suspected, and
+five epochs of each were enough to say so, without retraining anything from zero.
+
+In the widget each branch starts at its parent's value at epoch 4: the curves fan out
+from one point. On this small network the whole thing takes a few seconds on a CPU; on a
+real one, the forks are what the waiting is spent on. Each branch is a process of its
+own, so they train at the same time, sharing the machine.
+
+The diagnosis was told to keep a checkpoint on overfitting. The validation loss kept
+falling in every run, so it never acted; on a longer training, or a smaller dataset, it
+would have kept the state at the moment the validation started to climb.
+
+## By hand
+
+The slider of the progress widget changes the learning rate of the running training
+(÷2 and ×2 beside it), and **Checkpoint** keeps its state now. The same from code, for a
+run that takes long enough to act on:
+
+<!-- livebook:{"force_markdown":true} -->
+
+```elixir
+TrainViz.Control.change("base", {:learning_rate, 3.0e-4})
+TrainViz.Control.change("base", {:learning_rate_by, 0.5})
+TrainViz.Control.change("base", :checkpoint)
+```
+
+Each change goes out as an event, listed in the progress widget with its epoch and step,
+and kept in the recording.
+
+## Checkpoints
+
+Every run kept its best epoch by the validation loss (`checkpoint: true`): each time it
+improved, a `:checkpoint` event with the whole state, recorded with the run.
+
+```elixir
+runs = TrainViz.Runs.list(dir)
+
+for r <- runs do
+  ckpts = TrainViz.Checkpoint.list(r.path, run: r.name)
+  best = Enum.filter(ckpts, &(&1.reason == :best)) |> List.last()
+  {r.name, r.status, length(ckpts), best && best.epoch, best && elem(best.metric, 1)}
+end
+```
+
+The best checkpoint of all, loaded, predicts the validation set as it was then:
+
+```elixir
+{winner, best} =
+  runs
+  |> Enum.map(&{&1, TrainViz.Checkpoint.load(&1.path, run: &1.name)})
+  |> Enum.min_by(fn {_, c} -> elem(c.metric, 1) end)
+
+pred = Axon.predict(model, TrainViz.Checkpoint.model_state(best), x_val)
+rmse = pred |> Nx.subtract(y_val) |> Nx.pow(2) |> Nx.mean() |> Nx.sqrt() |> Nx.to_number()
+{winner.name, best.epoch, rmse * 100_000}
+```
+
+The best of all is Adam at 10⁻³ at its last epoch: a typical error (RMSE) of about
+57,000 dollars, for districts worth about 200,000 on average.
+
+And training goes on from it: the same loop, from the epoch after the checkpoint, with
+its weights and its optimizer's state (its learning rate included: the checkpoint's).
+
+```elixir
+TrainViz.Kino.Progress.new(run: "resumed")
+```
+
+```elixir
+variant = Map.new(winner.hyperparams)
+
+build.(variant)
+|> TrainViz.Axon.attach(Keyword.merge(attach, run: "resumed", checkpoint: false))
+|> TrainViz.Checkpoint.resume(best)
+|> Axon.Loop.run(train, %{}, epochs: 10)
+
+:ok
+```
+
+The validation loss went on from 0.325 to 0.311 in ten more epochs, continuing where
+the checkpoint left it, with no jump.
+
+## Every run
+
+The runs table has every branch as a run of its own; its details say where it forked
+from.
+
+```elixir
+TrainViz.Kino.Runs.new(dir)
+```
+
+## In short
+
+* At the end of an epoch, a training's whole state can be copied into new processes,
+  each with one change; they train on side by side, live, and a rule (or a button) keeps
+  the best.
+* A branch takes the optimizer's state with it when the optimizer is the same, its own
+  learning rate included: Adam's moments go on, the step size changes.
+* The learning rate of a running training is a value in the optimizer's state: a slider
+  can change it, and each change is an event of the run.
+* Checkpoints are events too: the best epoch of every run is in its recording, to
+  predict with or to train on from.
+
+More in the guide `guides/what_if.md`.

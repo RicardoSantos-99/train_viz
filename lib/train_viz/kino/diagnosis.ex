@@ -12,7 +12,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     calls `TrainViz.Diagnosis.report/3`. Each finding says where it comes from, as of
     which epoch, and which widget shows it.
 
-    Options: `:run` (only follow this run), `:id` (listener id, default
+    With `:on`, findings act on the training when they appear: keep a checkpoint, lower
+    the learning rate, stop (see `TrainViz.Diagnosis.act/2`):
+
+        TrainViz.Kino.Diagnosis.new(run: "adam", on: %{"overfitting" => :checkpoint})
+
+    Options: `:run` (only follow this run), `:on`, `:id` (listener id, default
     `:train_viz_diagnosis`), and `:loss`, `:batch_size` as in `TrainViz.Diagnosis.new/1`.
     """
 
@@ -25,13 +30,19 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @flush 300
 
     def new(opts \\ []) do
-      TrainViz.Args.options!(opts, ~w(run id loss batch_size)a, "TrainViz.Kino.Diagnosis.new/1")
+      TrainViz.Args.options!(
+        opts,
+        ~w(run id loss batch_size on)a,
+        "TrainViz.Kino.Diagnosis.new/1"
+      )
+
       id = Keyword.get(opts, :id, :train_viz_diagnosis)
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           state: Diagnosis.new(Keyword.take(opts, [:loss, :batch_size])),
-          run: opts[:run]
+          run: opts[:run],
+          on: Diagnosis.actions!(Keyword.get(opts, :on, %{}))
         })
 
       TrainViz.listen(
@@ -48,7 +59,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def init(opts, ctx) do
-      {:ok, assign(ctx, state: opts.state, run: opts.run, scheduled: false)}
+      {:ok,
+       assign(ctx,
+         state: opts.state,
+         run: opts.run,
+         on: opts.on,
+         acted: MapSet.new(),
+         scheduled: false
+       )}
     end
 
     @impl true
@@ -58,8 +76,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def handle_cast({:event, measurements, meta}, ctx) do
-      state = Diagnosis.observe(ctx.assigns.state, measurements, meta)
-      {:noreply, ctx |> assign(state: state) |> schedule()}
+      a = ctx.assigns
+
+      {state, acted} =
+        Diagnosis.step_acting(a.state, a.acted, a.on, a.run || meta[:run], measurements, meta)
+
+      {:noreply, ctx |> assign(state: state, acted: acted) |> schedule()}
     end
 
     @impl true

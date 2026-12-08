@@ -160,6 +160,7 @@ defmodule TrainViz.Runs do
       epochs_planned: summary.epochs_planned,
       steps: summary.steps,
       params: summary.params,
+      forked_from: Map.get(summary, :forked_from),
       topology: Map.get(header, :topology),
       data: Map.get(header, :data),
       backend: Map.get(header, :backend),

@@ -42,10 +42,27 @@ if Code.ensure_loaded?(Axon) do
         (one file per run, named after `:run` and the time), a `.tvr` file, or
         `[path: ..., note: ..., tags: [...], data: x, params: false]`. The recording
         gets the run's name, hyperparameters and `:model`, and stops with the run.
+      * `:forked_from` — set by `TrainViz.Fork` on the loops of its branches:
+        `%{run: name, epoch: e}`, carried by the `:start` event.
+      * `:checkpoint` — keep the training's state at the best epoch (`true`: by the
+        validation loss, or the loss), by another metric (`best: "validation_accuracy"`)
+        and/or every few epochs (`every: 10`), as `:checkpoint` events that a recording
+        keeps. See `TrainViz.Checkpoint`.
 
     The validation metrics also go into the loop state, as `Axon.Loop.validate/4` does,
     so `Axon.Loop.early_stop("validation_loss")` or `Axon.Loop.reduce_lr_on_plateau/3`
     attached **after** this adapter can monitor them.
+
+    ## Changes while it trains
+
+    Between two steps it applies the changes asked with `TrainViz.Control.change/2` (the
+    learning rate, a checkpoint now) and a fork asked by `TrainViz.Fork`, and emits a
+    `:change` event for each. The optimizers of `Polaris.Optimizers` with a constant
+    learning rate keep it in their state (as `-learning_rate`, the first element of the
+    state, which `Axon.Loop.reduce_lr_on_plateau/3` changes too): with one of those, the
+    `:start` event carries `:learning_rate` and `TrainViz.Kino.Progress` shows a slider.
+    With a schedule, or an optimizer of another shape, the change is refused (the
+    `:change` event says why).
 
     Besides `:step` and `:epoch`, the adapter emits `%{type: :start, epochs: n}` when the
     loop starts (with the initial `:params`, unless `params: false`) and
@@ -129,10 +146,14 @@ if Code.ensure_loaded?(Axon) do
           :metrics,
           :gradients,
           :timing,
-          :record
+          :record,
+          :checkpoint,
+          :forked_from
         ],
         "TrainViz.Axon.attach/2"
       )
+
+      checkpoint = prepare_checkpoint(Keyword.get(opts, :checkpoint))
 
       every = Keyword.get(opts, :every, 10)
       run = Keyword.get(opts, :run)
@@ -157,7 +178,8 @@ if Code.ensure_loaded?(Axon) do
       validation = prepare_validation(opts)
       params? = Keyword.get(opts, :params, true)
       record = prepare_record(opts)
-      loop = lifecycle(loop, counter, run, params?, record)
+      forked_from = Keyword.get(opts, :forked_from)
+      loop = lifecycle(loop, counter, run, params?, record, forked_from)
 
       # Epoch events always go out (with the epoch's metrics); `params: false` only leaves
       # the weights out of them.
@@ -171,12 +193,13 @@ if Code.ensure_loaded?(Axon) do
 
       loop
       |> Axon.Loop.handle_event(:epoch_completed, &epoch(&1, extras, run))
+      |> Axon.Loop.handle_event(:epoch_completed, &after_epoch(&1, checkpoint, counter, run))
       |> last_epoch(counter)
     end
 
     # A :start event when the loop starts and a :done event when it returns, completed or
     # halted (Axon fires no event at the end, so the output transform is wrapped).
-    defp lifecycle(loop, counter, {run, hyper}, params?, record) do
+    defp lifecycle(loop, counter, {run, hyper}, params?, record, forked_from) do
       loop =
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
@@ -185,10 +208,14 @@ if Code.ensure_loaded?(Axon) do
           # A new recording for every run of the loop, started before its first event.
           if record, do: start_recording(record, run, hyper)
           TrainViz.Control.reset(run)
-          # The same loop can be run again: start counting from zero.
-          :counters.put(counter, 1, 0)
-          Process.delete({__MODULE__, {counter, :step}})
-          Process.delete({__MODULE__, {counter, :epoch}})
+          Process.delete({__MODULE__, counter, :best})
+          Process.delete({__MODULE__, counter, :forks})
+          # The same loop can be run again: start counting from zero, or from where a
+          # resumed or forked state left off.
+          {i, total} = resumed(state.step_state)
+          :counters.put(counter, 1, i)
+          Process.put({__MODULE__, {counter, :step}}, {i, total})
+          Process.put({__MODULE__, {counter, :epoch}}, {i, total})
 
           meta = %{
             type: :start,
@@ -198,6 +225,14 @@ if Code.ensure_loaded?(Axon) do
             run: run,
             hyperparams: hyper
           }
+
+          meta = if forked_from, do: Map.put(meta, :forked_from, forked_from), else: meta
+
+          meta =
+            case learning_rate(state.step_state) do
+              nil -> meta
+              lr -> Map.put(meta, :learning_rate, lr)
+            end
 
           # The initial weights: where the path of TrainViz.Kino.Landscape starts.
           meta = if params?, do: Map.put(meta, :params, params(state.step_state)), else: meta
@@ -213,6 +248,11 @@ if Code.ensure_loaded?(Axon) do
               {:halt_loop, state}
 
             :continue ->
+              state =
+                run
+                |> TrainViz.Control.take_changes()
+                |> Enum.reduce(state, &apply_change(&1, &2, counter, {run, hyper}))
+
               {:continue, state}
           end
         end)
@@ -226,6 +266,215 @@ if Code.ensure_loaded?(Axon) do
         end)
       else
         loop
+      end
+    end
+
+    ## Changes, checkpoints, forks
+
+    # Where the counters start: 0, or the steps of a resumed or forked state (`i`, with
+    # the loss so far, for the interval loss).
+    defp resumed(%{i: i, loss: loss}) do
+      i = Nx.to_number(i)
+      total = with l when is_number(l) <- Nx.to_number(loss), do: l * i
+      {i, if(is_number(total), do: total, else: 0.0)}
+    end
+
+    defp resumed(_), do: {0, 0.0}
+
+    @doc false
+    # The learning rate of a Polaris optimizer built with a constant one: its state's
+    # first element is %{scale: -learning_rate}. Nil otherwise.
+    def learning_rate(%{optimizer_state: opt}) when is_tuple(opt) and tuple_size(opt) > 0 do
+      case elem(opt, 0) do
+        %{scale: s} = first when map_size(first) == 1 ->
+          case scalar(s) do
+            x when is_number(x) and x < 0 -> -x
+            _ -> nil
+          end
+
+        _ ->
+          nil
+      end
+    end
+
+    def learning_rate(_), do: nil
+
+    defp scalar(%Nx.Tensor{} = t),
+      do: if(Nx.size(t) == 1, do: t |> Nx.reshape({}) |> Nx.to_number())
+
+    defp scalar(x) when is_number(x), do: x
+    defp scalar(_), do: nil
+
+    defp set_learning_rate(state, lr) do
+      %{optimizer_state: opt} = step_state = state.step_state
+      %{scale: s} = elem(opt, 0)
+      new = if is_number(s), do: -lr, else: s |> Nx.multiply(0) |> Nx.subtract(lr)
+      opt = put_elem(opt, 0, %{scale: new})
+      %{state | step_state: %{step_state | optimizer_state: opt}}
+    end
+
+    defp change_meta(state, counter, {run, hyper}, change) do
+      Map.merge(
+        %{
+          type: :change,
+          epoch: state.epoch,
+          step: :counters.get(counter, 1),
+          run: run,
+          hyperparams: hyper
+        },
+        change
+      )
+    end
+
+    defp apply_change({kind, x}, state, counter, run)
+         when kind in [:learning_rate, :learning_rate_by] do
+      case learning_rate(state.step_state) do
+        nil ->
+          TrainViz.emit(
+            %{},
+            change_meta(state, counter, run, %{
+              change: :learning_rate,
+              error:
+                "the learning rate cannot change: the optimizer does not keep a constant " <>
+                  "one in its state (a schedule, or not one of Polaris.Optimizers)"
+            })
+          )
+
+          state
+
+        lr ->
+          new = if kind == :learning_rate, do: x, else: lr * x
+          state = set_learning_rate(state, new)
+
+          TrainViz.emit(
+            %{},
+            change_meta(state, counter, run, %{change: :learning_rate, value: new, previous: lr})
+          )
+
+          state
+      end
+    end
+
+    defp apply_change(:checkpoint, state, counter, run) do
+      keep(state, counter, run, :requested, nil)
+      TrainViz.emit(%{}, change_meta(state, counter, run, %{change: :checkpoint}))
+      state
+    end
+
+    defp apply_change({:checkpoint, reason}, state, counter, run) do
+      keep(state, counter, run, reason, nil)
+      TrainViz.emit(%{}, change_meta(state, counter, run, %{change: :checkpoint, reason: reason}))
+      state
+    end
+
+    # A fork waits for the end of the epoch.
+    defp apply_change({:fork, _pid, _ref, _variants, _at} = fork, state, counter, _run) do
+      Process.put(
+        {__MODULE__, counter, :forks},
+        Process.get({__MODULE__, counter, :forks}, []) ++ [fork]
+      )
+
+      state
+    end
+
+    defp apply_change(_other, state, _counter, _run), do: state
+
+    defp keep(state, counter, {run, hyper}, reason, metric) do
+      TrainViz.emit(%{}, %{
+        type: :checkpoint,
+        epoch: state.epoch,
+        step: :counters.get(counter, 1),
+        run: run,
+        hyperparams: hyper,
+        reason: reason,
+        metric: metric,
+        checkpoint: TrainViz.Checkpoint.snapshot(state)
+      })
+    end
+
+    # `checkpoint: true | [best: metric | true, every: n]` -> %{best: name | :auto | nil, every: n | nil}
+    defp prepare_checkpoint(nil), do: nil
+    defp prepare_checkpoint(false), do: nil
+    defp prepare_checkpoint(true), do: %{best: :auto, every: nil}
+
+    defp prepare_checkpoint(opts) when is_list(opts) do
+      TrainViz.Args.options!(opts, [:best, :every], "checkpoint:")
+
+      # Without best:, the best epoch is kept unless only every: is given.
+      best =
+        case Keyword.get(opts, :best, not Keyword.has_key?(opts, :every)) do
+          true -> :auto
+          false -> nil
+          nil -> nil
+          name when is_binary(name) or is_atom(name) -> to_string(name)
+        end
+
+      every = opts[:every]
+
+      unless every == nil or (is_integer(every) and every > 0),
+        do:
+          raise(
+            ArgumentError,
+            "checkpoint: every: must be a number of epochs, got: #{inspect(every)}"
+          )
+
+      %{best: best, every: every}
+    end
+
+    defp prepare_checkpoint(other),
+      do:
+        raise(
+          ArgumentError,
+          "checkpoint: expects true or [best: metric, every: n], got: #{inspect(other)}"
+        )
+
+    # After the epoch event: the checkpoints due, then the forks asked during the epoch.
+    defp after_epoch(state, checkpoint, counter, run) do
+      measured = Process.get({__MODULE__, counter, :measured}, %{})
+      if checkpoint, do: checkpoints(state, checkpoint, measured, counter, run)
+
+      {due, later} =
+        Process.get({__MODULE__, counter, :forks}, [])
+        |> Enum.split_with(fn {:fork, _, _, _, at} -> at == nil or state.epoch >= at end)
+
+      Process.put({__MODULE__, counter, :forks}, later)
+
+      for {:fork, pid, ref, variants, _at} <- due do
+        send(pid, {:train_viz_fork, ref, elem(run, 0), TrainViz.Checkpoint.snapshot(state)})
+        TrainViz.emit(%{}, change_meta(state, counter, run, %{change: :fork, variants: variants}))
+      end
+
+      {:continue, state}
+    end
+
+    defp checkpoints(state, %{best: best, every: every}, measured, counter, run) do
+      name =
+        case best do
+          name when is_binary(name) -> name
+          _ -> if Map.has_key?(measured, "validation_loss"), do: "validation_loss", else: "loss"
+        end
+
+      value = Map.get(measured, name)
+      metric = if is_number(value), do: {name, value}
+
+      improved =
+        if best && is_number(value) do
+          case Process.get({__MODULE__, counter, :best}) do
+            nil -> true
+            prev -> TrainViz.better?(name, value, prev)
+          end
+        end
+
+      cond do
+        improved ->
+          Process.put({__MODULE__, counter, :best}, value)
+          keep(state, counter, run, :best, metric)
+
+        every && rem(state.epoch + 1, every) == 0 ->
+          keep(state, counter, run, :every, metric)
+
+        true ->
+          :ok
       end
     end
 
@@ -504,7 +753,9 @@ if Code.ensure_loaded?(Axon) do
       metrics =
         state.metrics |> TrainViz.to_numbers() |> interval_loss(state, {extras.counter, :epoch})
 
-      TrainViz.emit(Map.merge(metrics, validation), meta)
+      measured = Map.merge(metrics, validation)
+      Process.put({__MODULE__, extras.counter, :measured}, measured)
+      TrainViz.emit(measured, meta)
 
       # Like Axon.Loop.validate/4: handlers attached after this one (early_stop,
       # reduce_lr_on_plateau, checkpoint) can monitor "validation_loss".
