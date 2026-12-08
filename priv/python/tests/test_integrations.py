@@ -1,8 +1,13 @@
 """The callbacks for Lightning and the Hugging Face Trainer, with the real libraries
 (skipped where they are not installed)."""
 
-import importlib.util
 import os
+import sys
+
+# The package next to this folder, from wherever the tests are run.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import importlib.util
 import tempfile
 import time
 import unittest

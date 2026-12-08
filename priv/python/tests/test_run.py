@@ -1,4 +1,9 @@
 import os
+import sys
+
+# The package next to this folder, from wherever the tests are run.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import struct
 import tempfile
 import threading
