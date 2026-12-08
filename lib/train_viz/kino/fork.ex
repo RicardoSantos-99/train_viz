@@ -48,14 +48,25 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
     @impl true
     def handle_connect(ctx) do
-      payload = payload(ctx.assigns)
+      payload =
+        case ctx.assigns.last do
+          %{alive: false} = last -> last
+          _ -> payload(ctx.assigns)
+        end
+
       {:ok, payload, assign(ctx, last: payload)}
     end
 
     @impl true
     def handle_info(:poll, ctx) do
-      Process.send_after(self(), :poll, @poll)
       payload = payload(ctx.assigns)
+
+      # Once the fork process is gone (closed, or a cell evaluated again started
+      # another), the widget keeps what it last showed, without the buttons.
+      payload =
+        if payload.alive, do: payload, else: %{(ctx.assigns.last || payload) | alive: false}
+
+      if payload.alive, do: Process.send_after(self(), :poll, @poll)
 
       if payload != ctx.assigns.last do
         broadcast_event(ctx, "update", payload)
@@ -67,30 +78,38 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
     @impl true
     def handle_event("stop", %{"name" => name}, ctx) do
-      TrainViz.Fork.stop(ctx.assigns.fork, name)
+      safely(fn -> TrainViz.Fork.stop(ctx.assigns.fork, name) end)
       {:noreply, ctx}
     end
 
     def handle_event("keep", %{"name" => name}, ctx) do
-      TrainViz.Fork.keep(ctx.assigns.fork, name)
+      safely(fn -> TrainViz.Fork.keep(ctx.assigns.fork, name) end)
       {:noreply, ctx}
     end
 
     def handle_event("fork", %{"set" => i, "from" => from}, ctx) do
       case Enum.at(ctx.assigns.variants, i) do
         nil -> :ok
-        set -> TrainViz.Fork.fork(ctx.assigns.fork, set, from: from)
+        set -> safely(fn -> TrainViz.Fork.fork(ctx.assigns.fork, set, from: from) end)
       end
 
       {:noreply, ctx}
     end
 
+    # A click that arrives after the fork process is gone does nothing.
+    defp safely(fun) do
+      fun.()
+    catch
+      :exit, _ -> :ok
+    end
+
     @doc false
     def payload(%{fork: fork} = a) do
-      branches = if Process.alive?(fork), do: TrainViz.Fork.branches(fork), else: []
+      branches = safely_branches(fork)
 
       names =
-        branches |> Enum.flat_map(fn b -> Enum.flat_map(b.history, &Map.keys(elem(&1, 1))) end)
+        (branches || [])
+        |> Enum.flat_map(fn b -> Enum.flat_map(b.history, &Map.keys(elem(&1, 1))) end)
 
       names = names |> Enum.uniq() |> Enum.sort()
 
@@ -101,13 +120,13 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
       %{
         metric: metric,
         metrics: names,
-        alive: Process.alive?(fork),
+        alive: branches != nil,
         variants:
           Enum.map(a.variants, fn set ->
             Enum.map_join(set, " · ", &(TrainViz.Fork.name("", &1) |> String.trim_leading(" › ")))
           end),
         branches:
-          Enum.map(branches, fn b ->
+          Enum.map(branches || [], fn b ->
             %{
               name: b.name,
               parent: b.parent,
@@ -118,6 +137,12 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
             }
           end)
       }
+    end
+
+    defp safely_branches(fork) do
+      TrainViz.Fork.branches(fork)
+    catch
+      :exit, _ -> nil
     end
 
     defp numbers(m), do: for({k, v} <- m, is_number(v), into: %{}, do: {k, v})

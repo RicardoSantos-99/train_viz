@@ -52,7 +52,9 @@ checkpoint. The loss goes on from where it was; the learning rate is the checkpo
 
 Early in a training almost every epoch is the best so far: each keeps a checkpoint,
 about three times the size of the weights for Adam. Record with `params: false` to keep
-the weights of the other epochs out of the file.
+the weights of the other epochs out of the file. A checkpoint is kept only where its
+event is recorded: without a recording, `TrainViz.Checkpoint` has nothing to load. A
+follower (`TrainViz.Remote`) receives the checkpoints only with `params: true`.
 
 ## Findings that act
 
@@ -65,7 +67,8 @@ TrainViz.Kino.Diagnosis.new(run: "adam",
 When a finding of the diagnosis appears (see `guides/something_broken.md`), it acts on
 the training: keep a checkpoint (named after the finding), change the learning rate,
 pause or stop, or call a function. Once per finding and training. Without Livebook,
-`TrainViz.Diagnosis.act/2` does the same.
+`TrainViz.Diagnosis.act/2` does the same; without `run:`, it diagnoses every run on its
+own, a base and each of its forks.
 
 ## Forks
 

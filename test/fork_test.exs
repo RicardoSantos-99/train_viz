@@ -75,6 +75,8 @@ defmodule TrainViz.CheckpointTest do
 
     [run] = TrainViz.Runs.list(dir)
     assert :checkpoints in run.has and :changes in run.has
+    # A report of it leaves the checkpoints out.
+    assert byte_size(TrainViz.Report.html(path)) < 200_000
 
     best = Checkpoint.load(path)
     assert best.epoch == 3
@@ -372,6 +374,30 @@ defmodule TrainViz.ActTest do
     TrainViz.Control.reset("act2")
     TrainViz.stop({Diagnosis, :act, "act2"})
   end
+
+  test "act/2 without run: each run on its own, as a base and its forks" do
+    Enum.each(["act base", "act fork"], &TrainViz.Control.reset/1)
+    pid = Diagnosis.act(%{"nan" => :stop}, id: :act_all)
+
+    # A fork breaks: it stops, the base goes on. Then the base breaks too: it stops as
+    # well (the finding acted on the fork, not yet on the base).
+    TrainViz.emit(%{}, %{type: :start, run: "act base", epochs: 5})
+    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "act base"})
+    TrainViz.emit(%{}, %{type: :start, run: "act fork", epochs: 5})
+    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 9, epoch: 1, run: "act fork"})
+    Process.sleep(100)
+    assert TrainViz.Control.status("act fork") == :stop
+    assert TrainViz.Control.status("act base") == :run
+
+    TrainViz.emit(%{"loss" => 0.9}, %{type: :epoch, epoch: 1, run: "act base"})
+    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 10, epoch: 2, run: "act base"})
+    Process.sleep(100)
+    assert TrainViz.Control.status("act base") == :stop
+
+    send(pid, :stop)
+    TrainViz.stop(:act_all)
+    Enum.each(["act base", "act fork"], &TrainViz.Control.reset/1)
+  end
 end
 
 defmodule TrainViz.Kino.ForkTest do
@@ -456,6 +482,10 @@ defmodule TrainViz.Kino.ForkTest do
     assert %{parent: "kf", forked_at: 0, status: "completed", history: [[1, %{"loss" => _}], _]} =
              branch
 
+    # Closed: it keeps the branches it showed, and a late click does nothing.
     TrainViz.Fork.close(fork)
+    assert_broadcast_event(widget, "update", %{alive: false, branches: [_, _]}, 3000)
+    push_event(widget, "stop", %{"name" => "kf"})
+    assert %{alive: false, branches: [_, _]} = connect(widget)
   end
 end

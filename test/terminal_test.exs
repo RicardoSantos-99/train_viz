@@ -35,6 +35,24 @@ defmodule TrainViz.TerminalTest do
     TrainViz.emit(%{}, %{type: :done, run: name, status: status, epoch: length(losses) - 1})
   end
 
+  test "a line per change made while it trains", %{device: device} do
+    {:ok, _} = Terminal.start(id: :terminal_test, device: device, color: false, progress: false)
+    TrainViz.emit(%{}, %{type: :start, run: "lr", epochs: 3})
+    at = %{type: :change, run: "lr", epoch: 1, step: 9}
+    TrainViz.emit(%{}, Map.merge(at, %{change: :learning_rate, value: 5.0e-4, previous: 1.0e-3}))
+    TrainViz.emit(%{}, Map.merge(at, %{change: :checkpoint, reason: "overfitting"}))
+    TrainViz.emit(%{}, Map.merge(at, %{change: :learning_rate, error: "cannot change"}))
+    TrainViz.emit(%{}, Map.merge(at, %{change: :fork, variants: [[a: 1], [a: 2]]}))
+    TrainViz.emit(%{}, Map.merge(at, %{change: :something_new}))
+
+    assert output(device) |> String.split("\n", trim: true) |> tl() == [
+             "↳ learning rate 0.001 → 0.0005  epoch 2, step 9",
+             "↳ checkpoint (overfitting)  epoch 2, step 9",
+             "↳ cannot change  epoch 2, step 9",
+             "↳ forked into 2 branches  epoch 2, step 9"
+           ]
+  end
+
   test "a line per epoch, and a last line with the best", %{device: device} do
     {:ok, _} = Terminal.start(id: :terminal_test, device: device, color: false, progress: false)
     run("adam", [0.9, 0.5, 0.6])

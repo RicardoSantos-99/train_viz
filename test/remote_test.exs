@@ -132,6 +132,37 @@ defmodule TrainViz.RemoteTest do
     Remote.stop(tail)
   end
 
+  test "without the weights, a checkpoint comes without its state", %{dir: dir} do
+    path = Path.join(dir, "ckpt.tvr")
+    rec = TrainViz.record(path, run: "ck", until: :stop, git: false)
+    tail = Remote.tail(path, poll: 30, id: :ckpt, params: false, as: "ck here")
+    here = Path.join(dir, "here.tvr")
+    copy = TrainViz.record(here, run: "ck here", until: :stop, git: false)
+
+    TrainViz.emit(%{}, %{type: :start, run: "ck"})
+    state = %{model_state: %{"dense" => %{"kernel" => Nx.tensor([1.0])}}}
+
+    TrainViz.emit(%{}, %{
+      type: :checkpoint,
+      run: "ck",
+      epoch: 0,
+      reason: :best,
+      checkpoint: %{epoch: 0, step_state: state}
+    })
+
+    assert_receive {:got, _, %{type: :checkpoint, run: "ck here"} = meta}, 2000
+    refute Map.has_key?(meta, :checkpoint)
+    assert meta.reason == :best
+
+    Remote.stop(tail)
+    Recorder.stop(copy)
+    Recorder.stop(rec)
+
+    # The follower's recording has the event, not a checkpoint to load.
+    assert TrainViz.Checkpoint.list(here) == []
+    assert [%{epoch: 0}] = TrainViz.Checkpoint.list(path)
+  end
+
   test "requests reach only the runs followed; a bad request is passed over", %{dir: dir} do
     path = Path.join(dir, "only.tvr")
     control = path <> ".control"

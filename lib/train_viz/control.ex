@@ -27,7 +27,11 @@ defmodule TrainViz.Control do
     * `{:learning_rate, x}` — the learning rate becomes `x`; `{:learning_rate_by, f}`
       multiplies it by `f`. For an optimizer of `Polaris.Optimizers` built with a
       constant learning rate (not a schedule);
-    * `:checkpoint` — keep the training's state now (see `TrainViz.Checkpoint`).
+    * `:checkpoint` — keep the training's state now (see `TrainViz.Checkpoint`);
+      `{:checkpoint, reason}` with the reason it is listed under (an atom or a string).
+
+  A change asked before the training starts is not kept for it: the start of a run
+  clears what was asked of the previous one.
 
   Each change is applied once, even when it reaches the training by two ways (a node and
   its recording's `.control` file), and each applied change goes out as a `:change`
@@ -90,7 +94,7 @@ defmodule TrainViz.Control do
       raise(
         ArgumentError,
         "a change is {:learning_rate, x}, {:learning_rate_by, factor} (positive numbers) " <>
-          "or :checkpoint, got: #{inspect(change)}"
+          "or :checkpoint / {:checkpoint, reason}, got: #{inspect(change)}"
       )
 
   @doc false

@@ -252,9 +252,9 @@ defmodule TrainViz.Diagnosis do
   per finding and training, when the finding first shows up active (a "good" finding
   never acts). `TrainViz.Kino.Diagnosis` does the same with its `:on` option.
 
-  Returns the pid of the process that listens; options: `:run` (only this run; the
-  actions go to the run of the finding's events otherwise), `:id` (listener id), and
-  those of `new/1`.
+  Returns the pid of the process that listens; options: `:run` (only this run; otherwise
+  every run is diagnosed on its own, a base and its forks too, and the actions go to the
+  run of the finding), `:id` (listener id), and those of `new/1`.
   """
   def act(on, opts \\ []) do
     TrainViz.Args.options!(opts, ~w(run id loss batch_size)a, "TrainViz.Diagnosis.act/2")
@@ -264,10 +264,7 @@ defmodule TrainViz.Diagnosis do
     # Acting again with the same id replaces the previous one.
     with pid when is_pid(pid) <- :persistent_term.get({__MODULE__, id}, nil), do: send(pid, :stop)
 
-    pid =
-      spawn(fn ->
-        acting(new(Keyword.take(opts, [:loss, :batch_size])), on, opts[:run], MapSet.new())
-      end)
+    pid = spawn(fn -> acting(%{}, Keyword.take(opts, [:loss, :batch_size]), on, opts[:run]) end)
 
     :persistent_term.put({__MODULE__, id}, pid)
 
@@ -282,11 +279,15 @@ defmodule TrainViz.Diagnosis do
     pid
   end
 
-  defp acting(state, on, run, acted) do
+  # A diagnosis per run: without `run:`, several can train at once (a base and its
+  # forks), and the start of one must not clear what was seen of the others.
+  defp acting(runs, new_opts, on, run) do
     receive do
       {:event, m, meta} ->
-        {state, acted} = step_acting(state, acted, on, run || meta[:run], m, meta)
-        acting(state, on, run, acted)
+        name = run || meta[:run]
+        {state, acted} = Map.get_lazy(runs, name, fn -> {new(new_opts), MapSet.new()} end)
+        {state, acted} = step_acting(state, acted, on, name, m, meta)
+        acting(Map.put(runs, name, {state, acted}), new_opts, on, run)
 
       :stop ->
         :ok

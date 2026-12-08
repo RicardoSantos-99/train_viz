@@ -62,6 +62,10 @@ defmodule TrainViz.Remote do
       `Landscape`. Give `params: true`, or `params: ["dense_0", ...]` for only some
       layers (a widget that predicts needs them all).
 
+  A checkpoint (`TrainViz.Checkpoint`) holds the weights and the optimizer's state: only
+  `params: true` sends it. Otherwise its event comes without it, so that the widgets
+  still see when one was kept.
+
   `tail/2` reads whatever the file holds (`params: false` to drop the weights after
   reading; record with `params: false` to keep them out of the file).
 
@@ -569,11 +573,11 @@ defmodule TrainViz.Remote do
       case meta do
         %{params: %{} = params} ->
           meta
-          |> Map.drop([:params, :gradients])
+          |> Map.drop([:params, :gradients, :checkpoint])
           |> Map.put_new(:params_count, TrainViz.Run.count_params(params))
 
         _ ->
-          Map.drop(meta, [:params, :gradients])
+          Map.drop(meta, [:params, :gradients, :checkpoint])
       end
 
     {measurements, meta}
@@ -582,8 +586,11 @@ defmodule TrainViz.Remote do
   defp keep({measurements, meta}, layers) when is_list(layers) do
     names = Enum.map(layers, &to_string/1)
 
+    # Some layers of a checkpoint would not resume a training: none.
     meta =
-      for key <- [:params, :gradients], is_map(meta[key]), reduce: meta do
+      for key <- [:params, :gradients],
+          is_map(meta[key]),
+          reduce: Map.delete(meta, :checkpoint) do
         meta -> Map.put(meta, key, take_layers(meta[key], names))
       end
 

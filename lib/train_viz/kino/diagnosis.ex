@@ -17,6 +17,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
         TrainViz.Kino.Diagnosis.new(run: "adam", on: %{"overfitting" => :checkpoint})
 
+    The widget is one diagnosis: give it `run:` when several runs train at once (a base
+    and its forks), or act on all of them with `TrainViz.Diagnosis.act/2`, which
+    diagnoses each on its own.
+
     Options: `:run` (only follow this run), `:on`, `:id` (listener id, default
     `:train_viz_diagnosis`), and `:loss`, `:batch_size` as in `TrainViz.Diagnosis.new/1`.
     """

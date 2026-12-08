@@ -115,8 +115,11 @@ defmodule TrainViz.Checkpoint do
 
     run.path
     |> TrainViz.Recorder.stream(session: run.session)
+    # A follower that dropped the weights (`TrainViz.Remote`, `params: false`) records
+    # the event without its state: not a checkpoint to load.
     |> Stream.filter(fn {_, _, meta} ->
-      Map.get(meta, :type) == :checkpoint and Map.get(meta, :run) == run.name
+      Map.get(meta, :type) == :checkpoint and Map.get(meta, :run) == run.name and
+        is_map(Map.get(meta, :checkpoint))
     end)
     |> Enum.map(fn {_, _, meta} ->
       %{
@@ -143,6 +146,9 @@ defmodule TrainViz.Checkpoint do
     goes on at the checkpoint's, whatever the loop was built with. Change it with
     `TrainViz.Control.change/2` once it runs (or start a `TrainViz.Fork` branch, which
     takes the learning rate of its own loop).
+
+    A checkpoint kept during an epoch (on request, or by a finding) resumes at the start
+    of the next epoch, with the weights of the step it was kept at.
     """
     def resume(%Axon.Loop{} = loop, %{state: snapshot}), do: resume(loop, snapshot)
 

@@ -20,7 +20,8 @@ defmodule TrainViz.Terminal do
   One line per epoch with its metrics, a sparkline of the loss over the epochs, the
   epoch's duration and the time left; the problems `TrainViz.Health` finds, and the
   findings that calibration and slices report (`TrainViz.Diagnosis`), when they appear;
-  and a last line when the run ends. On an interactive terminal a progress bar
+  the changes made while it trains (`TrainViz.Control.change/2`: `↳ learning rate 0.001 →
+  0.0005`); and a last line when the run ends. On an interactive terminal a progress bar
   is redrawn in place during the epoch. It listens to every run (or to `run:`), like a
   widget.
 
@@ -239,7 +240,47 @@ defmodule TrainViz.Terminal do
     {%{run | bar: false}, line}
   end
 
+  # A change made while it trained (`TrainViz.Control.change/2`, a finding that acts, a
+  # fork): a line where it happened.
+  defp handle(:change, run, _m, meta, _now, config, _name) do
+    case change_text(meta) do
+      nil ->
+        {run, []}
+
+      text ->
+        where = "epoch #{(meta[:epoch] || 0) + 1}, step #{meta[:step]}"
+        tint = if meta[:error], do: :yellow, else: :cyan
+
+        line = [
+          clear(run),
+          color(config, tint, "↳ "),
+          text,
+          color(config, :faint, "  #{where}"),
+          "\n"
+        ]
+
+        {%{run | bar: false}, line}
+    end
+  end
+
   defp handle(_type, run, _m, _meta, _now, _config, _name), do: {run, []}
+
+  defp change_text(%{error: error}) when is_binary(error), do: error
+
+  defp change_text(%{change: :learning_rate, value: v, previous: p}),
+    do: "learning rate #{rate(p)} → #{rate(v)}"
+
+  defp change_text(%{change: :checkpoint, reason: reason}), do: "checkpoint (#{reason})"
+  defp change_text(%{change: :checkpoint}), do: "checkpoint"
+
+  defp change_text(%{change: :fork, variants: variants}) when is_list(variants),
+    do: "forked into #{length(variants)} branch#{if length(variants) == 1, do: "", else: "es"}"
+
+  defp change_text(_), do: nil
+
+  # A learning rate in its shortest exact form: 0.001, 0.0005, 1.0e-5.
+  defp rate(v) when is_float(v), do: :erlang.float_to_binary(v, [:short])
+  defp rate(v), do: to_string(v)
 
   defp bar(run, m, meta, now, config) do
     epoch = meta[:epoch] || 0
