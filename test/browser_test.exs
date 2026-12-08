@@ -41,10 +41,10 @@ defmodule TrainViz.BrowserTest do
       )
 
     trainer = fn v ->
+      optimizer = Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 0.05)
+
       model
-      |> Axon.Loop.trainer(
-        loss,
-        Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 0.05), log: 0)
+      |> Axon.Loop.trainer(loss, optimizer, log: 0)
       |> Axon.Loop.metric(:accuracy)
     end
 
