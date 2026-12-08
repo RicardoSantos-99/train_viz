@@ -399,7 +399,13 @@ class _Pythonx:
 
 def metric_name(name):
     """TrainViz's name for a metric: `val_loss`, `eval_loss`, `val/loss` are
-    `validation_loss`; `train_` is dropped; `acc` is `accuracy`."""
+    `validation_loss`; `train_` is dropped; `acc` is `accuracy`.
+
+    >>> metric_name("val/acc")
+    'validation_accuracy'
+    >>> metric_name("train_loss")
+    'loss'
+    """
     k = str(name)
     for p in ("validation/", "val/", "valid/", "eval/", "val_", "valid_", "eval_"):
         if k.startswith(p):

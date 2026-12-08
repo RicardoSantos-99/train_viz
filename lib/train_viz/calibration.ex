@@ -201,7 +201,6 @@ defmodule TrainViz.Calibration do
   end
 
   @doc false
-  # The reliability bins of each class's probability (see `measure/3`'s `:class`).
   def class_bins(probs, labels, count \\ @bins) do
     columns = probs |> Nx.transpose() |> Nx.to_list()
 
@@ -223,7 +222,6 @@ defmodule TrainViz.Calibration do
   def temperature(probs, labels, opts \\ []),
     do: fit(probs, labels, opts, measure(probs, labels, opts))
 
-  # With the measure of the probabilities as they are, when it is already known.
   defp fit(probs, labels, opts, before) do
     n = Nx.axis_size(probs, 0)
     logits = probs |> Nx.max(@floor) |> Nx.log() |> Nx.to_list()
@@ -482,7 +480,6 @@ defmodule TrainViz.Calibration do
   end
 
   @doc false
-  # x checked and sampled, the labels as class indices.
   def prepare!(model, x, y, opts, who) do
     x = TrainViz.Args.tensor!(x, "x")
     y = TrainViz.Args.tensor!(y, "y")

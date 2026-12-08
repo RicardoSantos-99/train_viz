@@ -62,7 +62,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @doc false
-    # Statistics of the generation and a sample of the fitness values (all, up to @max_points).
     def summary(%{generation: g, fitness: fitness} = meta) do
       sorted = Enum.sort(fitness)
       n = length(sorted)

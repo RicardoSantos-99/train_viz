@@ -295,7 +295,6 @@ defmodule TrainViz.Diagnosis do
   end
 
   @doc false
-  # One event through the diagnosis, and the actions it triggers: {state, acted}.
   def step_acting(state, acted, on, run, measurements, meta) do
     acted = if meta[:type] == :start, do: MapSet.new(), else: acted
     state = observe(state, measurements, meta)
@@ -305,7 +304,6 @@ defmodule TrainViz.Diagnosis do
   end
 
   @doc false
-  # The actions due for the findings not acted on yet.
   def due(state, acted, on) do
     state
     |> findings()

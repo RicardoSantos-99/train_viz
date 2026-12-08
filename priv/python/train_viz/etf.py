@@ -28,7 +28,13 @@ _NEG_INF = Atom("neg_infinity")
 
 def encode(term, compress=None):
     """The term as `:erlang.term_to_binary/1` writes it (compressed when `compress`, or
-    when larger than a kilobyte with `compress=None`)."""
+    when larger than a kilobyte with `compress=None`).
+
+    >>> encode(Atom("epoch"))
+    b'\\x83w\\x05epoch'
+    >>> decode(encode({"loss": 0.5, "epochs": [1, 2]}))
+    {'loss': 0.5, 'epochs': [1, 2]}
+    """
     out = bytearray()
     _encode(term, out)
     body = bytes(out)

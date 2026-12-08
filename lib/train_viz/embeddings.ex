@@ -114,7 +114,6 @@ defmodule TrainViz.Embeddings do
   end
 
   @doc false
-  # As activations/2 for an Axon model, with each output in its own shape.
   def outputs(model, names) do
     nodes = model |> Topology.named_nodes() |> Enum.filter(&(&1.name in names))
 

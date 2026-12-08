@@ -88,7 +88,6 @@ defmodule TrainViz.Run do
     Map.put(acc, name, run)
   end
 
-  # Everything a run's events say about it.
   @doc false
   def has(measurements, meta) do
     type = Map.get(meta, :type)
@@ -111,7 +110,6 @@ defmodule TrainViz.Run do
   end
 
   @doc false
-  # The number of parameters in a nested map of tensors.
   def count_params(%Nx.Tensor{} = t), do: Nx.size(t)
 
   def count_params(%{} = map) when not is_struct(map),
@@ -175,7 +173,6 @@ defmodule TrainViz.Run do
   end
 
   @doc false
-  # The summary of each run name, as stored at the end of a recording.
   def summary_finish(acc) do
     Map.new(acc, fn {name, run} ->
       history =
@@ -203,7 +200,6 @@ defmodule TrainViz.Run do
   end
 
   @doc false
-  # The final and best metrics of a history.
   def final_and_best([]), do: {%{}, %{}}
 
   def final_and_best(history) do
@@ -246,7 +242,6 @@ defmodule TrainViz.Run do
   end
 
   @doc false
-  # The run as JSON-ready data, for the widgets and the report.
   def to_json(%__MODULE__{} = run) do
     %{
       key: run.key,

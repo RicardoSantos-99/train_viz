@@ -98,8 +98,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     ## Summaries
 
     @doc false
-    # Statistics of a tensor: size, mean, standard deviation, largest |value|, norm,
-    # percentiles and a sample at fixed positions (the same ones every epoch).
     def summarize(%Nx.Tensor{} = t, previous \\ nil) do
       values = TrainViz.Linalg.floats(t)
       flat = Nx.flatten(t)
@@ -171,7 +169,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp sample(flat),
       do: flat |> strided(@sample) |> Nx.as_type(:f64) |> Nx.to_list() |> Enum.map(&round5/1)
 
-    # At most `max` values, at fixed positions.
     defp strided(flat, max) do
       n = Nx.size(flat)
       step = max(1, ceil(n / max))
@@ -183,8 +180,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp round5(v), do: v
 
     @doc false
-    # Activations of each layer on the samples: a value sample, the range to plot and the
-    # dead and saturated neurons.
     def activations(topology, params, x) do
       topology
       |> TrainViz.Topology.forward(params, x)

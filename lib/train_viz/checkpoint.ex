@@ -33,7 +33,6 @@ defmodule TrainViz.Checkpoint do
   """
 
   @doc false
-  # The checkpoint of a loop state: what an event carries, copied off the device.
   def snapshot(state) do
     %{
       epoch: state.epoch,

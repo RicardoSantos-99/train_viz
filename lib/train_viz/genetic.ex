@@ -33,7 +33,12 @@ defmodule TrainViz.Genetic do
 
   alias TrainViz.Topology
 
-  @doc "How many genes (weights and biases) the network has."
+  @doc """
+  How many genes (weights and biases) the network has.
+
+      iex> TrainViz.Topology.new(2, [{3, :relu}, {1, :sigmoid}]) |> TrainViz.Genetic.size()
+      13
+  """
   def size(topology) do
     topology
     |> Topology.from()

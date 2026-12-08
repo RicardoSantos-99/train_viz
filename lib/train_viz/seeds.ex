@@ -209,7 +209,6 @@ defmodule TrainViz.Seeds do
   defp default_mode(:auto), do: :min
   defp default_mode(metric), do: if(TrainViz.lower_is_better?(metric), do: :min, else: :max)
 
-  # :auto is validation_loss when any run reported it.
   defp resolved_metric(:auto, runs) do
     if Enum.any?(runs, &(&1[:metric] == "validation_loss")),
       do: "validation_loss",
@@ -540,7 +539,6 @@ defmodule TrainViz.Seeds do
   defp brief(run), do: %{seed: run.seed, run: run.run, value: run.value}
 
   @doc false
-  # Per epoch, over the seeds that reached it with a finite value.
   def curve(runs) do
     histories = Enum.map(runs, &Map.get(&1, :history, []))
     longest = histories |> Enum.map(&length/1) |> Enum.max(fn -> 0 end)
@@ -644,7 +642,6 @@ defmodule TrainViz.Seeds do
   defp sign_score(g) when g == 0, do: 0.5
   defp sign_score(_), do: 0.0
 
-  # Two-sided exact binomial test of wins against losses (ties left out).
   @doc false
   def sign_test(wins, losses) do
     n = wins + losses
@@ -808,7 +805,6 @@ defmodule TrainViz.Seeds do
     :math.sqrt(Enum.sum(Enum.map(xs, &((&1 - m) ** 2))) / (length(xs) - 1))
   end
 
-  # Linear interpolation between the closest ranks.
   defp quantile([], _q), do: nil
 
   defp quantile(sorted, q) do

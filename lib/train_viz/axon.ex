@@ -197,15 +197,13 @@ if Code.ensure_loaded?(Axon) do
       |> last_epoch(counter)
     end
 
-    # A :start event when the loop starts and a :done event when it returns, completed or
-    # halted (Axon fires no event at the end, so the output transform is wrapped).
+    # Axon fires no event when the loop returns, so :done comes from wrapping the output
+    # transform.
     defp lifecycle(loop, counter, {run, hyper}, params?, record, forked_from) do
       loop =
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
-          # Until the :done event goes out (see done/2 and run/4).
           Process.put({__MODULE__, :running}, %{counter: counter, run: run, hyper: hyper})
-          # A new recording for every run of the loop, started before its first event.
           if record, do: start_recording(record, run, hyper)
           TrainViz.Control.reset(run)
           Process.delete({__MODULE__, counter, :best})
@@ -240,7 +238,6 @@ if Code.ensure_loaded?(Axon) do
 
           {:continue, state}
         end)
-        # Stop and pause requests (TrainViz.Control, the buttons of TrainViz.Kino.Progress).
         |> Axon.Loop.handle_event(:iteration_completed, fn state ->
           case TrainViz.Control.check(run) do
             :stop ->
@@ -367,7 +364,6 @@ if Code.ensure_loaded?(Axon) do
       state
     end
 
-    # A fork waits for the end of the epoch.
     defp apply_change({:fork, _pid, _ref, _variants, _at} = fork, state, counter, _run) do
       Process.put(
         {__MODULE__, counter, :forks},
@@ -428,7 +424,6 @@ if Code.ensure_loaded?(Axon) do
           "checkpoint: expects true or [best: metric, every: n], got: #{inspect(other)}"
         )
 
-    # After the epoch event: the checkpoints due, then the forks asked during the epoch.
     defp after_epoch(state, checkpoint, counter, run) do
       measured = Process.get({__MODULE__, counter, :measured}, %{})
       if checkpoint, do: checkpoints(state, checkpoint, measured, counter, run)
@@ -545,7 +540,6 @@ if Code.ensure_loaded?(Axon) do
       end
     end
 
-    # The :done event of the loop with this counter, once.
     defp finish(counter, status, state) do
       case Process.get({__MODULE__, :running}) do
         %{counter: ^counter} = running ->
@@ -675,8 +669,6 @@ if Code.ensure_loaded?(Axon) do
       end)
     end
 
-    # The interval's (or epoch's) times in seconds, and the accumulators reset (the
-    # interval's only: the epoch's are reset when the next epoch starts).
     defp take_timing(counter, which) do
       case Process.get({__MODULE__, counter, :timing}) do
         nil ->
@@ -738,7 +730,6 @@ if Code.ensure_loaded?(Axon) do
             meta,
             :timing,
             Map.merge(epoch_timing, %{
-              # The epoch's steps, from its start to its end, then what comes after them.
               seconds: if(epoch_start, do: seconds(wall - epoch_start)),
               params: extras.params? && t_params,
               gradients: extras.gradients && t_gradients,
@@ -874,7 +865,6 @@ if Code.ensure_loaded?(Axon) do
 
     ## Gradients
 
-    # Builds a step_state -> gradients-of-the-loss-with-respect-to-the-parameters function.
     defp prepare_gradients(opts) do
       case Keyword.get(opts, :gradients) do
         nil ->

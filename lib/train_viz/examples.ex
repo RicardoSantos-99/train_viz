@@ -58,15 +58,12 @@ defmodule TrainViz.Examples do
   def categories, do: @categories
 
   @doc false
-  # Rows of x and y evenly spaced, with their indices in the original data.
   def sample(x, y, samples) do
     {[x, y], idx} = TrainViz.Args.sample([x, y], samples)
     {x, y, idx}
   end
 
   @doc false
-  # The class of each row of y (one-hot rows or class indices), or an error naming `who`
-  # for anything else (continuous targets, NaN, negative values).
   def labels!(y, who \\ "TrainViz.Examples")
 
   def labels!(%Nx.Tensor{shape: {_, k}} = y, _who) when k > 1,

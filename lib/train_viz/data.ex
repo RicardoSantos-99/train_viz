@@ -453,7 +453,6 @@ defmodule TrainViz.Data do
     same = Nx.equal(sorted[1..-1//1], sorted[0..-2//1])
     same_before = Nx.concatenate([edge, same])
     same_after = Nx.concatenate([same, edge])
-    # The first and last position of each run of equal values.
     first = same_before |> Nx.select(0.0, pos) |> Nx.cumulative_max(axis: 0)
     last = same_after |> Nx.select(m * 1.0, pos) |> Nx.cumulative_min(axis: 0, reverse: true)
     mean = Nx.divide(Nx.add(first, last), 2)
@@ -620,7 +619,6 @@ defmodule TrainViz.Data do
   defp number(:neg_infinity), do: nil
   defp number(:nan), do: nil
 
-  # One entry per feature; images get none (the pixels are summarized as a whole).
   defp features(_stats, _test, _names, image) when image != nil, do: []
 
   defp features(stats, test, names, nil) do
@@ -642,7 +640,6 @@ defmodule TrainViz.Data do
     end
   end
 
-  # All the pixels together: range, mean, NaN, and a histogram of their values.
   defp pixels(flat, stats) do
     lo = stats.min |> Enum.reject(&is_nil/1) |> Enum.min(fn -> 0.0 end)
     hi = stats.max |> Enum.reject(&is_nil/1) |> Enum.max(fn -> 0.0 end)
@@ -670,7 +667,6 @@ defmodule TrainViz.Data do
 
   ## Rows
 
-  # Each row's bytes, in x's own type.
   defp rows(raw) do
     {n, width} = Nx.shape(raw)
     {_, bits} = Nx.type(raw)
@@ -756,7 +752,6 @@ defmodule TrainViz.Data do
     end)
   end
 
-  # The largest |z| of each row's values.
   defp table_scores(flat, stats) do
     {k, width} = Nx.shape(flat)
     bin = flat |> Nx.backend_copy(Nx.BinaryBackend) |> Nx.to_binary()
@@ -806,7 +801,6 @@ defmodule TrainViz.Data do
     |> :array.to_list()
   end
 
-  # The mean image of each class (of all rows without labels), as rows of floats.
   defp class_means(flat, labels) do
     n = Nx.axis_size(flat, 0)
     labels = labels || List.duplicate(0, n)

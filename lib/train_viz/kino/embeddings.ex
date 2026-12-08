@@ -165,7 +165,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp class_names(_, _), do: nil
 
-    # The first few input values of each sample, for the tooltip.
     defp inputs(x) do
       n = Nx.axis_size(x, 0)
       flat = Nx.reshape(x, {n, :auto})
@@ -252,7 +251,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       end
     end
 
-    # A t-SNE or UMAP job ended.
     @impl true
     def handle_info({:DOWN, ref, :process, _pid, reason}, ctx) do
       case Enum.find(ctx.assigns.neighbor, fn {_, n} -> n.ref == ref end) do

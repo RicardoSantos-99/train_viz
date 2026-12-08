@@ -48,7 +48,6 @@ defmodule TrainViz.Predict do
   defp output_kind(_), do: :auto
 
   @doc false
-  # Raises if `x` does not fit the model's input (ignoring the batch axis).
   def check_input!(%{input: %{units: n}}, x) do
     unless match?({_, ^n}, Nx.shape(x)),
       do: raise(ArgumentError, "x must have shape {samples, #{n}}, got: #{inspect(Nx.shape(x))}")
@@ -75,7 +74,6 @@ defmodule TrainViz.Predict do
   end
 
   @doc false
-  # fn params, x -> the model's raw output end
   def raw(%{input: %{units: _}, layers: _} = topology) do
     fn params, x -> topology |> TrainViz.Topology.forward(params, x) |> List.last() end
   end

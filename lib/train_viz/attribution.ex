@@ -144,8 +144,8 @@ defmodule TrainViz.Attribution do
   end
 
   @doc false
-  # fn params, x -> {batch, outputs} end, traceable by Nx.Defn: the logits when the
-  # model ends with a softmax or a sigmoid (and `output` is :logits).
+  # Returns `fn params, x -> scores end`, traceable by Nx.Defn. With `output: :logits`
+  # the scores are taken before a final softmax or sigmoid.
   def scores(%{input: %{units: _}, layers: layers} = topology, output) do
     last = List.last(layers)
 

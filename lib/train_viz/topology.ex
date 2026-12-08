@@ -22,6 +22,15 @@ defmodule TrainViz.Topology do
   @doc """
   Builds a topology without Axon: `inputs` is the number of inputs and `layers`, a list
   of `{units, activation}`. Option `:input_name` (default `"input"`).
+
+      iex> TrainViz.Topology.new(2, [{3, :relu}, {1, :sigmoid}])
+      %{
+        input: %{name: "input", units: 2},
+        layers: [
+          %{name: "dense_0", units: 3, activation: "relu"},
+          %{name: "dense_1", units: 1, activation: "sigmoid"}
+        ]
+      }
   """
   def new(inputs, layers, opts \\ []) when is_integer(inputs) and inputs > 0 do
     if layers == [], do: raise(ArgumentError, "the network needs at least one layer")

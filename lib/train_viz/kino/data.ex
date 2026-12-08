@@ -66,7 +66,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     def handle_info(_msg, ctx), do: {:noreply, ctx}
 
-    # What the browser needs: the report, plus pictures or values of the rows it names.
     defp view(r, x, y, opts) do
       {x_test, y_test} =
         case opts[:test] do
@@ -135,7 +134,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       %{classes: Enum.map(means, & &1.class), images: Image.encode(stacked, layout)}
     end
 
-    # The rows the report names: as pictures for images, as values otherwise.
     defp rows_view(_x, _y, [], _image, _names), do: nil
 
     defp rows_view(x, y, rows, image, names) do
@@ -160,7 +158,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp finite(v) when is_float(v), do: v
     defp finite(_), do: nil
 
-    # The class names of some rows of y.
     defp labels(nil, _rows, _names), do: nil
     defp labels(_y, _rows, nil), do: nil
 

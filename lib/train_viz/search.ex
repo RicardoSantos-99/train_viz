@@ -340,6 +340,14 @@ defmodule TrainViz.Search do
   @doc """
   `n` configurations from the space, with the given sampler (`:random`, `:latin` or
   `:halton`) and seed. The same arguments always give the same configurations.
+
+      iex> space = %{layers: [1, 2, 3], activation: [:relu, :tanh]}
+      iex> TrainViz.Search.sample(space, 3, :halton)
+      [
+        %{layers: 2, activation: :tanh},
+        %{layers: 3, activation: :relu},
+        %{layers: 1, activation: :tanh}
+      ]
   """
   def sample(space, n, sampler \\ :random, seed \\ 0) do
     space = normalize_space(space)
@@ -353,7 +361,6 @@ defmodule TrainViz.Search do
     end
   end
 
-  # n points in [0, 1)^dims.
   defp units(:random, n, dims, seed) do
     state = :rand.seed_s(:exsss, {seed, 7, 13})
 
@@ -440,7 +447,13 @@ defmodule TrainViz.Search do
 
   ## Results
 
-  @doc "The best trial with a value (`nil` if none has one)."
+  @doc """
+  The best trial with a value (`nil` if none has one). `mode` is `:min` or `:max`.
+
+      iex> trials = [%{run: "a", value: 0.3}, %{run: "b", value: 0.2}, %{run: "c", value: nil}]
+      iex> TrainViz.Search.best(trials, :min).run
+      "b"
+  """
   def best(trials, mode) do
     trials
     |> Enum.filter(&is_number(&1.value))

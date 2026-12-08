@@ -465,11 +465,9 @@ defmodule TrainViz.Health do
 
   ## Helpers
 
-  # The layers of an alert, by block when the model has many (see TrainViz.Blocks).
   defp layers_text(state, hit, names),
     do: TrainViz.Blocks.describe(hit, TrainViz.Blocks.group(names, state.group))
 
-  # One value per layer for a few layers, the largest for many.
   defp values_text(hit, values, format) when length(hit) <= 6,
     do: hit |> Enum.map(&format.(values[&1])) |> Enum.join(", ")
 

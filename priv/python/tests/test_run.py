@@ -4,6 +4,7 @@ import sys
 # The package next to this folder, from wherever the tests are run.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import doctest
 import struct
 import tempfile
 import threading
@@ -11,9 +12,16 @@ import time
 import unittest
 
 from train_viz import Atom, Run, metric_name
+from train_viz import etf, run as run_module
 from train_viz.etf import decode, encode, frame, read_frames
 
 A = Atom
+
+
+def load_tests(loader, tests, ignore):
+    tests.addTests(doctest.DocTestSuite(etf))
+    tests.addTests(doctest.DocTestSuite(run_module))
+    return tests
 
 
 class Optimizer:

@@ -10,7 +10,6 @@ defmodule TrainViz.History do
     if length(history) > max, do: thin(history), else: history
   end
 
-  # Newest first in, newest first out.
   def thin(history) do
     chrono = Enum.reverse(history)
     n = length(chrono)
@@ -26,7 +25,6 @@ defmodule TrainViz.History do
     Enum.reverse(old ++ recent)
   end
 
-  # How many snapshots fit in a budget of numbers, for widgets that keep the weights.
   def budget(numbers_per_snapshot, total \\ 4_000_000) do
     (total / max(numbers_per_snapshot, 1)) |> trunc() |> max(20) |> min(500)
   end

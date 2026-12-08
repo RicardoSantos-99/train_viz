@@ -144,7 +144,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       broadcast(ctx)
     end
 
-    # Measures the next run of the queue in another process.
     defp next(%{assigns: %{queue: []}} = ctx), do: assign(ctx, job: nil, progress: nil)
 
     defp next(ctx) do

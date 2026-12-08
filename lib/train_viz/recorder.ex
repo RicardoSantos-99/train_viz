@@ -124,7 +124,6 @@ defmodule TrainViz.Recorder do
   end
 
   @doc false
-  # The events of one run of one recording session, played back (`TrainViz.Runs`).
   def replay_session(path, session, name, opts) do
     path
     |> stream(session: session)
@@ -252,7 +251,6 @@ defmodule TrainViz.Recorder do
   end
 
   @doc false
-  # Where the last recording session of a file starts (0 when there is none yet).
   def last_session_offset(path) do
     case File.open(path, [:read, :binary, :raw, :read_ahead]) do
       {:ok, file} ->
@@ -289,7 +287,6 @@ defmodule TrainViz.Recorder do
   end
 
   @doc false
-  # A Pause / Stop request for the recorder writing `path` (see "Control from elsewhere").
   def append_control(path, run, action) do
     File.open!(control_path(path), [:append, :binary, :raw], fn file ->
       write(file, {:train_viz_control, run, action})
@@ -321,14 +318,12 @@ defmodule TrainViz.Recorder do
   end
 
   @doc false
-  # Appends a frame to a recording (annotations).
   def append(path, term) do
     File.open!(path, [:append, :binary, :raw], &write(&1, term))
     :ok
   end
 
   @doc false
-  # The recorder writing session `id`, if it is alive.
   def recording?(id) do
     case :persistent_term.get({__MODULE__, id}, nil) do
       pid when is_pid(pid) -> Process.alive?(pid)

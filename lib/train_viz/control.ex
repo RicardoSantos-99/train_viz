@@ -98,7 +98,6 @@ defmodule TrainViz.Control do
       )
 
   @doc false
-  # The changes requested for the run that this process has not taken yet, in order.
   def take_changes(run) do
     taken = Process.get({__MODULE__, :taken, key(run)}, MapSet.new())
 
@@ -117,7 +116,16 @@ defmodule TrainViz.Control do
   @doc "The requested state of a run: `:run`, `:pause` or `:stop`."
   def status(run), do: :persistent_term.get(key(run), :run)
 
-  @doc "Clears any request (done when a run starts)."
+  @doc """
+  Clears any request (done when a run starts).
+
+      iex> TrainViz.Control.request("doc_run", :pause)
+      iex> TrainViz.Control.status("doc_run")
+      :pause
+      iex> TrainViz.Control.reset("doc_run")
+      iex> TrainViz.Control.status("doc_run")
+      :run
+  """
   def reset(run) do
     :persistent_term.erase(key(run))
     :persistent_term.erase(changes_key(run))

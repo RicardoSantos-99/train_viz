@@ -55,7 +55,6 @@ defmodule TrainViz.Regression do
   @listed 25
 
   @doc false
-  # fn params, x -> a list of predictions (the `output` column, through `inverse`)
   def predictor(model, opts \\ []) do
     raw = TrainViz.Predict.raw(model)
     output = Keyword.get(opts, :output, 0)
@@ -71,7 +70,6 @@ defmodule TrainViz.Regression do
   end
 
   @doc false
-  # The target as a list of floats: the `output` column of `y`, through `inverse`.
   def targets!(y, opts \\ []) do
     y
     |> column(Keyword.get(opts, :output, 0), "y")
@@ -253,7 +251,6 @@ defmodule TrainViz.Regression do
   end
 
   @doc false
-  # The standard deviation of a list (population).
   def spread([]), do: 0.0
 
   def spread(values) do
@@ -304,7 +301,6 @@ defmodule TrainViz.Regression do
   end
 
   @doc false
-  # x and y checked and sampled, the targets as floats.
   def prepare!(model, x, y, opts) do
     x = TrainViz.Args.tensor!(x, "x")
     y = TrainViz.Args.tensor!(y, "y")

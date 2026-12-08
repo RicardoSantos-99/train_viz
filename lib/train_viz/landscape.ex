@@ -110,7 +110,6 @@ defmodule TrainViz.Landscape do
   end
 
   @doc false
-  # The `params -> loss` function from the options.
   def evaluator(opts) do
     case Keyword.fetch(opts, :evaluate) do
       {:ok, fun} when is_function(fun, 1) ->
@@ -271,7 +270,6 @@ defmodule TrainViz.Landscape do
   # The two main directions of the movement: PCA of every snapshot, through the Gram
   # matrix (snapshots × snapshots) since there are far fewer snapshots than weights.
   defp pca(snapshots, spec, origin, opts) do
-    # origin: the parameter map at the origin of the plane
     snapshots = evenly(snapshots, @max_pca)
     m = snapshots |> Enum.map(&flatten(&1, spec)) |> Nx.stack()
     centered = Nx.subtract(m, Nx.mean(m, axes: [0]))
@@ -329,7 +327,6 @@ defmodule TrainViz.Landscape do
 
   defp orthogonal(v, d), do: Nx.subtract(v, Nx.multiply(Nx.dot(v, d), d))
 
-  # Two filter-normalized random directions, as the columns of a {P, 2} matrix.
   defp random(origin, spec, seed) do
     {columns, _} =
       Enum.map_reduce([1, 2], Nx.Random.key(seed), fn _, key -> direction(origin, spec, key) end)
@@ -379,7 +376,6 @@ defmodule TrainViz.Landscape do
   end
 
   @doc false
-  # The parameters at (a, b).
   def at(%Plane{} = plane, a, b) do
     plane.directions
     |> Nx.dot(Nx.tensor([a, b], type: :f32))
@@ -402,7 +398,6 @@ defmodule TrainViz.Landscape do
     {range(Enum.map(points, & &1.a), margin, n), range(Enum.map(points, & &1.b), margin, n)}
   end
 
-  # Covers the values and the origin, plus a margin on each side.
   defp range(values, margin, n) do
     {lo, hi} = Enum.min_max([0.0 | values])
     extent = if hi - lo > 1.0e-9, do: hi - lo, else: 1.0

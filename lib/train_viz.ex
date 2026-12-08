@@ -70,6 +70,11 @@ defmodule TrainViz do
   @doc """
   Whether `a` is better than `b` for the metric `name`: lower for losses and errors
   (`loss`, `error`, `mse`, `mae`...), higher for everything else.
+
+      iex> TrainViz.better?("validation_loss", 0.31, 0.35)
+      true
+      iex> TrainViz.better?(:accuracy, 0.88, 0.91)
+      false
   """
   def better?(name, a, b) do
     if lower_is_better?(name), do: a < b, else: a > b
@@ -87,7 +92,12 @@ defmodule TrainViz do
   @doc "Plays recorded events back. See `TrainViz.Recorder.replay/2`."
   defdelegate replay(paths, opts \\ []), to: TrainViz.Recorder
 
-  @doc "Converts scalar tensors into Elixir numbers."
+  @doc """
+  Converts scalar tensors into Elixir numbers; other values are kept.
+
+      iex> TrainViz.to_numbers(%{"loss" => Nx.tensor(0.5), "epoch" => 3})
+      %{"epoch" => 3, "loss" => 0.5}
+  """
   def to_numbers(map) do
     Map.new(map, fn
       {k, %Nx.Tensor{} = t} -> {k, Nx.to_number(t)}

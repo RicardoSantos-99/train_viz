@@ -94,7 +94,6 @@ defmodule TrainViz.Linalg do
   def binary?(%Nx.Tensor{data: %Nx.BinaryBackend{}}), do: true
   def binary?(_), do: false
 
-  # rows of A times columns of B.
   defp multiply(rows, cols), do: Enum.map(rows, fn r -> Enum.map(cols, &inner(r, &1, 0.0)) end)
 
   defp inner([x | xs], [y | ys], acc), do: inner(xs, ys, acc + x * y)

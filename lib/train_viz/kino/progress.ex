@@ -131,7 +131,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             | status:
                 case m[:status] do
                   :halted -> "stopped"
-                  # A Python run that raised (TrainViz.Python).
                   :failed -> "failed"
                   _ -> "done"
                 end,
@@ -201,7 +200,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp ensure_started(%{started: nil} = s, t), do: %{s | started: t, status: "running"}
     defp ensure_started(s, _), do: s
 
-    # Steps per second, measured between step events.
     defp rate(state, t, step) when is_integer(step) do
       case state.rate_mark do
         {t0, s0} when t > t0 and step > s0 ->

@@ -102,7 +102,7 @@ defmodule TrainViz.LRFinder do
               "lr" => point.lr,
               "loss" => point.loss,
               "smooth" => point.smooth,
-              # for the chart: a spike should not squash the interesting part
+              # A spike would squash the rest of the chart.
               "shown" => min(point.loss, stop_factor * first)
             }
 

@@ -23,7 +23,16 @@ defmodule TrainViz.Blocks do
 
   @doc """
   `[{label, [name]}]` in the order of `names`. `how` is `:auto`, `false` (one group per
-  layer) or a function from a layer name to its group label.
+  layer) or a function from a layer name to its group label. With `:auto`, names are
+  grouped by their path up to the first number once there are more than `:max`.
+
+      iex> names = ["encoder.0.attn", "encoder.0.mlp", "encoder.1.attn", "encoder.1.mlp", "head"]
+      iex> TrainViz.Blocks.group(names, :auto, max: 3)
+      [
+        {"encoder.0", ["encoder.0.attn", "encoder.0.mlp"]},
+        {"encoder.1", ["encoder.1.attn", "encoder.1.mlp"]},
+        {"head", ["head"]}
+      ]
   """
   def group(names, how \\ :auto, opts \\ [])
 
@@ -83,7 +92,6 @@ defmodule TrainViz.Blocks do
     end
   end
 
-  # Groups by label, in the order labels first appear.
   defp by_label(names, fun) do
     {order, members} =
       Enum.reduce(names, {[], %{}}, fn name, {order, members} ->

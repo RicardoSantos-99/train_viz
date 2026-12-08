@@ -1,7 +1,7 @@
 defmodule TrainViz.Args do
   @moduledoc false
-  # Checks shared by the public functions: options, tensors, rows. Errors name the
-  # function and say what was expected, so a typo does not go unnoticed.
+  # Argument checks shared by the public functions. Errors name the function and what
+  # it expected, so a typo in an option does not pass silently.
 
   @doc """
   Raises on an option that `where` does not know, suggesting the closest known one.

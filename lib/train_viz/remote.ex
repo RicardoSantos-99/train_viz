@@ -356,8 +356,6 @@ defmodule TrainViz.Remote do
     end
   end
 
-  # Starts the forwarder on the node (again, after a dropped connection: a recording
-  # resumes at the offset reached).
   defp forward(state) do
     {node, path} = node_of(state)
 
@@ -413,7 +411,6 @@ defmodule TrainViz.Remote do
     end
   end
 
-  # `:big` and `"big"` are the same run.
   defp same_run?(a, b), do: name(a) == name(b)
 
   defp name(run) when is_atom(run) and run != nil, do: Atom.to_string(run)
@@ -492,7 +489,6 @@ defmodule TrainViz.Remote do
     end
   end
 
-  # The events already waiting, sent together.
   defp more(acc, 0, _params), do: Enum.reverse(acc)
 
   defp more(acc, n, params) do

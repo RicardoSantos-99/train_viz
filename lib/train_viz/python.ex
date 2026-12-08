@@ -155,7 +155,6 @@ defmodule TrainViz.Python do
 
   def handle_info(_other, state), do: {:noreply, state}
 
-  # One event: the bytes of `{t, measurements, meta}` (a Pythonx object, or the binary).
   defp event(state, object) do
     case decode(object) do
       {_t, measurements, %{type: type, run: run} = meta} when is_map(measurements) ->
@@ -179,7 +178,6 @@ defmodule TrainViz.Python do
     _ -> nil
   end
 
-  # The requests for the run since the last push: its status, and the changes asked.
   defp push(run, %{box: box, sent: sent} = b) do
     status = TrainViz.Control.status(run)
     changes = TrainViz.Control.take_changes(run)

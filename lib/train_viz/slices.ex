@@ -303,7 +303,6 @@ defmodule TrainViz.Slices do
   defp label_text(v) when is_atom(v), do: Atom.to_string(v)
   defp label_text(v), do: inspect(v)
 
-  # A numeric variable by value (few values) or by ranges (quartiles, or cuts given).
   defp by_values(name, var, values, cuts) do
     distinct = values |> Enum.uniq() |> Enum.sort()
 
@@ -465,7 +464,6 @@ defmodule TrainViz.Slices do
   end
 
   @doc false
-  # fn params, x -> what errors/3 takes
   def predictor(model, :classification, _opts), do: TrainViz.Predict.build(model)
   def predictor(model, :regression, opts), do: TrainViz.Regression.predictor(model, opts)
 
@@ -671,7 +669,6 @@ defmodule TrainViz.Slices do
     end
   end
 
-  # A group whose error rose well above its best while the overall error held.
   defp worse_findings(observations, setup) when length(observations) >= 5 do
     window = 3
     overall = Enum.map(observations, & &1.error)
@@ -738,7 +735,6 @@ defmodule TrainViz.Slices do
 
   defp worse_findings(_, _), do: []
 
-  # The lowest mean over `window` consecutive values, and where that window starts.
   defp best(values, window) do
     values
     |> Enum.chunk_every(min(window, length(values)), 1, :discard)
@@ -752,7 +748,6 @@ defmodule TrainViz.Slices do
 
   defp stat(obs, gi, j), do: obs.groups |> Enum.at(gi) |> then(&(&1 && Enum.at(&1, j)))
 
-  # Groups served much worse than the average at the last epoch.
   defp worst_findings(last, setup) do
     overall = last.error
 
@@ -840,7 +835,6 @@ defmodule TrainViz.Slices do
   defp mean(list), do: Enum.sum(list) / length(list)
 
   @doc false
-  # A number in three significant digits, integers as integers.
   def num(v) when is_integer(v), do: Integer.to_string(v)
 
   def num(v) when is_float(v) do
@@ -973,7 +967,6 @@ defmodule TrainViz.Slices do
   end
 
   @doc false
-  # The setup over a sample of the rows, and those rows of x.
   def prepare!(model, x, y, opts, who) do
     x = TrainViz.Args.tensor!(x, "x")
     y = TrainViz.Args.tensor!(y, "y")

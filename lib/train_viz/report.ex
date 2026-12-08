@@ -98,7 +98,6 @@ defmodule TrainViz.Report do
   end
 
   @doc false
-  # The run asked for: a TrainViz.Run, or the one named (default: the last) in a file.
   def resolve(run, name)
 
   def resolve(%Run{} = run, nil), do: run
@@ -138,7 +137,6 @@ defmodule TrainViz.Report do
             "unknown analysis #{inspect(kind)}; expected one of #{inspect(Keyword.keys(@widgets))}"
   end
 
-  # The step metrics of the run, at most `max` points each.
   defp steps(%Run{path: nil}, _max), do: %{}
 
   defp steps(run, max) do
@@ -318,9 +316,6 @@ defmodule TrainViz.Report do
     |> String.replace("\"", "&quot;")
   end
 
-  # Loads the widgets' modules from the page itself: each file becomes a blob URL, with
-  # its imports ("./ui.js") pointed at the blob URLs of those files, and each widget is
-  # started as Kino starts it, with a context whose server is gone.
   # Loads the widgets' modules from the page itself: each file becomes a blob URL, with
   # its imports ("./ui.js") pointed at the blob URLs of those files, and each widget is
   # started as Kino starts it, with a context whose server is gone. On a test page, it

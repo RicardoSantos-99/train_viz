@@ -68,7 +68,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def handle_cast({:event, _m, %{type: :start}}, ctx) do
-      # A new run starts with a clean slate.
       ctx = assign(ctx, health: ctx.assigns.fresh, halted: nil)
       broadcast_event(ctx, "state", view(ctx.assigns))
       {:noreply, ctx}

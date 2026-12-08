@@ -55,7 +55,6 @@ defmodule TrainViz.Terminal do
       metrics: opts[:metrics] && Enum.map(opts[:metrics], &to_string/1)
     }
 
-    # Replacing a terminal started with the same id, as widgets do.
     stop(config.id)
     {:ok, pid} = GenServer.start(__MODULE__, config, name: name(config.id))
 
@@ -240,8 +239,6 @@ defmodule TrainViz.Terminal do
     {%{run | bar: false}, line}
   end
 
-  # A change made while it trained (`TrainViz.Control.change/2`, a finding that acts, a
-  # fork): a line where it happened.
   defp handle(:change, run, _m, meta, _now, config, _name) do
     case change_text(meta) do
       nil ->
@@ -435,7 +432,6 @@ defmodule TrainViz.Terminal do
     end
   end
 
-  # The last 20 values, as bars from lowest to highest.
   defp spark([]), do: ""
 
   defp spark(values) do

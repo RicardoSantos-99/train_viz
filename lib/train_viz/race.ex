@@ -208,7 +208,6 @@ defmodule TrainViz.Race do
   end
 
   @doc false
-  # [%{name, learning_rate, fun, opts}]
   def optimizers(list) do
     for {name, spec} <- list do
       case spec do
@@ -252,7 +251,6 @@ defmodule TrainViz.Race do
   end
 
   @doc false
-  # One optimizer's run.
   def race(%Function{} = f, optimizer, start, steps, tolerance) do
     {init, update} = optimizer.fun.([{:learning_rate, optimizer.learning_rate} | optimizer.opts])
     loss = loss_fun(f)

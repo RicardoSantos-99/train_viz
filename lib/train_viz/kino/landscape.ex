@@ -264,7 +264,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       end
     end
 
-    # The start of a run that began after the surface was computed.
     defp start_points(ctx, run, plane) do
       case ctx.assigns.runs[run] do
         %{snaps: snaps} ->

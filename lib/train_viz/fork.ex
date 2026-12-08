@@ -152,7 +152,6 @@ if Code.ensure_loaded?(Axon.Loop) do
     end
 
     @doc false
-    # A branch's name, from its parent's and its own change.
     def name(parent, variant) do
       case Map.get(variant, :name) do
         nil ->
@@ -371,7 +370,6 @@ if Code.ensure_loaded?(Axon.Loop) do
     defp send_ask(ref, %{from: from, variants: variants, at: at}),
       do: TrainViz.Control.change(from, {:fork, self(), ref, variants, at})
 
-    # The branches of a fork: one process each, from the snapshot.
     defp branch_out(state, %{from: from, variants: variants, names: names}, snapshot) do
       parent = state.branches[from]
       epoch = snapshot.epoch

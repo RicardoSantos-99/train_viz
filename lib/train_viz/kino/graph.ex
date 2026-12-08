@@ -161,7 +161,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         |> Nx.to_list()
 
     @doc false
-    # Turns params into an ordered list of dense layers, as plain lists.
     def layers(params, order \\ nil) do
       dense =
         for {name, %{"kernel" => %Nx.Tensor{shape: {_, _}} = k} = p} <- params do

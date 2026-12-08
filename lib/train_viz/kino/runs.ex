@@ -113,7 +113,6 @@ if Code.ensure_loaded?(Kino) do
     defdelegate analyses(run), to: Run
 
     @doc false
-    # The name a run is replayed under.
     def replay_name(%Run{name: name, session: session}),
       do: "#{name || "run"} · #{String.slice(to_string(session), 0, 6)}"
 

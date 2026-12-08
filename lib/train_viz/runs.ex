@@ -79,7 +79,6 @@ defmodule TrainViz.Runs do
     end)
   end
 
-  # Headers, summaries and annotations, grouped by session.
   defp sessions(frames) do
     {sessions, annotations} =
       Enum.reduce(frames, {[], []}, fn
@@ -231,7 +230,14 @@ defmodule TrainViz.Runs do
 
   @doc """
   The hyperparameters whose values differ between `runs`, with each run's value in
-  order (`nil` where a run does not have it): `%{"lr" => [0.01, 0.1]}`.
+  order (`nil` where a run does not have it).
+
+      iex> runs = [
+      ...>   %TrainViz.Run{hyperparams: %{"lr" => 0.01, "batch" => 32}},
+      ...>   %TrainViz.Run{hyperparams: %{"lr" => 0.1, "batch" => 32}}
+      ...> ]
+      iex> TrainViz.Runs.differences(runs)
+      %{"lr" => [0.01, 0.1]}
   """
   def differences(runs) do
     keys =

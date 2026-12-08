@@ -98,7 +98,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       end
     end
 
-    # Column by column: the inputs for the residual × feature charts.
     defp inputs(x) do
       n = Nx.axis_size(x, 0)
       k = min(width(x), @max_features)
@@ -208,7 +207,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       }
     end
 
-    # The lists, by position in the sample (the client's index into its arrays).
     defp analysis(observations, targets, indices) do
       result = Regression.analyze(observations, targets, indices)
       position = indices |> Enum.with_index() |> Map.new()

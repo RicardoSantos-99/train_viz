@@ -55,7 +55,6 @@ defmodule TrainViz.Manifold do
     |> Nx.tensor(type: :f32)
   end
 
-  # One gradient step for every point, with momentum and per-coordinate gains.
   defp tsne_step(points, p, exaggeration, momentum, rate) do
     ys = Enum.map(points, fn {a, b, _, _, _, _} -> {a, b} end)
     table = List.to_tuple(ys)
@@ -357,7 +356,6 @@ defmodule TrainViz.Manifold do
     end
   end
 
-  # The k nearest other points of row i: [{j, d²}].
   defp nearest(row, i, k) do
     row
     |> Enum.with_index()
@@ -383,7 +381,6 @@ defmodule TrainViz.Manifold do
   end
 
   @doc false
-  # Squared Euclidean distances between the rows, as a list of rows.
   def distances(x) do
     x = x |> Nx.as_type(:f32) |> then(&Nx.reshape(&1, {Nx.axis_size(&1, 0), :auto}))
     norms = x |> Nx.pow(2) |> Nx.sum(axes: [1]) |> Nx.to_list()

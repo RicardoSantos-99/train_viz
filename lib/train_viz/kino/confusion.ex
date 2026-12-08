@@ -100,7 +100,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @doc false
-    # The snapshot sent to the browser: predicted class and probabilities of each sample.
     def snapshot(epoch, probs) do
       %{
         epoch: epoch,
