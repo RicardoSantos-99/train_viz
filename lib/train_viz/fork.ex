@@ -54,7 +54,8 @@ if Code.ensure_loaded?(Axon.Loop) do
       * `await/2` — waits for the branches to end and returns their final model states;
       * `close/1`.
 
-    `TrainViz.Kino.Fork` draws the branches and has the buttons.
+    `TrainViz.Kino.Fork` draws the branches and has the buttons. Starting another fork
+    process for the same base run (a cell evaluated again) closes the previous one.
 
     ## Options of `start/1`
 
@@ -90,7 +91,17 @@ if Code.ensure_loaded?(Axon.Loop) do
         do: raise(ArgumentError, "TrainViz.Fork.start/1 needs data:")
 
       keep = prepare_keep(Keyword.get(opts, :keep))
+
+      # One fork process per base run: starting another (a cell evaluated again)
+      # replaces it, so that the base is not asked the same forks twice.
+      key = {__MODULE__, to_string(opts[:run])}
+
+      with pid when is_pid(pid) <- :persistent_term.get(key, nil),
+           true <- Process.alive?(pid),
+           do: close(pid)
+
       {:ok, pid} = GenServer.start(__MODULE__, Keyword.put(opts, :keep, keep))
+      :persistent_term.put(key, pid)
       pid
     end
 

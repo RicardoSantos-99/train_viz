@@ -221,6 +221,22 @@ defmodule TrainViz.ForkTest do
     Fork.close(fork)
   end
 
+  test "a new fork process of the same run replaces the previous one" do
+    %{data: data, build: build} = TrainViz.CheckpointTest.setup_data()
+    first = Fork.start(run: "twice", build: build, data: data)
+    Fork.fork(first, [[learning_rate: 0.1]], at: 0)
+    second = Fork.start(run: "twice", build: build, data: data)
+    refute Process.alive?(first)
+    Fork.fork(second, [[learning_rate: 0.1]], at: 0)
+
+    build.(%{})
+    |> TrainViz.Axon.attach(run: "twice")
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 2)
+
+    assert [_] = Map.keys(Fork.await(second, 30_000))
+    Fork.close(second)
+  end
+
   test "keep one, stop the rest, fork a branch" do
     %{data: data, build: build} = TrainViz.CheckpointTest.setup_data()
     build = slow(build, 30)
