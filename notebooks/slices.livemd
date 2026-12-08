@@ -1,0 +1,288 @@
+# Slices: for whom does it fail?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:req, "~> 0.5"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+An accuracy of 85% is an average over people. It says nothing of who the other 15% are:
+the same mistakes spread evenly, or most of them on one group. This notebook trains a
+classifier on the 1994 US census (the "Adult" dataset of the UCI repository, Kohavi
+and Becker, 1996: does a person earn more than 50,000 dollars a year?), and asks for whom
+it fails: by groups we name, and by the slices of the data it finds by itself.
+
+It also gathers everything every analysis found in one place, the diagnosis.
+
+## Data
+
+Each row is a person: age, years of education, capital gains and losses, hours worked
+per week, and their work class, marital status, occupation, relationship in the
+household, race and sex. Rows with a missing value (`?`) are left out. The census's
+sampling weight and the country are left out too.
+
+```elixir
+base = "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/"
+
+parse = fn text ->
+  for line <- String.split(text, "\n", trim: true),
+      not String.starts_with?(line, "|"),
+      f = line |> String.split(",") |> Enum.map(&String.trim/1),
+      length(f) == 15,
+      "?" not in f do
+    [age, work, _weight, edu, edu_n, marital, occ, rel, race, sex, gain, loss, hours, _, label] = f
+
+    %{
+      age: String.to_integer(age),
+      work: work,
+      education: edu,
+      edu_n: String.to_integer(edu_n),
+      marital: marital,
+      occ: occ,
+      rel: rel,
+      race: race,
+      sex: sex,
+      gain: String.to_integer(gain),
+      loss: String.to_integer(loss),
+      hours: String.to_integer(hours),
+      rich: if(String.starts_with?(label, ">50K"), do: 1, else: 0)
+    }
+  end
+end
+
+train = parse.(Req.get!(base <> "adult.data").body)
+test = parse.(Req.get!(base <> "adult.test").body)
+{length(train), length(test)}
+```
+
+The model gets the five numbers as they are, and each category as a column of 0 and 1
+(one-hot). Naming the columns lets the slices found be read in words.
+
+```elixir
+categories = [
+  work: "workclass",
+  marital: "marital status",
+  occ: "occupation",
+  rel: "relationship",
+  race: "race",
+  sex: "sex"
+]
+
+numbers = [age: "age", edu_n: "years of education", gain: "capital gain", loss: "capital loss", hours: "hours per week"]
+levels = Map.new(categories, fn {k, _} -> {k, train |> Enum.map(& &1[k]) |> Enum.uniq() |> Enum.sort()} end)
+
+features =
+  Keyword.values(numbers) ++ for({k, name} <- categories, l <- levels[k], do: "#{name}: #{l}")
+
+row = fn r ->
+  Enum.map(Keyword.keys(numbers), &(r[&1] * 1.0)) ++
+    for {k, _} <- categories, l <- levels[k], do: if(r[k] == l, do: 1.0, else: 0.0)
+end
+
+x_train = Nx.tensor(Enum.map(train, row))
+y_train = Nx.tensor(Enum.map(train, & &1.rich))
+x_test = Nx.tensor(Enum.map(test, row))
+y_test = Nx.tensor(Enum.map(test, & &1.rich))
+classes = ["≤50K", ">50K"]
+{Nx.shape(x_train), length(features)}
+```
+
+## The diagnosis
+
+Rendered first, so that it hears everything: it reads the training's events itself (the
+health checks, the timing) and gathers what the other analyses report. The run is
+recorded to a file, to read the diagnosis again at the end.
+
+```elixir
+path = Path.join(System.tmp_dir!(), "income.tvr")
+File.rm(path)
+TrainViz.record(path, run: "income")
+
+TrainViz.Kino.Diagnosis.new(run: "income")
+```
+
+## Before training
+
+The check of the data, reported to the diagnosis of the run we are about to train
+(`run: "income"`): what it finds is listed with the rest.
+
+```elixir
+check = TrainViz.Data.check(x_train, y_train, test: {x_test, y_test}, features: features)
+TrainViz.Diagnosis.report(:data, check.findings, run: "income")
+Enum.map(check.findings, &"#{&1.level}: #{&1.title}")
+```
+
+The first is marked critical: a fifth of the test rows are exact copies of a training
+row. Here it is not the same person twice: with the columns we kept, many people share
+everything (a married man of 40, high-school graduate, 40 hours a week...). The check
+cannot tell the two apart, and says so; on data with an identifier, it would be a leak.
+The others are expected: duplicates for the same reason, identical rows with different
+answers (no model can be right on all of them), features on very different scales (the
+model standardizes them), and twice as many people under 50,000 as above.
+
+## The model, and the widgets
+
+A network with two hidden layers of 64 units. It standardizes its inputs itself (with
+the log of the capital gains and losses, which are mostly zero and sometimes huge), so
+the widgets get the data in its own units, and the slices are described in years and
+dollars.
+
+```elixir
+d = length(features)
+log_columns = Nx.tensor(for i <- 0..(d - 1), do: if(i in [2, 3], do: 1.0, else: 0.0)) |> Nx.backend_copy()
+squash = fn x -> Nx.add(x, Nx.multiply(log_columns, Nx.subtract(Nx.log1p(Nx.max(x, 0)), x))) end
+mean = x_train |> squash.() |> Nx.mean(axes: [0]) |> Nx.backend_copy()
+sd = x_train |> squash.() |> Nx.standard_deviation(axes: [0]) |> Nx.max(1.0e-6) |> Nx.backend_copy()
+
+model =
+  Axon.input("x", shape: {nil, d})
+  |> Axon.nx(fn x -> x |> squash.() |> Nx.subtract(mean) |> Nx.divide(sd) end)
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dense(2, activation: :softmax)
+```
+
+```elixir
+TrainViz.Kino.Progress.new(run: "income")
+```
+
+The slices: the error on 4000 people of the test set, by the true class, by sex, race,
+relationship, marital status and education, and on the slices it finds.
+
+```elixir
+by =
+  [:class] ++
+    for {key, name} <- [sex: "sex", race: "race", rel: "relationship", marital: "marital status", education: "education"] do
+      {name, Enum.map(test, & &1[key])}
+    end
+
+TrainViz.Kino.Slices.new(model, x_test, y_test,
+  by: by,
+  features: features,
+  classes: classes,
+  run: "income"
+)
+```
+
+And the calibration, whose findings go to the diagnosis too:
+
+```elixir
+TrainViz.Kino.Calibration.new(model, x_test, y_test, classes: classes, run: "income")
+```
+
+## Training
+
+```elixir
+targets = Nx.equal(Nx.new_axis(y_train, 1), Nx.iota({1, 2}))
+
+state =
+  model
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
+    seed: 0,
+    log: 0
+  )
+  |> TrainViz.Axon.attach(run: "income")
+  |> Axon.Loop.run(
+    Stream.zip(Nx.to_batched(x_train, 128), Nx.to_batched(targets, 128)),
+    Axon.ModelState.empty(),
+    epochs: 15
+  )
+
+:ok
+```
+
+## What the slices show
+
+**The average**: about 15% wrong at the end, on the test set.
+
+**By class**: 34% of the people who earn more than 50,000 are put under it, against about
+8% the other way. With three times fewer of them in training, the model leans to the
+common answer. The finding "Served worst by class" says it in a line.
+
+**By sex**: men 19% wrong, women 8%. This is not the model being kinder to women: most
+women in this census earn under 50,000, the easy answer. The question is the rate of
+mistakes *among those who earn more*, which a cross of two groups answers (below).
+
+**By marital status and relationship**: married people (husbands 27%, wives 24%) are
+where the errors are. Not a group the model treats badly, but where the answer is
+hardest: about half of them earn more than 50,000, against a few percent of people never
+married.
+
+**Slices found**: with no group named, the search lands on the same place first,
+"marital status = Married-civ-spouse", 46% of the people and 1.7 times the average error;
+then "class = >50K and not occupation: Exec-managerial": the well-paid people outside
+management, missed 41% of the time (2.7 times the average). Each slice is followed back
+to the first epoch: both improved a little, and stayed far above the average.
+
+Pick a grouping in the selector, move the epoch back, press ▶: the bars move together
+at first, then the gap between the groups stays.
+
+## The diagnosis, at the end
+
+Back at the top, everything in one list, most serious first: the data check's findings
+(reported before training), the slices', the calibration's (well calibrated: ECE about
+0.03), the timing's (about a third of each step waits for the next batch: the network
+is so small that slicing the batches out of a stream costs as much as computing them),
+and the health checks', none here. Each says where it comes from, as of which epoch, and
+which widget shows it.
+
+The run was recorded with what was reported during it, so the diagnosis can be read
+again from the file, without the widgets:
+
+```elixir
+diagnosis = TrainViz.diagnose(path)
+IO.puts(diagnosis.headline)
+for f <- diagnosis.findings, do: IO.puts("#{f.level} · #{f.source} · #{f.title}")
+:ok
+```
+
+## Two groups crossed
+
+A group can be any label per row. Crossing sex and the true answer asks: among the people
+who earn more than 50,000, who does the model miss?
+
+```elixir
+probs = Axon.predict(model, state, x_test)
+crossed = for r <- test, do: "#{r.sex}, #{Enum.at(classes, r.rich)}"
+
+result =
+  TrainViz.Slices.find(probs, y_test, x_test,
+    by: [{"sex and income", crossed}],
+    features: features,
+    discover: false
+  )
+
+[g] = result.groupings
+
+Kino.DataTable.new(
+  for {label, count, error} <- Enum.zip([g.labels, g.counts, g.errors]) do
+    %{"group" => label, "people" => count, "wrong" => Float.round(error, 3)}
+  end,
+  keys: ["group", "people", "wrong"]
+)
+```
+
+Among the people above 50,000, the model misses about 41% of the women and 33% of the
+men: the opposite of what the error by sex alone suggested. The average by group hides
+it as the global average hid the groups.
+
+## In short
+
+* An accuracy is an average over people; the error by group says who pays for it.
+* A group served worse is not always a group treated worse: compare it within the same
+  true answer.
+* The slices found point at where to look, in words, without naming the groups first.
+* The diagnosis gathers every analysis's findings, and keeps them with the recording.
+
+More in the guide `guides/for_whom_does_it_fail.md`.

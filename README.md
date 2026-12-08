@@ -106,6 +106,12 @@ Guide: [`guides/generalizing.md`](guides/generalizing.md).
 
 Guide: [`guides/something_broken.md`](guides/something_broken.md).
 
+* `TrainViz.Kino.Diagnosis` and `TrainViz.diagnose/2`: everything every analysis found,
+  in one list, most serious first: the health checks and the timing, computed from the
+  training's events, and what calibration, slices and the data check report, each with
+  its source, its epoch and the widget that shows it. The reported findings are events:
+  a recording keeps them, the HTML report opens with them, the terminal prints them.
+
 * `TrainViz.Kino.Health`: a panel of training problems as they appear (NaN, divergence,
   spikes, noisy loss, plateau, overfitting, exploding/vanishing gradients, dead ReLUs,
   updates too big, frozen layers), each with when it started and what to try; `halt_on:`
@@ -186,9 +192,15 @@ Guide: [`guides/how_is_it_learning.md`](guides/how_is_it_learning.md).
 Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.md),
 [`guides/why_this_prediction.md`](guides/why_this_prediction.md),
 [`guides/convolutions.md`](guides/convolutions.md),
+[`guides/for_whom_does_it_fail.md`](guides/for_whom_does_it_fail.md),
 [`guides/can_its_confidence_be_trusted.md`](guides/can_its_confidence_be_trusted.md),
 [`guides/when_the_target_is_a_number.md`](guides/when_the_target_is_a_number.md).
 
+* `TrainViz.Kino.Slices` and `TrainViz.Slices`: for whom it fails. The error by group
+  (by class, by range of a feature, by any label per row), at each epoch and over the
+  epochs, with its uncertainty; the slices where the errors concentrate, found without
+  being told the groups and said in words ("class = >50K and not occupation:
+  Exec-managerial: 2.7× the average"); a group that gets worse while the average improves.
 * `TrainViz.Kino.Calibration` and `TrainViz.Calibration`: whether a classifier's
   confidence can be taken at its word. The reliability diagram (the share right by
   confidence, against the diagonal), the confidence of right and wrong answers, ECE,
@@ -342,6 +354,10 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   ReLUs.
 * `notebooks/attention.livemd` (*EXLA*): a two-layer transformer written with Axon learning to
   reverse a sequence of digits, and the anti-diagonal its attention draws.
+* `notebooks/slices.livemd` (*EXLA*): the 1994 US census (income above 50,000 dollars):
+  the error by class, sex, marital status, the slices found, the cross of sex and
+  income that the error by sex alone hides, and one diagnosis gathering the data check,
+  the timing, calibration and slices, read back from the recording.
 * `notebooks/calibration.livemd` (*EXLA*): a network too large for its data, trained
   too long: its accuracy holds while its confidence climbs, and temperature scaling,
   fitted on validation and judged on a test set, takes it back without changing an

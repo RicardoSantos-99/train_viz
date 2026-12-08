@@ -21,6 +21,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     probability of one class (for a binary classifier, class 1 is the usual diagram).
     An epoch slider and ▶ replay the training. It needs the weights in the epoch events
     (the default of `TrainViz.Axon.attach/2`); a new run (`:start` event) starts over.
+    Its findings go to `TrainViz.Diagnosis` too.
 
     Options: `:samples`, `:bins` (see `TrainViz.Calibration`), and:
       * `:classes` (or `:outputs`) — class names;
@@ -69,6 +70,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             classes: if(names, do: Enum.map(names, &to_string/1))
           },
           predict: TrainViz.Predict.build(model),
+          id: id,
           x: xs,
           labels: labels,
           opts: Keyword.take(opts, [:bins])
@@ -82,7 +84,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
               Kino.JS.Live.cast(widget, :start)
 
             %{type: :epoch, params: params} ->
-              Kino.JS.Live.cast(widget, {:epoch, meta[:epoch], params})
+              Kino.JS.Live.cast(widget, {:epoch, meta[:epoch], params, meta[:run]})
 
             _ ->
               :ok
@@ -100,6 +102,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
        assign(ctx,
          client: opts.client,
          predict: opts.predict,
+         id: opts.id,
+         run: nil,
          x: opts.x,
          labels: opts.labels,
          opts: opts.opts,
@@ -131,7 +135,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       {:noreply, assign(ctx, observations: [], epochs: [], pending: [], findings: [], error: nil)}
     end
 
-    def handle_cast({:epoch, epoch, params}, ctx) do
+    def handle_cast({:epoch, epoch, params, run}, ctx) do
       a = ctx.assigns
       probs = params |> a.predict.(a.x) |> Nx.backend_copy(Nx.BinaryBackend)
       obs = probs |> Calibration.observe(a.labels, a.opts) |> Map.put(:epoch, epoch)
@@ -142,6 +146,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           observations: [Map.drop(obs, [:bins, :classes]) | a.observations],
           epochs: [view | a.epochs],
           pending: [view | a.pending],
+          run: run,
           error: nil
         )
 
@@ -157,6 +162,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def handle_info(:flush, ctx) do
       a = ctx.assigns
       findings = a.observations |> Enum.reverse() |> Calibration.analyze() |> Map.get(:findings)
+
+      if a.observations != [],
+        do:
+          TrainViz.Diagnosis.report(:calibration, findings,
+            run: a.run,
+            epoch: hd(a.observations).epoch,
+            key: a.id
+          )
 
       broadcast_event(ctx, "update", %{
         epochs: Enum.reverse(a.pending),

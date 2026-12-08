@@ -437,8 +437,8 @@ defmodule TrainViz.Calibration do
 
   @doc """
   Starts following the calibration on `x` against `y` during training: every epoch
-  event with weights (see `TrainViz.Axon.attach/2`) adds an observation; a `:start`
-  event starts over. Returns a tracker for `result/1` and `stop/1`. Options: see the
+  event with weights (see `TrainViz.Axon.attach/2`) adds an observation, and its
+  findings are reported to `TrainViz.Diagnosis`; a `:start` event starts over. Returns a tracker for `result/1` and `stop/1`. Options: see the
   moduledoc.
   """
   def track(model, x, y, opts \\ []) do
@@ -463,7 +463,13 @@ defmodule TrainViz.Calibration do
               |> observe(labels, measure_opts)
               |> Map.put(:epoch, meta[:epoch])
 
-            Agent.update(agent, &[obs | &1])
+            all = Agent.get_and_update(agent, &{Enum.reverse([obs | &1]), [obs | &1]})
+
+            TrainViz.Diagnosis.report(:calibration, analyze(all).findings,
+              run: meta[:run],
+              epoch: meta[:epoch],
+              key: id
+            )
 
           _ ->
             :ok

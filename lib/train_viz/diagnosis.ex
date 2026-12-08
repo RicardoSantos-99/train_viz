@@ -1,0 +1,246 @@
+defmodule TrainViz.Diagnosis do
+  @moduledoc """
+  Everything the analyses of a training found, in one list, most serious first.
+
+      TrainViz.diagnose("runs/adam.tvr")     # a recorded run
+      TrainViz.Kino.Diagnosis.new()          # live, in Livebook
+
+  The findings come from two places:
+
+    * computed here from the training's own events: `TrainViz.Health` (from the loss,
+      the metrics, the weights and the gradients) and `TrainViz.Performance` (from
+      their timing);
+    * reported by the analyses that need the model and data to look at, as `:findings`
+      events: `TrainViz.Calibration`, `TrainViz.Slices` and their widgets report theirs
+      at every epoch, under the run of the epoch they looked at. Being events, they are
+      recorded with the run (`TrainViz.record/2`) and follow it to another machine
+      (`TrainViz.Remote`), so a diagnosis read weeks later still has them.
+
+  Anything else can report findings too, with `report/3`: the checks of the data
+  before training, your own.
+
+      report = TrainViz.Data.check(x, y)
+      TrainViz.Diagnosis.report(:data, report.findings, run: "adam")
+
+  Each finding is a map with `:source` (`"health"`, `"calibration"`...), `:id`,
+  `:level` (`"critical"`, `"warning"`, `"info"` or `"good"`), `:title`, `:detail`,
+  `:hint` (what to try, when there is one), `:epoch` (as of which epoch it was found,
+  when known), `:active` (`false` for a problem of the health checks that went away),
+  and `:widget`, the module that shows it. A source that reports again replaces what it
+  reported before: the list is the latest word of each.
+  """
+
+  alias TrainViz.{Health, Performance}
+
+  @levels %{"critical" => 0, "warning" => 1, "info" => 2, "good" => 3}
+
+  @widgets %{
+    "health" => TrainViz.Kino.Health,
+    "performance" => TrainViz.Kino.Performance,
+    "calibration" => TrainViz.Kino.Calibration,
+    "slices" => TrainViz.Kino.Slices,
+    "data" => TrainViz.Kino.Data
+  }
+
+  @doc """
+  A new diagnosis. Options: `:loss` (the name of the loss, for `TrainViz.Health`) and
+  `:batch_size` (for `TrainViz.Performance`).
+  """
+  def new(opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(loss batch_size)a, "TrainViz.Diagnosis.new/1")
+
+    %{
+      health: Health.new(Keyword.take(opts, [:loss])),
+      perf: Performance.new(Keyword.take(opts, [:batch_size])),
+      opts: opts,
+      reported: %{},
+      order: 0,
+      epoch: nil
+    }
+  end
+
+  @doc "Updates the diagnosis with one event."
+  def observe(state, measurements, meta) do
+    case meta do
+      %{type: :start} ->
+        %{new(state.opts) | reported: drop_computed(state.reported)}
+
+      %{type: :findings, findings: findings} ->
+        source = to_string(Map.get(meta, :source, "other"))
+        key = {source, Map.get(meta, :key)}
+
+        entry = %{
+          source: source,
+          epoch: Map.get(meta, :epoch),
+          findings: List.wrap(findings),
+          order: Map.get(state.reported, key, %{order: state.order}).order
+        }
+
+        %{state | reported: Map.put(state.reported, key, entry), order: state.order + 1}
+
+      %{type: type} when type in [:step, :epoch] ->
+        %{
+          state
+          | health: Health.observe(state.health, measurements, meta),
+            perf: Performance.observe(state.perf, meta),
+            epoch: if(type == :epoch, do: Map.get(meta, :epoch), else: state.epoch)
+        }
+
+      _ ->
+        state
+    end
+  end
+
+  # A new training starts the computed findings over; what was reported before it (the
+  # data checks) stays.
+  defp drop_computed(reported),
+    do: Map.reject(reported, fn {_, e} -> e.epoch != nil end)
+
+  @doc "The findings, most serious first (see the moduledoc for their keys)."
+  def findings(state) do
+    health =
+      for a <- Health.alerts(state.health) do
+        normalize("health", a, nil, a.order)
+        |> Map.merge(%{active: a.active, since: a.since, epoch: epoch_of(a.last)})
+      end
+
+    perf =
+      case Performance.summary(state.perf) do
+        %{findings: [_ | _] = fs} ->
+          fs
+          |> Enum.with_index()
+          |> Enum.map(fn {f, i} -> normalize("performance", f, state.epoch, i) end)
+
+        _ ->
+          []
+      end
+
+    reported =
+      for {_, e} <- state.reported, {f, i} <- Enum.with_index(e.findings) do
+        normalize(e.source, f, e.epoch, 1000 + e.order * 100 + i)
+      end
+
+    (health ++ perf ++ reported)
+    |> Enum.sort_by(&{@levels[&1.level] || 2, not &1.active, &1.order})
+    |> Enum.map(&Map.delete(&1, :order))
+  end
+
+  defp normalize(source, f, epoch, order) do
+    %{
+      source: source,
+      id: to_string(get(f, :id) || "finding"),
+      level: level(get(f, :level)),
+      title: to_string(get(f, :title) || ""),
+      detail: to_string(get(f, :detail) || ""),
+      hint: get(f, :hint),
+      epoch: epoch,
+      active: true,
+      widget: Map.get(@widgets, source),
+      order: order
+    }
+  end
+
+  defp get(f, key), do: Map.get(f, key, Map.get(f, to_string(key)))
+
+  defp level(l) when is_atom(l) and l != nil, do: level(to_string(l))
+  defp level(l) when is_map_key(@levels, l), do: l
+  defp level(_), do: "info"
+
+  defp epoch_of(where) when is_binary(where) do
+    case Regex.run(~r/epoch (\d+)/, where) do
+      [_, e] -> String.to_integer(e)
+      _ -> nil
+    end
+  end
+
+  defp epoch_of(_), do: nil
+
+  @doc """
+  The diagnosis in short: `%{headline, counts, epoch, findings}`. `counts` has the
+  number of active findings of each level; `headline` says the most serious in a line.
+  """
+  def summary(state) do
+    findings = findings(state)
+    active = Enum.filter(findings, & &1.active)
+    counts = Map.new(Map.keys(@levels), fn l -> {l, Enum.count(active, &(&1.level == l))} end)
+
+    %{
+      headline: headline(active, counts),
+      counts: counts,
+      epoch: state.epoch,
+      findings: findings
+    }
+  end
+
+  defp headline([], _), do: "Nothing found yet."
+
+  defp headline(active, counts) do
+    case Enum.find(active, &(&1.level in ["critical", "warning"])) do
+      nil ->
+        "Nothing serious found" <>
+          if(counts["info"] > 0, do: " (#{plural(counts["info"], "note")}).", else: ".")
+
+      top ->
+        serious =
+          [
+            counts["critical"] > 0 && plural(counts["critical"], "critical problem"),
+            counts["warning"] > 0 && plural(counts["warning"], "warning")
+          ]
+          |> Enum.filter(& &1)
+          |> Enum.join(" and ")
+
+        "#{String.capitalize(serious)}. First: #{top.title}."
+    end
+  end
+
+  defp plural(1, word), do: "1 #{word}"
+  defp plural(n, word), do: "#{n} #{word}s"
+
+  @doc """
+  The diagnosis of a recorded run (a `TrainViz.Run` or a recording's path): its events
+  read again through `observe/3`. Options: `:run` (the name of the run, when a file
+  holds several; default the last one), and those of `new/1`. Returns `summary/1`.
+  """
+  def run(run, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(run loss batch_size)a, "TrainViz.diagnose/2")
+    run = TrainViz.Report.resolve(run, opts[:run])
+
+    state =
+      run.path
+      |> TrainViz.Recorder.stream(session: run.session)
+      |> Stream.filter(fn {_, _, meta} -> Map.get(meta, :run) == run.name end)
+      |> Enum.reduce(new(Keyword.drop(opts, [:run])), fn {_, m, meta}, acc ->
+        observe(acc, m, meta)
+      end)
+
+    summary(state)
+  end
+
+  @doc """
+  Reports `findings` (maps with `:id`, `:level`, `:title`, `:detail`, and optionally
+  `:hint`) from `source` (an atom or a string), as a `:findings` event. Options: `:run`,
+  `:epoch` (as of which epoch), and `:key`, which tells apart two reporters of the same
+  source (two calibration widgets on different sets): each replaces only its own.
+  """
+  def report(source, findings, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(run epoch key)a, "TrainViz.Diagnosis.report/3")
+
+    TrainViz.emit(%{}, %{
+      type: :findings,
+      source: to_string(source),
+      key: opts[:key],
+      findings: Enum.map(findings, &plain/1),
+      run: opts[:run],
+      epoch: opts[:epoch]
+    })
+  end
+
+  # Only what a finding says, so that the event is small and recordable.
+  defp plain(f) do
+    for key <- [:id, :level, :title, :detail, :hint],
+        v = get(f, key),
+        v != nil,
+        into: %{},
+        do: {key, if(key in [:id, :level], do: to_string(v), else: v)}
+  end
+end

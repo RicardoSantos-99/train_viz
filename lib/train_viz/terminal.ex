@@ -18,8 +18,9 @@ defmodule TrainViz.Terminal do
       ■ mnist completed in 4.1 s · best val_loss 0.1322 (epoch 1)
 
   One line per epoch with its metrics, a sparkline of the loss over the epochs, the
-  epoch's duration and the time left; the problems `TrainViz.Health` finds, when they
-  appear; and a last line when the run ends. On an interactive terminal a progress bar
+  epoch's duration and the time left; the problems `TrainViz.Health` finds, and the
+  findings that calibration and slices report (`TrainViz.Diagnosis`), when they appear;
+  and a last line when the run ends. On an interactive terminal a progress bar
   is redrawn in place during the epoch. It listens to every run (or to `run:`), like a
   widget.
 
@@ -30,7 +31,7 @@ defmodule TrainViz.Terminal do
     * `:progress` — the progress bar during an epoch (default: when the device is an
       ANSI terminal, `IO.ANSI.enabled?/0`); `false` on CI logs;
     * `:color` — ANSI colors (default: `IO.ANSI.enabled?/0`);
-    * `:health` — report the problems `TrainViz.Health` finds (default `true`);
+    * `:health` — report the problems found (default `true`);
     * `:metrics` — the metrics to print, by name (default: all of them).
   """
 
@@ -129,7 +130,7 @@ defmodule TrainViz.Terminal do
       done_epochs: 0,
       losses: [],
       history: [],
-      health: config.health && TrainViz.Health.new(),
+      health: config.health && TrainViz.Diagnosis.new(),
       seen: %{},
       bar_at: nil,
       bar: false
@@ -281,21 +282,38 @@ defmodule TrainViz.Terminal do
   defp observe_health(%{health: nil} = run, _m, _meta), do: run
 
   defp observe_health(run, m, meta),
-    do: %{run | health: TrainViz.Health.observe(run.health, m, meta)}
+    do: %{run | health: TrainViz.Diagnosis.observe(run.health, m, meta)}
 
-  # Alerts raised for the first time, or again after they went away.
+  # Findings of the health checks and of the analyses that report theirs (calibration,
+  # slices), raised for the first time, or again after they went away. The timing's are
+  # left to the last line: they change from one epoch to the next.
   defp new_alerts(%{health: nil} = run, _config), do: {run, []}
 
   defp new_alerts(run, config) do
-    alerts = TrainViz.Health.alerts(run.health)
+    alerts =
+      for a <- TrainViz.Diagnosis.findings(run.health),
+          a.source != "performance" and a.level != "good",
+          do: a
+
+    key = &{&1.source, &1.id}
 
     fresh =
-      for a <- alerts, a.active, Map.get(run.seen, a.id) != true, do: a
+      for a <- alerts, a.active, Map.get(run.seen, key.(a)) != true, do: a
 
-    seen = Map.new(alerts, &{&1.id, &1.active})
+    seen =
+      run.seen
+      |> Map.new(fn {k, _} -> {k, false} end)
+      |> Map.merge(Map.new(alerts, &{key.(&1), &1.active}))
 
     lines =
-      for a <- Enum.sort_by(fresh, & &1.order) do
+      for a <- fresh do
+        since =
+          cond do
+            a.source == "health" -> a.since
+            a.epoch != nil -> "#{a.source}, epoch #{a.epoch}"
+            true -> a.source
+          end
+
         {mark, c} =
           case a.level do
             "critical" -> {"✗ critical", :red}
@@ -303,7 +321,7 @@ defmodule TrainViz.Terminal do
             _ -> {"ℹ info", :blue}
           end
 
-        [clear(run), color(config, c, mark), " · #{a.since} · #{a.title}\n"] ++
+        [clear(run), color(config, c, mark), " · #{since} · #{a.title}\n"] ++
           if(a.hint, do: [color(config, :faint, "    #{a.hint}\n")], else: [])
       end
 

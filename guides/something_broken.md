@@ -76,6 +76,19 @@ TrainViz.Kino.Histograms.new(group: &(&1 |> String.split(".") |> Enum.take(2) |>
 
 The grouping is in `TrainViz.Blocks`.
 
+## Everything in one place
+
+Health is one analysis among several that find problems: the timing
+(`TrainViz.Performance`), calibration, slices, the data check. `TrainViz.Kino.Diagnosis`
+lists all of their findings together, most serious first, with where each comes from:
+
+```elixir
+TrainViz.Kino.Diagnosis.new(run: "adam")
+```
+
+and `TrainViz.diagnose("runs/adam.tvr")` reads the same from a recording. See
+`guides/for_whom_does_it_fail.md`.
+
 Notebooks: `diagnostics.livemd` (a healthy training, a learning rate that is too high,
 and a broken run stopped automatically) and `gradient_flow.livemd` (the same ten-layer
 network with sigmoids and with ReLUs).

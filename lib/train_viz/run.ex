@@ -98,6 +98,7 @@ defmodule TrainViz.Run do
       (is_map(Map.get(meta, :params)) and type in [:epoch, :start]) && :params,
       Map.has_key?(meta, :gradients) && :gradients,
       Map.has_key?(meta, :timing) && :timing,
+      type == :findings && :findings,
       Enum.any?(Map.keys(measurements), &String.starts_with?(to_string(&1), "validation_")) &&
         :validation
     ]
@@ -225,6 +226,7 @@ defmodule TrainViz.Run do
 
     [
       {:curves, MapSet.member?(has, :steps) or MapSet.member?(has, :epochs)},
+      {:diagnosis, MapSet.member?(has, :epochs) or MapSet.member?(has, :findings)},
       {:health, MapSet.member?(has, :epochs)},
       {:histograms, MapSet.member?(has, :params)},
       {:gradient_flow, MapSet.member?(has, :gradients)},

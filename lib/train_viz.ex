@@ -5,10 +5,11 @@ defmodule TrainViz do
   Every event goes to `[:train_viz, :event]` through `:telemetry`, with:
 
     * measurements: a map of numbers (`%{loss: 0.3, accuracy: 0.9}`), possibly empty;
-    * metadata: `%{type: :start | :step | :epoch | :generation | :done, ...}`. Epoch events carry
+    * metadata: `%{type: :start | :step | :epoch | :generation | :findings | :done, ...}`. Epoch events carry
       `:params`, a nested map of tensors (layer => %{"kernel" => t, ...}), and their
       measurements may include `"validation_<metric>"` for the held-out set;
-      generation events (see `TrainViz.Genetic`) carry `:fitness` and `:diversity`.
+      generation events (see `TrainViz.Genetic`) carry `:fitness` and `:diversity`;
+      findings events carry what an analysis found (see `TrainViz.Diagnosis`).
 
   This way the same visualizer works for a hand-written perceptron, an `Axon.Loop`
   or a genetic algorithm: each of them just calls `emit/2`.
@@ -22,6 +23,12 @@ defmodule TrainViz do
   def emit(measurements, metadata) when is_map(measurements) and is_map(metadata) do
     :telemetry.execute(@event, measurements, metadata)
   end
+
+  @doc """
+  Everything the analyses of a recorded run found, most serious first: see
+  `TrainViz.Diagnosis.run/2`.
+  """
+  defdelegate diagnose(run, opts \\ []), to: TrainViz.Diagnosis, as: :run
 
   @doc """
   Registers `fun.(measurements, metadata)` as a listener. Reusing the same `id`

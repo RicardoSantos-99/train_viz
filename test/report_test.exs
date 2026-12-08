@@ -75,7 +75,7 @@ defmodule TrainViz.ReportTest do
     assert header["steps"]["loss"] == [[1, 1.0], [3, 0.5], [5, 1 / 3]]
 
     assert Enum.map(header["sections"], & &1["id"]) ==
-             ~w(health performance histograms gradient_flow graph)
+             ~w(diagnosis health performance histograms gradient_flow graph)
 
     # The note's "<" cannot close the script it is in.
     refute html =~ "a <note>"
@@ -85,6 +85,7 @@ defmodule TrainViz.ReportTest do
     assert Map.keys(modules["mains"]) |> Enum.sort() ==
              Enum.sort([
                "report",
+               "TrainViz.Kino.Diagnosis",
                "TrainViz.Kino.Health",
                "TrainViz.Kino.Performance",
                "TrainViz.Kino.Histograms",
@@ -132,7 +133,7 @@ defmodule TrainViz.ReportTest do
     [run] = Runs.list(path)
     no_weights = %{run | has: run.has -- [:params, :gradients]}
     sections = script(Report.html(no_weights), "tv-report")["sections"]
-    assert Enum.map(sections, & &1["id"]) == ~w(health performance)
+    assert Enum.map(sections, & &1["id"]) == ~w(diagnosis health performance)
   end
 
   test "JSON for the page" do

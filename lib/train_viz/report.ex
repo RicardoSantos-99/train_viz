@@ -12,7 +12,8 @@ defmodule TrainViz.Report do
   The report holds what the run is (status, duration, hyperparameters, model, data,
   backend, versions, git commit, note, tags, artifacts), its final and best metrics, its
   curves by epoch (training and validation together) and by step, and then the
-  analyses its events allow, drawn by the widgets themselves:
+  analyses its events allow, drawn by the widgets themselves: `TrainViz.Kino.Diagnosis`
+  (everything found, the findings recorded by calibration and slices included),
   `TrainViz.Kino.Health`, `TrainViz.Kino.Histograms` (when the weights were recorded),
   `TrainViz.Kino.GradientFlow`, `TrainViz.Kino.Performance`, `TrainViz.Kino.Generations`
   and `TrainViz.Kino.Graph` (when the recording was given the model).
@@ -27,7 +28,7 @@ defmodule TrainViz.Report do
   Options:
     * `:run` — the name of the run, when a file holds several (default: the last one);
     * `:title` — the report's title (default: the run's name);
-    * `:analyses` — which widgets to include, from `:health`, `:histograms`,
+    * `:analyses` — which widgets to include, from `:diagnosis`, `:health`, `:histograms`,
       `:gradient_flow`, `:performance`, `:generations`, `:graph` (default: every one
       the run has the events for);
     * `:smoothing` — of the curves by step, as in `TrainViz.Kino.Compare` (default 0.6);
@@ -41,6 +42,7 @@ defmodule TrainViz.Report do
   @own_files Map.new(@own, fn {name, path} -> {name, File.read!(path)} end)
 
   @widgets [
+    diagnosis: {TrainViz.Kino.Diagnosis, "Diagnosis"},
     health: {TrainViz.Kino.Health, "Training health"},
     performance: {TrainViz.Kino.Performance, "Performance"},
     histograms: {TrainViz.Kino.Histograms, "Weights"},
@@ -95,15 +97,19 @@ defmodule TrainViz.Report do
     page(title, header, widgets)
   end
 
-  defp resolve(%Run{} = run, nil), do: run
+  @doc false
+  # The run asked for: a TrainViz.Run, or the one named (default: the last) in a file.
+  def resolve(run, name)
 
-  defp resolve(%Run{} = run, name) do
+  def resolve(%Run{} = run, nil), do: run
+
+  def resolve(%Run{} = run, name) do
     if to_string(run.name) == to_string(name),
       do: run,
       else: raise(ArgumentError, "the run is #{inspect(run.name)}, not #{inspect(name)}")
   end
 
-  defp resolve(path, name) when is_binary(path) do
+  def resolve(path, name) when is_binary(path) do
     runs = Runs.read(path)
 
     found =

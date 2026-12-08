@@ -50,6 +50,16 @@ defmodule TrainViz.BrowserTest do
         K.Calibration.new(model, x, y, classes: classes, id: id.(:calibration), run: "w"),
       calibration_class:
         K.Calibration.new(model, x, y, class: 1, id: id.(:calibration_class), run: "w"),
+      slices:
+        K.Slices.new(model, x, y,
+          classes: classes,
+          features: ["a", "b"],
+          by: [:class, {:feature, "a"}],
+          min_size: 5,
+          id: id.(:slices),
+          run: "w"
+        ),
+      diagnosis: K.Diagnosis.new(id: id.(:diagnosis), run: "w"),
       attribution:
         K.Attribution.new(model, x,
           y: y,
@@ -263,7 +273,7 @@ defmodule TrainViz.BrowserTest do
     assert result["errors"] == [], Enum.join(result["errors"], "\n\n")
 
     assert Map.keys(result["widgets"]) |> Enum.sort() ==
-             Enum.sort(~w(report health performance histograms gradient_flow graph))
+             Enum.sort(~w(report diagnosis health performance histograms gradient_flow graph))
 
     for {key, w} <- result["widgets"] do
       assert w["complaint"] == nil, "#{key} says: #{w["complaint"]}"

@@ -11,7 +11,7 @@ if Code.ensure_loaded?(Kino) do
       data's fingerprint, backend, versions, git commit, artifacts. Its note and tags can
       be edited there (saved to its file with `TrainViz.Runs.annotate/2`).
     * **Open** a run to see it in the widgets its events allow, below the table: the
-      curves always, Health, Histograms (with weights), GradientFlow (with gradients),
+      curves always, the Diagnosis, Health, Histograms (with weights), GradientFlow (with gradients),
       Performance (with timing), Generations, the graph (with the model's topology). The
       run is replayed into them under the name `"<run> · <session>"`, so they do not mix
       with a training that is going on.
@@ -125,6 +125,7 @@ if Code.ensure_loaded?(Kino) do
         for kind <- analyses(run) do
           case kind do
             :curves -> TrainViz.Kino.curves(run: as, id: id.(:curves))
+            :diagnosis -> TrainViz.Kino.Diagnosis.new(run: as, id: id.(:diagnosis))
             :health -> TrainViz.Kino.Health.new(run: as, id: id.(:health))
             :histograms -> TrainViz.Kino.Histograms.new(run: as, id: id.(:histograms))
             :gradient_flow -> TrainViz.Kino.GradientFlow.new(run: as, id: id.(:gradient_flow))

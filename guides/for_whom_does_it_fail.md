@@ -1,0 +1,113 @@
+# For whom does it fail?
+
+An accuracy, a loss, an RMSE are averages over examples. They say how often the model is
+wrong, not on whom: the same mistakes spread evenly, or most of them on one class, one
+region, one kind of customer. And an average can improve while one group gets worse.
+
+## The error by group
+
+```elixir
+TrainViz.Kino.Slices.new(model, x_val, y_val,
+  by: [:class, {:feature, "age"}, {"region", regions}],
+  features: feature_names
+)
+```
+
+Rendered before the training, it predicts `x_val` at the end of every epoch (from the
+weights in the epoch events of `TrainViz.Axon.attach/2`) and measures the error on each
+group: the share wrong for a classifier, the mean absolute error for a regression.
+
+* **The error by group** at the epoch shown: a bar per group, with ± two standard errors
+  (a small group's error is uncertain: a bar of 30 examples at 20% could be 6% or 34%),
+  red above the average, the average dashed.
+* **The error by epoch** of each group: a group that climbs while the average falls pays
+  for the improvement.
+* A selector for the grouping, a slider and ▶ for the epoch.
+
+The groups (`:by`):
+
+* `:class`, by the true class (the default for a classifier);
+* `:target`, by quartile of the target (the default for a regression);
+* `{:feature, f}`, by quartile of a feature, or by value when it has 8 values or fewer;
+  `{:feature, f, cuts}` between cut points of your own;
+* `{name, labels}`, any label per row (a list or a tensor as long as `x`);
+* `{name, fun}`, `fun.(row)` gives the group of a row from its values.
+
+Groups can be crossed by giving a label that combines them: `"#{sex}, #{label}"` asks
+who is missed *among those of one answer*, which the error by group alone can hide (a
+group with fewer positives looks better served because the easy answer is right more
+often for it).
+
+## Slices found
+
+Without being told the groups, it searches where the errors concentrate and says it in
+words: "the errors concentrate where marital status = Married-civ-spouse: 1850 examples
+(46.3%), error rate 26.4% against 15.2% overall (1.7×)". It tries every feature cut at
+its quartiles (or by value, or yes/no for a column of 0 and 1), every group given, and
+every pair of them on different features, and keeps a slice when:
+
+* it holds enough examples (`:min_size`, 2% of them by default, at least 20) and at most
+  half;
+* its error is at least 1.25 times the average;
+* it stands above the average by more than chance would put the worst of all the slices
+  tried (about 4 standard errors when thousands are tried);
+* for a pair, it is clearly worse than each of its two conditions alone.
+
+They are ranked by the errors they account for beyond the average, and each is judged
+again without the examples of those above it, so that the same region is not listed
+three times under different names. The search runs as the training goes, and each
+slice found is followed back to the first epoch.
+
+It is a pointer to where to look, not a proof. Columns named with `:features` make it
+readable; give the model the data in its own units (standardizing inside the model, with
+`Axon.nx/2`) and the slices come in years and dollars instead of standard deviations.
+
+For a regression, the absolute error grows with the target, so expensive houses always
+look served worse: the target's own ranges are left out of the search for that reason,
+and the slices found tend to be where the targets are large. Compare them with the
+error by quartile of the target.
+
+## After training
+
+```elixir
+probs = Axon.predict(model, state, x_test)
+TrainViz.Slices.find(probs, y_test, x_test, features: names).findings
+```
+
+`TrainViz.Slices.track/4` does the same as the widget without Kino, for a script or a
+test.
+
+## What to do with a group served worse
+
+* **Fewer examples of it in training**: more of them, or a larger weight in the loss.
+* **A harder answer there**, not a worse model: married people in a census sit near the
+  threshold, people never married far from it. Compare within one true answer before
+  calling it unfair.
+* **A feature the model cannot use there**: a pattern specific to the group, which a
+  feature combining two others may capture.
+* **Noisier labels there**: `TrainViz.Kino.Examples` shows the examples it is most
+  confidently wrong about.
+* **It got worse while the average improved**: the training trades it for the others;
+  stop at the epoch it was best, or weight it.
+
+## One diagnosis
+
+```elixir
+TrainViz.Kino.Diagnosis.new(run: "income")
+```
+
+Every analysis that finds something says it in the same shape (an id, a level, a title,
+a detail, often a hint). `TrainViz.Kino.Diagnosis` gathers them in one list, most serious
+first, each with where it comes from, as of which epoch, and which widget shows it:
+
+* the health checks and the timing, which it computes from the training's events;
+* calibration and slices, which report theirs at every epoch, as events;
+* anything reported with `TrainViz.Diagnosis.report/3`, such as the data check before
+  training: `TrainViz.Diagnosis.report(:data, TrainViz.Data.check(x, y).findings, run:
+  "income")`.
+
+The reported findings are events, so a recording keeps them, `TrainViz.diagnose("run.tvr")`
+reads the diagnosis back from the file, the HTML report opens with it, and the terminal
+(`TrainViz.Terminal`) prints the new ones as they appear.
+
+`notebooks/slices.livemd` shows all of this on the 1994 US census.
