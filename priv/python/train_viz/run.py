@@ -17,6 +17,7 @@ __all__ = ["Run", "metric_name"]
 _A = Atom
 _FORMAT = 2
 _CONTROL_POLL = 0.25
+_STATUSES = ("completed", "halted", "failed")
 
 
 class Run:
@@ -66,7 +67,6 @@ class Run:
         self.status = "run"
         self.stopped = False
         self.steps = 0
-        self.epochs = None
         self.current_epoch = 0
         self.optimizer = None
         self.schedulers = []
@@ -75,7 +75,6 @@ class Run:
         self._interval = []
         self._epoch_losses = []
         self._extra = {}
-        self._seen = set()
         self._sinks = []
         if path is not None:
             self._sinks.append(_File(path, note, tags, git))
@@ -91,7 +90,6 @@ class Run:
         changed while it trains; a scheduler's base learning rates follow the change)."""
         if hyperparams:
             self.hyperparams.update(_plain(hyperparams))
-        self.epochs = int(epochs) if epochs is not None else None
         self.current_epoch = int(epoch)
         self.optimizer = optimizer
         self.schedulers = [s for s in _as_list(scheduler) if s is not None]
@@ -102,7 +100,7 @@ class Run:
             sink.start(self)
 
         meta = self._meta("start")
-        meta[_A("epochs")] = (self.current_epoch + self.epochs) if self.epochs else None
+        meta[_A("epochs")] = self.current_epoch + int(epochs) if epochs else None
         meta[_A("iterations")] = int(steps_per_epoch) if steps_per_epoch else None
         lr = self.learning_rate()
         if lr is not None:
@@ -160,11 +158,13 @@ class Run:
     def done(self, status=None):
         """The end of the training: `"completed"`, `"halted"` (the default once stopped)
         or `"failed"`."""
+        if status is None:
+            status = "halted" if self.stopped else "completed"
+        if status not in _STATUSES:
+            raise ValueError("status must be one of %s, got: %r" % (", ".join(_STATUSES), status))
         if self._done or self._started is None:
             return
         self._done = True
-        if status is None:
-            status = "halted" if self.stopped else "completed"
         meta = self._meta("done")
         meta[_A("status")] = _A(status)
         meta[_A("epoch")] = max(self.current_epoch - 1, 0)
@@ -194,11 +194,9 @@ class Run:
         return not self.stopped
 
     def learning_rate(self):
+        """The learning rate of the optimizer given to `start` (its first group)."""
         groups = getattr(self.optimizer, "param_groups", None)
-        if groups:
-            lr = groups[0].get("lr")
-            return float(lr) if isinstance(lr, (int, float)) else _number(lr)
-        return None
+        return _number(groups[0].get("lr")) if groups else None
 
     def _poll(self, force=False):
         for sink in self._sinks:
@@ -228,7 +226,7 @@ class Run:
 
     def _change_learning_rate(self, kind, x):
         previous = self.learning_rate()
-        if previous is None or not isinstance(x, (int, float)) or x <= 0:
+        if not previous:
             self._change({
                 _A("change"): _A("learning_rate"),
                 _A("error"): "the learning rate cannot change: no optimizer with param_groups "
@@ -236,9 +234,11 @@ class Run:
             })
             return
         new = float(x) if kind == "learning_rate" else previous * float(x)
-        ratio = new / previous if previous else 1.0
+        ratio = new / previous
+        # The first group takes the new rate; the others keep their proportion to it (a
+        # lower rate for a pretrained backbone stays lower).
         for group in self.optimizer.param_groups:
-            group["lr"] = group["lr"] * ratio if kind == "learning_rate_by" else new
+            group["lr"] = group["lr"] * ratio
         # A scheduler computes the next rate from its base rates: they follow.
         for s in self.schedulers:
             if hasattr(s, "base_lrs"):
@@ -337,9 +337,8 @@ class _File:
             if action in ("pause", "resume", "stop"):
                 status = "run" if action == "resume" else str(action)
             elif isinstance(action, tuple) and len(action) == 3 and action[0] == "change":
-                key = repr(action[1])
-                if key not in self.seen:
-                    self.seen.add(key)
+                if action[1] not in self.seen:
+                    self.seen.add(action[1])
                     changes.append(action[2])
         return status, changes
 
@@ -357,7 +356,6 @@ class _Box:
         self.run = run
         self.status = "run"
         self.changes = []
-        self.taken = 0
 
     def push(self, status, changes):
         self.status = str(status)
@@ -388,8 +386,9 @@ class _Pythonx:
         status = None
         if box.status != self.last:
             status = self.last = box.status
-        changes = box.changes[box.taken:]
-        box.taken += len(changes)
+        # Swapped for an empty list: a push that comes during the swap extends the list
+        # taken here, so nothing is lost.
+        changes, box.changes = box.changes, []
         return status, changes
 
     def close(self):

@@ -162,6 +162,17 @@ class RunTest(unittest.TestCase):
         self.assertEqual(evs[2][1]["loss"], "nan")
         self.assertEqual(evs[-1][2]["status"], "failed")
 
+    def test_a_new_rate_keeps_the_groups_proportions(self):
+        opt = Optimizer(0.1)
+        run = Run("groups", path=self.path, git=False)
+        run.start(optimizer=opt)
+        run._apply((A("learning_rate"), 0.05))
+        self.assertEqual([g["lr"] for g in opt.param_groups], [0.05, 0.5])
+        self.assertEqual(run.learning_rate(), 0.05)
+        with self.assertRaises(ValueError):
+            run.done("finished")
+        run.done()
+
     def test_metric_names(self):
         self.assertEqual([metric_name(n) for n in ["val_loss", "eval_loss", "val/acc", "train_loss",
                                                    "acc", "f1"]],

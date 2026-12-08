@@ -131,7 +131,7 @@ f"validation loss {torch.nn.functional.mse_loss(adam(xv), yv).item():.3f}"
 ```
 
 While it trains, the progress widget above moves; Pause holds the loop at its next
-step, the slider sets the optimizer's learning rate (every `param_group`), Stop ends it
+step, the slider sets the optimizer's learning rate, Stop ends it
 at its next step as `halted`.
 
 A second run, with plain SGD, to compare:

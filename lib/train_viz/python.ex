@@ -129,12 +129,14 @@ defmodule TrainViz.Python do
     {:noreply, event(state, object)}
   end
 
-  # The object Python writes the requests of a run into.
+  # The object of a run that this process writes its requests into (sent by Python
+  # before the run's start event).
   def handle_info({:train_viz_control, box}, state) do
-    run = box |> eval("box.run", %{}) |> Pythonx.decode() |> to_string()
-    state = put_in(state.boxes[run], %{box: box, sent: :run})
+    run = Pythonx.decode(eval(box, "box.run", %{}))
+    state = put_in(state.boxes[to_string(run)], %{box: box, sent: :run})
     {:noreply, poll_soon(state)}
   rescue
+    # Not a box of the train_viz package (Pythonx.Error, which may not be compiled here).
     _ -> {:noreply, state}
   end
 
@@ -153,9 +155,8 @@ defmodule TrainViz.Python do
 
   def handle_info(_other, state), do: {:noreply, state}
 
-  @doc false
   # One event: the bytes of `{t, measurements, meta}` (a Pythonx object, or the binary).
-  def event(state, object) do
+  defp event(state, object) do
     case decode(object) do
       {_t, measurements, %{type: type, run: run} = meta} when is_map(measurements) ->
         if type == :start, do: TrainViz.Control.reset(run)

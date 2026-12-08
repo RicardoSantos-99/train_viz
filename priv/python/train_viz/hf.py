@@ -77,6 +77,6 @@ class TrainVizCallback(TrainerCallback):
         self.run.done()
 
     def _end_epoch(self, metrics):
+        # Stopped here, the next on_step_end stops the Trainer.
         self._epoch_ended = False
-        if not self.run.epoch(**metrics):
-            self.run.stopped = True
+        self.run.epoch(**metrics)

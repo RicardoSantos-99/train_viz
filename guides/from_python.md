@@ -62,7 +62,8 @@ Python run:
   ends the run as `halted`.
 * **The learning rate** (the slider, ÷2 and ×2, `TrainViz.Control.change/2`): the
   optimizer given to `start` (anything with `param_groups`, as every `torch.optim`
-  optimizer) takes the new rate, in every group. A scheduler given to `start`
+  optimizer) takes the new rate in its first group; the other groups keep their
+  proportion to it (a lower rate for a pretrained backbone stays lower). A scheduler given to `start`
   (`scheduler=`) has its base rates scaled too, so the schedule goes on from the new
   rate instead of overwriting it at its next step.
 * **Checkpoint**: the bridge keeps none itself; give `on_checkpoint=` to the `Run` (a

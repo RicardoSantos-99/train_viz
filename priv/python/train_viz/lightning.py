@@ -31,11 +31,11 @@ class TrainVizCallback(Callback):
         hparams = dict(getattr(pl_module, "hparams", None) or {})
         optimizers = getattr(trainer, "optimizers", None) or []
         schedulers = [c.scheduler for c in getattr(trainer, "lr_scheduler_configs", None) or []]
-        steps = trainer.num_training_batches
-        epochs = trainer.max_epochs
+        steps = trainer.num_training_batches  # inf for an iterable without a length
+        epochs = trainer.max_epochs  # -1 without a limit
         self.run.start(
-            epochs=(epochs - trainer.current_epoch) if epochs and epochs > 0 else None,
-            steps_per_epoch=steps if isinstance(steps, int) or (steps and math.isfinite(steps)) else None,
+            epochs=epochs - trainer.current_epoch if epochs and epochs > 0 else None,
+            steps_per_epoch=steps if math.isfinite(steps) else None,
             optimizer=optimizers[0] if optimizers else None,
             scheduler=schedulers,
             hyperparams=hparams,
