@@ -1,6 +1,7 @@
 defmodule Tycho do
   @moduledoc """
-  Core of the visualizer: training only *emits* events and whatever draws only *listens*.
+  Watch, diagnose and steer neural network training. This module is the core: training
+  only *emits* events, and what draws, diagnoses or records them only *listens*.
 
   Every event goes to `[:tycho, :event]` through `:telemetry`, with:
 

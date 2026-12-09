@@ -1,9 +1,9 @@
 # Getting started
 
-Tycho draws a neural network's training while it happens, in Livebook. Training
-*emits* events; widgets *listen* to them. The two sides only meet through
-`:telemetry`, so the same widgets work for an `Axon.Loop`, a hand-written loop or a
-genetic algorithm.
+Tycho shows a neural network's training while it happens, says what is going wrong and
+why, and lets you act on it before it ends. Training *emits* events; widgets *listen*
+to them. The two sides only meet through `:telemetry`, so the same widgets work for an
+`Axon.Loop`, a hand-written loop or a genetic algorithm.
 
 ## Install
 

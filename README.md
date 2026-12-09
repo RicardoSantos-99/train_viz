@@ -1,7 +1,18 @@
 # Tycho
 
-Live visualization of neural network training in Elixir, in Livebook, and outside it:
-in the terminal and in a report to open in any browser.
+Tycho is an observatory for neural network training in Elixir. It shows a training while
+it happens, says what is going wrong and why, and lets you act on it before it ends.
+
+* **Watch**: curves, the network as a graph, gradients, feature maps and attention, live
+  in Livebook, in the terminal or in an HTML report.
+* **Diagnose**: overfitting, dead neurons, loss spikes traced to the examples that caused
+  them, wrong labels, the groups it fails on.
+* **Steer**: pause, change the learning rate, stop at a finding, or fork the training and
+  measure whether a change really helped.
+* **Keep**: record every run, replay it, compare runs and seeds.
+
+It works with Axon, with PyTorch (Lightning and Hugging Face too), or with any loop that
+emits events. It never takes over your training loop.
 
 ![A network learning XOR, each neuron painted with what it responds to](guides/images/graph.png)
 

@@ -11,7 +11,10 @@ defmodule Tycho.MixProject do
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
-      description: "Live visualization of neural network training in Elixir (Nx, Axon, Kino).",
+      description:
+        "Watch, diagnose and steer neural network training in Elixir: live widgets for " <>
+          "Livebook, findings that say what went wrong, and what-if experiments on a " <>
+          "running training. For Axon, PyTorch and hand-written loops.",
       name: "Tycho",
       source_url: @source_url,
       package: package(),
