@@ -55,6 +55,8 @@ defmodule TrainViz.BrowserTest do
     # Branches of "w" after its first epoch.
     fork = TrainViz.Fork.start(run: "w", build: trainer, data: data)
     TrainViz.Fork.fork(fork, [[learning_rate: 0.01]], at: 0)
+    # And an experiment: a change against placebo branches, after epoch 1.
+    TrainViz.WhatIf.ask(fork, [learning_rate: 0.005], at: 1, epochs: 1, seeds: 3)
 
     # Widgets that watch a training.
     training = [
@@ -83,6 +85,13 @@ defmodule TrainViz.BrowserTest do
         ),
       diagnosis: K.Diagnosis.new(id: id.(:diagnosis), run: "w", on: %{"plateau" => :checkpoint}),
       fork: K.Fork.new(fork, variants: [[[learning_rate: 0.2]]]),
+      what_if:
+        K.WhatIf.new(fork,
+          changes: [[learning_rate: 0.005], [learning_rate: 0.2]],
+          model: model,
+          examples: {x, y},
+          classes: classes
+        ),
       attribution:
         K.Attribution.new(model, x,
           y: y,
@@ -201,8 +210,9 @@ defmodule TrainViz.BrowserTest do
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
 
     TrainViz.Fork.await(fork, 60_000)
-    # The fork widget polls its process: one more round before reading its events.
-    Process.sleep(700)
+    # The fork widgets poll its process: a few rounds before reading their events (the
+    # what-if widget runs the branches on the examples once they end).
+    Process.sleep(2_000)
 
     {init, _} = Axon.build(conv_model)
     conv_state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())

@@ -1,0 +1,222 @@
+# What if: did the change help, or was it chance?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The question
+
+Halfway through a training, the curves suggest another learning rate might do better.
+`notebooks/forks.livemd` shows how to try it without starting again: copy the
+training's state at the end of an epoch into a new process, with the change, and train
+both side by side. Then compare the branch with the training it came from.
+
+That comparison measures the change **plus chance**. Two copies of the same state,
+trained on with no change at all, drift apart: the batches come in another order, the
+dropout masks are other masks. If that drift is as large as the effect of the change,
+one branch ending lower than the base says nothing.
+
+This notebook asks four questions of a running training, each the way a trial would:
+the change in five branches (the treatment), and five branches without it (the
+placebo), all from the same state. Branch *k* of the treatment and branch *k* of the
+placebo see the same batches with the same dropout masks: within a pair, only the
+change differs. Between pairs the order and the masks differ, so the placebo branches
+show how far chance alone takes this training from this point.
+
+## Data
+
+Three spiral arms wound into each other, 200 points each: 480 to train on, 120 held
+out. One training point in eight carries another arm's label, so that a network can
+learn things it should not.
+
+```elixir
+per_arm = 200
+{noise, _} = Nx.Random.normal(Nx.Random.key(4), 0.0, 0.3, shape: {3, per_arm})
+radius = Nx.linspace(0.05, 1.0, n: per_arm)
+
+arms =
+  for k <- 0..2 do
+    angle = Nx.add(Nx.linspace(k * 4.0, (k + 1) * 4.0, n: per_arm), noise[k])
+    Nx.stack([Nx.multiply(radius, Nx.sin(angle)), Nx.multiply(radius, Nx.cos(angle))], axis: 1)
+  end
+
+labels = Nx.concatenate(for k <- 0..2, do: Nx.broadcast(k, {per_arm}))
+{order, _} = Nx.Random.shuffle(Nx.Random.key(9), Nx.iota({3 * per_arm}))
+x = arms |> Nx.concatenate() |> Nx.take(order)
+y = Nx.take(labels, order)
+
+# One training point in eight gets another arm's label.
+{u, key} = Nx.Random.uniform(Nx.Random.key(1), shape: {480})
+{shift, _} = Nx.Random.randint(key, 1, 3, shape: {480})
+flip = Nx.less(u, 0.125)
+noisy = Nx.select(flip, Nx.remainder(Nx.add(y[0..479], shift), 3), y[0..479])
+
+one_hot = fn l -> l |> Nx.new_axis(1) |> Nx.equal(Nx.iota({1, 3})) |> Nx.as_type(:f32) end
+{x_train, y_train} = {x[0..479], one_hot.(noisy)}
+{x_val, y_val} = {x[480..599], one_hot.(y[480..599])}
+train = Stream.zip(Nx.to_batched(x_train, 32), Nx.to_batched(y_train, 32))
+
+{Nx.to_number(Nx.sum(flip)), Nx.shape(x_train), Nx.shape(x_val)}
+```
+
+## The training, as a function of its choices
+
+Two hidden layers of 64 units with dropout between them; Adam. The loop is built by a
+function of a *variant*, the choices a branch may change: the learning rate (0.01 to
+start with) and the dropout rate (0.1).
+
+Every seed is fixed, so that the notebook gives the same numbers every time: `seed:` of
+the trainer for the initial weights, and `seed:` of the dropout layer, which otherwise
+draws its key from the clock. An experiment's pairs are paired either way; without the
+seeds the training they branch from would differ from one run to the next.
+
+```elixir
+model_with = fn rate ->
+  Axon.input("x", shape: {nil, 2})
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dropout(rate: rate, seed: 1)
+  |> Axon.dense(64, activation: :relu)
+  |> Axon.dense(3, activation: :softmax)
+end
+
+model = model_with.(0.1)
+
+build = fn variant ->
+  optimizer = Polaris.Optimizers.adam(learning_rate: variant[:learning_rate] || 0.01)
+
+  model_with.(variant[:dropout] || 0.1)
+  |> Axon.Loop.trainer(:categorical_cross_entropy, optimizer, seed: 0, log: 0)
+  |> Axon.Loop.metric(:accuracy)
+end
+
+attach = [model: model, loss: :categorical_cross_entropy, validation: {x_val, y_val}]
+:ok
+```
+
+## Four questions, asked before the training
+
+The fork process listens to the run `"spirals"`. Each question is asked for the end of
+epoch 7 (the eighth), measured 4 epochs later, with 5 pairs of seeds: 40 branches of 4
+epochs, beside the training itself.
+
+```elixir
+fork = TrainViz.Fork.start(run: "spirals", build: build, data: train, attach: attach)
+
+changes = [[learning_rate: 0.003], [learning_rate: 0.03], [dropout: 0.0], [dropout: 0.3]]
+
+for change <- changes do
+  TrainViz.WhatIf.ask(fork, change, at: 7, epochs: 4, seeds: 5).label
+end
+```
+
+The widget follows them. Its **What if?** asks another one from the end of the current
+epoch while the training runs; with `model:` and `examples:` it also shows the examples
+each change moved.
+
+```elixir
+TrainViz.Kino.WhatIf.new(fork,
+  changes: changes,
+  model: model,
+  examples: {x_val, y_val},
+  classes: ["arm 1", "arm 2", "arm 3"],
+  seeds: 5,
+  epochs: 4
+)
+```
+
+The training itself: 30 epochs, about a minute with the branches.
+
+```elixir
+build.(%{})
+|> TrainViz.Axon.attach(
+  [run: "spirals", hyperparams: %{learning_rate: 0.01, dropout: 0.1}] ++ attach
+)
+|> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
+
+results = for id <- 1..4, do: TrainViz.WhatIf.await(fork, id, :infinity)
+for r <- results, do: IO.puts("#{r.label}: #{r.verdict}\n  #{r.text}\n")
+:ok
+```
+
+## What it says
+
+The gray band in the widget is the placebo: five branches with no change, which end
+within about 0.04 of each other in validation loss after 4 epochs. That is chance, at
+this point of this training. Against it:
+
+* **A learning rate three times lower** (0.003): the validation loss a little higher on
+  average, better in 2 pairs of 5; the interval holds 0. No effect that chance does not
+  explain.
+* **Three times higher** (0.03): worse in 5 pairs of 5, by about 0.05, the size of the
+  whole placebo spread. *Made it worse.*
+* **No dropout**: lower on average by very little, better in 2 pairs of 5: chance.
+* **Dropout 0.3**: worse in 5 pairs of 5, by less than the placebo's spread; the pairs
+  still see it, because within a pair chance is the same on both sides.
+
+The last point is what the pairs are for. The effect of dropout 0.3 is smaller than
+the spread between seeds, but every pair says the same thing.
+
+## Against the training alone
+
+What would one branch compared with the training have said? For each change, how many
+of its five branches end below the training itself (lower is better):
+
+```elixir
+for r <- results do
+  last = List.last(r.curve)
+  below = Enum.count(last.seeds, fn [_seed, role, v] -> role == :treatment and v < last.base end)
+  placebo = Enum.count(last.seeds, fn [_seed, role, v] -> role == :placebo and v < last.base end)
+  {r.label, "#{below} of 5 below the training", "placebo: #{placebo} of 5"}
+end
+```
+
+Two of the five placebo branches, with no change at all, end below the training; the
+other three above it. Without dropout, three branches of five end below the training:
+one branch compared with the training would have said "it helps" three times in five,
+where the pairs say chance. And a learning rate of 0.003 ends above the training in all
+five, where the pairs say chance too: the training itself is one draw among others, and
+here a lucky one.
+
+## The examples it moved
+
+Which examples did a change move? With the final weights of the forty branches, an
+example **became right** when the change raised the probability of its class in every
+pair and made it right more often; **became wrong**, the other way. Chance does that too
+(one example in sixteen moves the same way in five pairs), so the count is compared
+with the same count when the treatment and the placebo are swapped in some of the
+pairs: if the change did nothing, swapping them would change nothing.
+
+```elixir
+ex = TrainViz.WhatIf.examples(fork, 3, model, x_val, y_val, classes: ["arm 1", "arm 2", "arm 3"])
+IO.puts(ex.text)
+ex.by_class
+```
+
+Without dropout, two validation points became right, more than any of the 30 swaps of
+the pairs moves: few, but not chance. A learning rate of 0.03, which made the loss worse
+in every pair, changed no answer at all (`TrainViz.WhatIf.examples(fork, 2, ...)`): the
+network got less sure of the same answers.
+
+## Reading it well
+
+* **The horizon.** Four epochs after the change is not the end of the training. A lower
+  learning rate almost always looks better a few epochs later and can still end worse
+  (short-horizon bias, Wu et al., 2018); the verdict says so when that applies.
+  `epochs:` sets how long the branches train.
+* **How many pairs.** With 3 pairs the interval is wide (Student's t with 2 degrees of
+  freedom), and three pairs that agree happen by chance one time in four. Five pairs,
+  as here, can tell an effect the size of the placebo's spread.
+* **The cost.** Each question is 2 × `seeds` branches for `epochs` epochs, side by side
+  with the training.
+* **The verdicts are findings.** Each ended experiment is reported to the diagnosis
+  (`TrainViz.Kino.Diagnosis`, source *what if*), and each branch is a run of its own:
+  with `record:` in `attach`, a file whose `forked_from` says which experiment, role
+  and seed it was.
+
+```elixir
+TrainViz.Fork.close(fork)
+```

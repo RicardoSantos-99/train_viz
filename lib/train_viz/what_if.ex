@@ -1,0 +1,787 @@
+if Code.ensure_loaded?(Axon.Loop) do
+  defmodule TrainViz.WhatIf do
+    @moduledoc """
+    "What if I had changed it at epoch 12?", answered against chance.
+
+    Two trainings that start from the same weights drift apart even without any
+    change: another order of the batches, other dropout masks. So a branch with a
+    change, compared with the training it came from, measures the change *and* that
+    drift, and a small difference says nothing. Here every change is tried in several
+    branches, and as many **placebo** branches start from the same state without it:
+
+        fork = TrainViz.Fork.start(run: "base", build: build, data: train,
+                                   attach: [validation: {x_val, y_val}])
+
+        TrainViz.WhatIf.ask(fork, [learning_rate: 3.0e-4], at: 12, epochs: 3, seeds: 3)
+        TrainViz.Kino.WhatIf.new(fork, model: model, examples: {x_val, y_val})
+
+    At the end of epoch 12 of "base", six branches start from its state: three with the
+    learning rate of 3.0e-4 (the **treatment**) and three without a change (the
+    **placebo**), each trained 3 epochs. Seed 1 of the treatment and seed 1 of the
+    placebo see the same batches in the same order, with the same dropout masks: the
+    only difference between them is the change. Between seeds, the order and the masks
+    differ: the placebo branches spread as far as chance alone takes this training from
+    this point.
+
+    The result says how much the change moved the metric (the mean of the differences
+    within each pair of seeds, with its 95% interval as `TrainViz.Seeds` computes it:
+    Student's t below five pairs, bootstrap-t from five), whether that is beyond the
+    spread of the placebo, and, with a model and examples, which examples the change
+    moved the same way in every pair, against how many chance alone moves.
+
+    ## Randomness, and what the seed does
+
+    A branch of an experiment gets `:seed` in its variant, next to the change. With data
+    that is not a function, the batches are read once and shuffled again at every epoch
+    from the seed (the batches themselves keep their rows: give `data: fn variant ->
+    ... end` to shuffle the rows with `variant.seed` instead). The dropout keys of the
+    state are folded with the seed. A training with neither shuffling nor dropout is
+    deterministic: its placebo branches end identical, and the result says that chance
+    could not be measured.
+
+    ## Limits
+
+      * The horizon is short by design (`epochs:`, 2 by default), and a short horizon
+        can mislead: a lower learning rate almost always looks better over a few epochs,
+        and may still end worse (Wu et al., 2018, short-horizon bias). The result warns
+        about it.
+      * Every branch trains at the same time as the base, on the same machine: 2 ×
+        `seeds` trainings for the length of the horizon.
+
+    ## Functions
+
+      * `ask/3` — starts an experiment; `experiments/1` lists them;
+      * `result/3` — what an experiment shows so far (live while it trains), and
+        `await/3` waits for its end and returns the same;
+      * `examples/6` — the examples it changed, from the final weights of its branches.
+
+    When an experiment ends, its verdict goes to `TrainViz.Diagnosis` as a finding of
+    source `what_if`.
+    """
+
+    alias TrainViz.Fork
+
+    @doc """
+    Starts an experiment on a `TrainViz.Fork` process: `change` (a keyword list or a
+    map, as a variant of `TrainViz.Fork`) tried in `seeds` treatment branches against as
+    many placebo branches, all from the same state. Options:
+
+      * `:at` — the epoch whose end the branches start from (default: the end of the
+        current epoch);
+      * `:from` — a branch to start from instead of the base;
+      * `:epochs` — how many epochs each branch trains (default 2);
+      * `:seeds` — how many pairs, or a list of seeds (default 3; at least 2, and 3 or
+        more for a verdict).
+
+    Returns the experiment: `%{id, label, change, at, epochs, seeds, treatment, placebo,
+    ...}`, `treatment` and `placebo` being the names of its branches.
+    """
+    def ask(fork, change, opts \\ []) when is_pid(fork) do
+      TrainViz.Args.options!(opts, ~w(at from epochs seeds)a, "TrainViz.WhatIf.ask/3")
+      change = Fork.variant!(change)
+
+      if Map.drop(change, [:name, :seed]) == %{},
+        do: raise(ArgumentError, "TrainViz.WhatIf.ask/3 needs a change, got: #{inspect(change)}")
+
+      opts = [
+        at: Fork.at!(Keyword.get(opts, :at)),
+        from: Keyword.get(opts, :from),
+        epochs: Fork.epochs!(Keyword.get(opts, :epochs, 2)),
+        seeds: seeds!(Keyword.get(opts, :seeds, 3))
+      ]
+
+      case Fork.what_if(fork, Map.drop(change, [:name, :seed]), opts) do
+        {:error, message} -> raise ArgumentError, message
+        experiment -> experiment
+      end
+    end
+
+    defp seeds!(n) when is_integer(n) and n >= 2, do: Enum.to_list(1..n)
+
+    defp seeds!([_, _ | _] = list) do
+      if Enum.all?(list, &is_integer/1) and Enum.uniq(list) == list,
+        do: list,
+        else: raise(ArgumentError, "seeds: must be distinct integers, got: #{inspect(list)}")
+    end
+
+    defp seeds!(other),
+      do:
+        raise(
+          ArgumentError,
+          "seeds: must be a number of pairs (2 or more) or a list of seeds, got: #{inspect(other)}"
+        )
+
+    @doc """
+    The experiments asked of a fork, in order, each with its `:status`: `:waiting` (for
+    the epoch it starts from), `:running` or `:done`.
+    """
+    def experiments(fork) do
+      branches = Map.new(Fork.branches(fork), &{&1.name, &1})
+      for e <- Fork.experiments(fork), do: Map.put(e, :status, status(e, branches))
+    end
+
+    defp status(%{epoch: nil}, _), do: :waiting
+
+    defp status(e, branches) do
+      running =
+        Enum.any?(e.treatment ++ e.placebo, fn n ->
+          match?(%{status: s} when s in [:running, :starting], branches[n])
+        end)
+
+      if running, do: :running, else: :done
+    end
+
+    @doc """
+    What experiment `id` shows so far (see `analyze/3` for the keys). Option `:metric`
+    (default the validation loss, or the loss).
+    """
+    def result(fork, id, opts \\ []) do
+      branches = Fork.branches(fork)
+      analyze(experiment!(fork, id), branches, opts)
+    end
+
+    @doc "Waits (up to `timeout` ms) for experiment `id` to end, and returns its result."
+    def await(fork, id, timeout \\ :infinity, opts \\ []) do
+      e = experiment!(fork, id)
+      Fork.await(fork, e.treatment ++ e.placebo, timeout)
+      result(fork, id, opts)
+    end
+
+    defp experiment!(fork, id) do
+      id = if is_map(id), do: id.id, else: id
+
+      Enum.find(Fork.experiments(fork), &(&1.id == id)) ||
+        raise ArgumentError, "no experiment #{inspect(id)} in this fork"
+    end
+
+    ## The result
+
+    @doc """
+    The result of an experiment from its branches (as `TrainViz.Fork.branches/1` gives
+    them). A map with:
+
+      * `:status` — `:waiting`, `:running` or `:done`;
+      * `:metric`, `:epoch` (the epoch the branches started after), `:reached` (the last
+        epoch every pair has reached);
+      * `:curve` — one entry per epoch: the placebo's `min`, `max` and `mean`, the
+        treatment's, and the base's value;
+      * `:diff` — the mean, over the pairs, of treatment minus placebo at `:reached`, in
+        the metric's units, with `:interval` its 95% interval, `:wins` the pairs where
+        the treatment did better, `:n` the pairs;
+      * `:spread` — how far apart the placebo branches end (max − min), and `:sd`;
+      * `:verdict` — `:helped`, `:hurt`, `:unclear` (the interval holds 0) or `:pending`;
+      * `:text` — all that in a few sentences, and `:warnings`;
+      * `:finding` — the same as a finding of `TrainViz.Diagnosis` (nil while pending).
+    """
+    def analyze(experiment, branches, opts \\ []) do
+      e = experiment
+      by_name = Map.new(branches, &{&1.name, &1})
+      treatment = for n <- e.treatment, b = by_name[n], do: b
+      placebo = for n <- e.placebo, b = by_name[n], do: b
+      base = by_name[e.from]
+      metric = opts[:metric] && to_string(opts[:metric])
+      # The branches' own metrics decide (the base may validate where they do not).
+      reported = Enum.filter(treatment ++ placebo, &(&1.history != []))
+      metric = metric || auto_metric(if(reported != [], do: reported, else: List.wrap(base)))
+      lower = TrainViz.lower_is_better?(metric)
+      status = status(e, by_name)
+
+      value = fn b, epoch ->
+        with %{history: h} <- b,
+             {_, m} <- List.keyfind(h, epoch, 0),
+             v when is_number(v) <- m[metric],
+             do: v,
+             else: (_ -> nil)
+      end
+
+      epochs = if e.epoch, do: Enum.to_list((e.epoch + 1)..(e.epoch + e.epochs)//1), else: []
+      origin = e.epoch && value.(base, e.epoch)
+
+      curve =
+        for epoch <- epochs,
+            p = for(b <- placebo, v = value.(b, epoch), v != nil, do: v),
+            t = for(b <- treatment, v = value.(b, epoch), v != nil, do: v),
+            p != [] or t != [] do
+          %{
+            epoch: epoch,
+            placebo: band(p),
+            treatment: band(t),
+            base: value.(base, epoch),
+            seeds:
+              for(
+                b <- treatment ++ placebo,
+                v = value.(b, epoch),
+                v != nil,
+                do: [b.seed, b.role, v]
+              )
+          }
+        end
+
+      pairs = fn epoch ->
+        for s <- e.seeds,
+            t = Enum.find(treatment, &(&1.seed == s)),
+            p = Enum.find(placebo, &(&1.seed == s)),
+            tv = value.(t, epoch),
+            pv = value.(p, epoch),
+            tv != nil and pv != nil,
+            do: {s, tv, pv}
+      end
+
+      reached = epochs |> Enum.filter(&(pairs.(&1) != [])) |> List.last()
+      at = if reached, do: pairs.(reached), else: []
+
+      base_result = %{
+        id: e.id,
+        label: e.label,
+        change: e.change,
+        from: e.from,
+        epoch: e.epoch,
+        epochs: e.epochs,
+        seeds: e.seeds,
+        hyperparams: Map.get(e, :hyperparams, %{}),
+        metric: metric,
+        lower_is_better: lower,
+        status: status,
+        origin: origin,
+        curve: curve,
+        reached: reached,
+        branches:
+          for b <- treatment ++ placebo do
+            %{name: b.name, role: b.role, seed: b.seed, status: b.status}
+          end
+      }
+
+      numbers = compare(at, lower)
+      diverged = diverged(treatment ++ placebo, metric)
+      result = Map.merge(base_result, numbers)
+      verdict = verdict(result, status)
+      warnings = warnings(result, verdict, diverged)
+      text = text(result, verdict)
+
+      result
+      |> Map.merge(%{verdict: verdict, text: text, warnings: warnings})
+      |> Map.put(:finding, finding(result, verdict, text, warnings))
+    end
+
+    defp auto_metric(branches) do
+      if Enum.any?(branches, fn b ->
+           Enum.any?(b.history, fn {_, m} -> Map.has_key?(m, "validation_loss") end)
+         end),
+         do: "validation_loss",
+         else: "loss"
+    end
+
+    defp band([]), do: nil
+
+    defp band(vs),
+      do: %{min: Enum.min(vs), max: Enum.max(vs), mean: Enum.sum(vs) / length(vs), n: length(vs)}
+
+    # The pairs at the epoch compared: differences within each seed, their mean and
+    # interval (as TrainViz.Seeds pairs them), and the placebo's spread.
+    defp compare([], _lower),
+      do: %{n: 0, diff: nil, interval: nil, wins: 0, losses: 0, p: nil, spread: nil, sd: nil}
+
+    defp compare(pairs, lower) do
+      runs =
+        Enum.flat_map(pairs, fn {s, t, p} ->
+          [%{config: "placebo", seed: s, value: p}, %{config: "treatment", seed: s, value: t}]
+        end)
+
+      summary =
+        TrainViz.Seeds.summarize(runs,
+          metric: if(lower, do: "loss", else: "accuracy"),
+          mode: if(lower, do: :min, else: :max),
+          configs: ["placebo", "treatment"],
+          baseline: "placebo"
+        )
+
+      c = hd(summary.comparisons)
+      placebo = Enum.find(summary.groups, &(&1.name == "placebo"))
+      # Seeds's gain is positive when the treatment does better; in the metric's units,
+      # the difference is the other way round for a metric to lower.
+      to_diff = fn g -> if lower, do: -g, else: g end
+
+      interval =
+        case c.ci do
+          {lo, hi} -> Enum.sort([to_diff.(lo), to_diff.(hi)]) |> List.to_tuple()
+          _ -> nil
+        end
+
+      %{
+        n: c.n,
+        diff: c.gain && to_diff.(c.gain),
+        interval: interval,
+        wins: c.wins || 0,
+        losses: c.losses || 0,
+        p: c.p,
+        spread: placebo.max - placebo.min,
+        sd: placebo.std
+      }
+    end
+
+    defp diverged(branches, metric) do
+      for b <- branches,
+          Enum.any?(b.history, fn {_, m} ->
+            Map.has_key?(m, metric) and not is_number(m[metric])
+          end),
+          do: b
+    end
+
+    defp verdict(_r, :waiting), do: :pending
+    defp verdict(%{n: n}, _) when n < 2, do: :pending
+
+    defp verdict(r, status) do
+      {lo, hi} = r.interval || {nil, nil}
+      better = fn d -> if r.lower_is_better, do: d < 0, else: d > 0 end
+
+      cond do
+        status != :done -> :pending
+        r.n < 3 -> :unclear
+        is_number(lo) and lo > 0 -> if better.(lo), do: :helped, else: :hurt
+        is_number(hi) and hi < 0 -> if better.(hi), do: :helped, else: :hurt
+        true -> :unclear
+      end
+    end
+
+    ## Words
+
+    defp text(r, :pending) when r.status == :waiting,
+      do: "Waiting for the end of epoch #{r_at(r)} of #{r.from} to start the branches."
+
+    defp text(r, :pending) do
+      if r.reached do
+        "So far, after #{epochs_text(r.reached - r.epoch)}: #{r.label} #{moved(r)} the " <>
+          "#{name(r.metric)} by #{signed(r.diff)} on average over #{r.n} " <>
+          "pair#{plural(r.n)}#{spread_text(r)}."
+      else
+        "The branches started after epoch #{r.epoch}; waiting for their first epoch."
+      end
+    end
+
+    defp text(r, verdict) do
+      {lo, hi} = r.interval || {nil, nil}
+      k = r.reached - r.epoch
+
+      head =
+        "#{r.label}, from epoch #{r.epoch + 1}, #{moved(r)} the #{name(r.metric)} by " <>
+          "#{num(abs(r.diff))} after #{epochs_text(k)} (95% interval #{num(lo)} to #{num(hi)}), " <>
+          "#{pairs_text(r, verdict)}."
+
+      case verdict do
+        v when v in [:helped, :hurt] ->
+          head <>
+            " Without the change, the placebo branches end within #{num(r.spread)} " <>
+            "of each other#{ratio(r)}."
+
+        :unclear ->
+          head <>
+            " The interval holds 0: the change cannot be told from chance here" <>
+            spread_text(r) <> ". More seeds narrow the interval."
+      end
+    end
+
+    defp pairs_text(r, :hurt), do: "worse in #{r.losses} of #{r.n} pairs"
+    defp pairs_text(r, _), do: "better in #{r.wins} of #{r.n} pairs"
+
+    defp r_at(%{epoch: e}) when is_integer(e), do: e
+    defp r_at(_), do: "the current epoch"
+
+    defp moved(%{diff: d}) when is_number(d) and d < 0, do: "lowered"
+    defp moved(%{diff: d}) when is_number(d) and d > 0, do: "raised"
+    defp moved(_), do: "did not move"
+
+    defp spread_text(%{spread: s}) when is_number(s),
+      do: " (the placebo branches end within #{num(s)} of each other)"
+
+    defp spread_text(_), do: ""
+
+    defp ratio(%{spread: s, diff: d}) when is_number(s) and s > 0 and is_number(d),
+      do: ": the effect is #{num(abs(d) / s)} times that"
+
+    defp ratio(_), do: ""
+
+    defp warnings(r, verdict, diverged) do
+      [
+        if(r.spread == 0 and r.n >= 2,
+          do:
+            "The placebo branches ended identical: in this training the seed changes nothing " <>
+              "(no shuffling, no dropout), so chance was not measured. Shuffle the data " <>
+              "with the seed (data: fn variant -> ... end, with variant.seed)."
+        ),
+        if(verdict == :helped and lower_rate?(r),
+          do:
+            "A lower learning rate almost always looks better over a few epochs and can " <>
+              "still end worse (short-horizon bias): this measured #{epochs_text(r.epochs)}."
+        ),
+        if(verdict == :hurt or (verdict == :helped and not lower_rate?(r)),
+          do:
+            "Measured #{epochs_text(r.epochs)} after the change, not at the end of the " <>
+              "training: a longer horizon (epochs:) says more about where it ends."
+        ),
+        if(diverged != [],
+          do:
+            "#{length(diverged)} branch#{if length(diverged) == 1, do: "", else: "es"} " <>
+              "diverged (#{Enum.map_join(diverged, ", ", & &1.name)}): " <>
+              "left out of the comparison."
+        )
+      ]
+      |> Enum.reject(&is_nil/1)
+    end
+
+    defp lower_rate?(%{change: change, hyperparams: hyper}) do
+      new = Map.get(change, :learning_rate)
+      old = Map.get(hyper, :learning_rate, Map.get(hyper, "learning_rate"))
+      is_number(new) and (not is_number(old) or new < old)
+    end
+
+    defp finding(_r, :pending, _text, _warnings), do: nil
+
+    defp finding(r, verdict, text, warnings) do
+      {level, how} =
+        case verdict do
+          :helped -> {"good", "helped"}
+          :hurt -> {"warning", "made it worse"}
+          :unclear -> {"info", "no effect beyond chance"}
+        end
+
+      %{
+        id: "what_if_#{r.id}",
+        level: level,
+        title: "What if #{r.label} at epoch #{r.epoch}: #{how}",
+        detail: text,
+        hint: if(warnings != [], do: Enum.join(warnings, " "))
+      }
+    end
+
+    defp name(metric), do: String.replace(metric, "_", " ")
+    defp plural(1), do: ""
+    defp plural(_), do: "s"
+    defp epochs_text(1), do: "1 epoch"
+    defp epochs_text(n), do: "#{n} epochs"
+
+    defp signed(v) when is_number(v) and v > 0, do: "+" <> num(v)
+    defp signed(v) when is_number(v), do: num(v)
+    defp signed(_), do: "–"
+
+    @doc false
+    # Three significant digits, without trailing zeros.
+    def num(v) when v == 0, do: "0"
+
+    def num(v) when is_number(v) do
+      a = abs(v)
+
+      cond do
+        a >= 1.0e4 or a < 1.0e-3 ->
+          [m, e] = :erlang.float_to_binary(v * 1.0, scientific: 2) |> String.split("e")
+          trim(m) <> "e" <> to_string(String.to_integer(e))
+
+        true ->
+          digits = max(0, 2 - floor(:math.log10(a)))
+          (v * 1.0) |> Float.round(digits) |> :erlang.float_to_binary(decimals: digits) |> trim()
+      end
+    end
+
+    def num(_), do: "–"
+
+    defp trim(s) do
+      if String.contains?(s, "."),
+        do: s |> String.trim_trailing("0") |> String.trim_trailing("."),
+        else: s
+    end
+
+    ## The examples
+
+    @doc """
+    The examples experiment `id` changed: with the final weights of every branch, the
+    prediction of `model` on `x`, compared with `y`.
+
+    An example **improved** when the change moved it up in every pair of seeds: for
+    classes, a higher probability of the right class in every treatment branch than in
+    the placebo branch of its seed, and right more often with the change than without
+    (its answer changed); for numbers (`y` of one column of floats), a smaller error in
+    every pair. **Worsened** the other way.
+
+    By chance alone an example moves the same way in every pair one time in 2ⁿ⁻¹ (n
+    pairs), so with many examples some always do. The test is the pairs' own: if the
+    change did nothing, the treatment and the placebo of a seed could be swapped
+    without changing anything. `:expected` is how many examples move each way with
+    the roles swapped in some of the pairs (every way to swap some but not all: 6 with
+    3 pairs, 30 with 5; at most 400), `:p` how often such a swap moves as many as the
+    change did. With 3 pairs `:p` cannot go below 1/7: say so rather than call it
+    significant.
+
+    Options: `:classes` (names, for `by_class`), `:limit` (rows listed, default 50),
+    `:kind` (`:class` or `:number`, when `y` does not say it: integer-valued floats are
+    read as classes).
+
+    Returns `nil` while a branch trains, else `%{kind, n, seeds, improved, worsened,
+    expected, p, swaps, as_many, rows: %{improved, worsened}, by_class, text}`; `rows`
+    are the row indices, the most changed first.
+    """
+    def examples(fork, id, model, x, y, opts \\ []) do
+      TrainViz.Args.options!(opts, ~w(limit classes kind)a, "TrainViz.WhatIf.examples/6")
+      e = experiment!(fork, id)
+      names = e.treatment ++ e.placebo
+      states = Fork.model_states(fork, names)
+
+      if Enum.any?(names, &is_nil(states[&1])) do
+        nil
+      else
+        kind = Keyword.get_lazy(opts, :kind, fn -> kind(y) end)
+
+        unless kind in [:class, :number],
+          do: raise(ArgumentError, "kind: must be :class or :number, got: #{inspect(kind)}")
+
+        scores = Enum.map(names, &score(kind, model, states[&1], x, y))
+        changes(Nx.stack(scores), length(e.treatment), labels(kind, y), opts)
+      end
+    end
+
+    defp kind(y) do
+      case Nx.shape(y) do
+        {_} -> if Nx.Type.float?(Nx.type(y)) and not integral?(y), do: :number, else: :class
+        {_, 1} -> if Nx.Type.float?(Nx.type(y)) and not integral?(y), do: :number, else: :class
+        _ -> :class
+      end
+    end
+
+    defp integral?(y),
+      do: Nx.to_number(Nx.all(Nx.equal(y, Nx.round(y)))) == 1
+
+    defp labels(:number, _y), do: nil
+
+    defp labels(:class, y) do
+      case Nx.shape(y) do
+        {_, k} when k > 1 -> Nx.argmax(y, axis: 1)
+        _ -> y |> Nx.reshape({:auto}) |> Nx.as_type(:s64)
+      end
+    end
+
+    # Higher is better: the probability of the right class (an answer is right when it
+    # is above every other class's), or minus the squared error.
+    defp score(:class, model, state, x, y) do
+      probs = TrainViz.Predict.build(model).(state, x)
+      right = labels(:class, y)
+      p = Nx.take_along_axis(probs, Nx.new_axis(right, 1), axis: 1) |> Nx.squeeze(axes: [1])
+      correct = Nx.equal(Nx.argmax(probs, axis: 1), right)
+      # Right answers above wrong ones; within each, by the probability of the right class.
+      Nx.add(Nx.as_type(correct, :f32), Nx.multiply(p, 0.5))
+    end
+
+    defp score(:number, model, state, x, y) do
+      out = TrainViz.Predict.raw(model).(state, x) |> Nx.as_type(:f32) |> Nx.reshape({:auto})
+      Nx.negate(Nx.pow(Nx.subtract(out, Nx.reshape(y, {:auto})), 2))
+    end
+
+    @doc false
+    # scores: {2k, n}: the k treatment branches, then the k placebo branches in the same
+    # order of seeds (row s and row k + s are a pair). Higher is better; for classes the
+    # integer part of a score says whether the answer is right.
+    #
+    # An example improved when the change raised its score in every pair and, for
+    # classes, made it right more often; worsened, the other way. Chance: the same count
+    # with the change and the placebo swapped within some of the pairs (all the ways,
+    # or 400 of them), what chance alone could do when the change does nothing.
+    def changes(scores, k, labels, opts \\ []) do
+      kind = if labels, do: :class, else: :number
+      limit = Keyword.get(opts, :limit, 50)
+      rows = Nx.axis_size(scores, 0)
+      n = Nx.axis_size(scores, 1)
+
+      unless rows == 2 * k and k >= 1,
+        do: raise(ArgumentError, "changes/4 needs k treatment rows then k placebo rows")
+
+      t = scores[0..(k - 1)]
+      pl = scores[k..(rows - 1)]
+      d = Nx.subtract(t, pl)
+      # Right minus wrong in each pair: +1, 0 or -1 (none for numbers).
+      dc = if kind == :class, do: Nx.subtract(Nx.floor(t), Nx.floor(pl))
+
+      {improved, worsened} = moved(d, dc, List.duplicate(1, k))
+      {up, down} = {count(improved), count(worsened)}
+
+      others =
+        for f <- swaps(k) do
+          {i, w} = moved(d, dc, f)
+          {count(i), count(w)}
+        end
+
+      changed = up + down
+      expected = if others == [], do: nil, else: mean(Enum.flat_map(others, &Tuple.to_list/1))
+      as_many = Enum.count(others, fn {i, w} -> i + w >= changed end)
+      p = if others == [], do: nil, else: (as_many + 1) / (length(others) + 1)
+
+      # How much: the mean difference within the pairs.
+      gain = d |> Nx.mean(axes: [0]) |> Nx.to_flat_list()
+
+      rank = fn mask, dir ->
+        mask
+        |> Nx.to_flat_list()
+        |> Enum.zip(gain)
+        |> Enum.with_index()
+        |> Enum.filter(fn {{m, _}, _} -> m == 1 end)
+        |> Enum.sort_by(fn {{_, g}, _} -> g end, dir)
+        |> Enum.take(limit)
+        |> Enum.map(&elem(&1, 1))
+      end
+
+      by_class =
+        if labels do
+          classes = Keyword.get(opts, :classes)
+
+          [Nx.to_flat_list(labels), Nx.to_flat_list(improved), Nx.to_flat_list(worsened)]
+          |> Enum.zip()
+          |> Enum.group_by(&elem(&1, 0))
+          |> Enum.map(fn {c, xs} ->
+            %{
+              class: c,
+              name: if(classes, do: to_string(Enum.at(classes, c, c)), else: to_string(c)),
+              total: length(xs),
+              improved: Enum.count(xs, &(elem(&1, 1) == 1)),
+              worsened: Enum.count(xs, &(elem(&1, 2) == 1))
+            }
+          end)
+          |> Enum.sort_by(& &1.class)
+        end
+
+      result = %{
+        kind: kind,
+        n: n,
+        seeds: k,
+        improved: up,
+        worsened: down,
+        expected: expected,
+        p: p,
+        swaps: length(others),
+        as_many: as_many,
+        rows: %{improved: rank.(improved, :desc), worsened: rank.(worsened, :asc)},
+        by_class: by_class
+      }
+
+      Map.put(result, :text, examples_text(result))
+    end
+
+    # With the pairs' roles as f says (1 as they are, -1 swapped): the examples moved up
+    # in every pair (and, for classes, right more often), and down.
+    defp moved(d, dc, f) do
+      f = Nx.tensor(f, type: :f32) |> Nx.new_axis(1)
+      fd = Nx.multiply(d, f)
+      up = fd |> Nx.greater(0) |> Nx.all(axes: [0])
+      down = fd |> Nx.less(0) |> Nx.all(axes: [0])
+
+      case dc do
+        nil ->
+          {up, down}
+
+        dc ->
+          net = dc |> Nx.multiply(f) |> Nx.sum(axes: [0])
+          {Nx.logical_and(up, Nx.greater(net, 0)), Nx.logical_and(down, Nx.less(net, 0))}
+      end
+    end
+
+    defp count(mask), do: mask |> Nx.sum() |> Nx.to_number()
+
+    # Every way to swap some of the k pairs but not none or all (those are the actual
+    # result and its mirror), up to 400 of them (drawn at random beyond).
+    defp swaps(k) when k < 2, do: []
+
+    defp swaps(k) do
+      all =
+        for m <- 1..(2 ** k - 2)//1 do
+          for s <- 0..(k - 1), do: if(Bitwise.band(m, Bitwise.bsl(1, s)) == 0, do: 1, else: -1)
+        end
+
+      if length(all) <= 400,
+        do: all,
+        else: all |> Enum.sort_by(&:erlang.phash2({&1, :what_if})) |> Enum.take(400)
+    end
+
+    defp mean([]), do: nil
+    defp mean(xs), do: Enum.sum(xs) / length(xs)
+
+    defp examples_text(%{kind: kind} = r) do
+      {up, down, how} =
+        if kind == :class,
+          do:
+            {"became right", "became wrong",
+             "moved that way in every pair of seeds, and their answer changed"},
+          else: {"got closer", "got further", "in every pair of seeds"}
+
+      cond do
+        r.improved + r.worsened == 0 ->
+          "With the change, none of the #{r.n} examples #{up} or #{down} in every pair of seeds."
+
+        r.expected == nil ->
+          "With the change, #{r.improved} of #{r.n} examples #{up} and #{r.worsened} " <>
+            "#{down} (#{how}). One pair cannot tell that from chance."
+
+        true ->
+          "With the change, #{r.improved} of #{r.n} examples #{up} and #{r.worsened} " <>
+            "#{down} (#{how}). With the change and the placebo swapped in some of the " <>
+            "pairs, as chance alone could do, #{chance_count(r.expected)}; " <>
+            "#{r.as_many} of #{r.swaps} such swaps move as many examples."
+      end
+    end
+
+    defp chance_count(e) when e < 0.5, do: "almost none move each way"
+    defp chance_count(e), do: "about #{num(e)} move each way"
+
+    ## Randomness of the branches
+
+    @doc false
+    # Batches that are not a function of the variant: read once, and in another order at
+    # every epoch, drawn from the seed (and the count of times they were read, kept in
+    # the branch's process).
+    def reorder(data, seed) do
+      batches = Enum.to_list(data)
+      key = {__MODULE__, make_ref()}
+
+      Stream.resource(
+        fn ->
+          n = Process.get(key, 0)
+          Process.put(key, n + 1)
+          shuffle(batches, seed, n)
+        end,
+        fn
+          [] -> {:halt, []}
+          [b | rest] -> {[b], rest}
+        end,
+        fn _ -> :ok end
+      )
+    end
+
+    defp shuffle(list, seed, n) do
+      state = :rand.seed_s(:exsss, {seed, n, 104_729})
+
+      {keyed, _} =
+        Enum.map_reduce(list, state, fn x, s ->
+          {u, s} = :rand.uniform_s(s)
+          {{u, x}, s}
+        end)
+
+      keyed |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+    end
+
+    @doc false
+    # The random keys of the model's state (Axon keeps one per dropout layer) folded
+    # with the seed.
+    def reseed(%{__struct__: Axon.ModelState, data: data, state: state} = ms, seed) do
+      data =
+        Enum.reduce(state, data, fn {layer, names}, data ->
+          Enum.reduce(List.wrap(names), data, fn name, data ->
+            case get_in(data, [layer, name]) do
+              %Nx.Tensor{shape: {2}, type: {:u, 32}} = key ->
+                put_in(data, [layer, name], Nx.Random.fold_in(key, seed))
+
+              _ ->
+                data
+            end
+          end)
+        end)
+
+      %{ms | data: data}
+    end
+
+    def reseed(other, _seed), do: other
+  end
+end

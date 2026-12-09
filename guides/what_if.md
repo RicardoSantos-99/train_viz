@@ -122,11 +122,62 @@ goes on. Each is a process of its own: they train at the same time, sharing the 
 `notebooks/forks.livemd` forks a regression trained with a learning rate too low into
 three, and lets the rule pick.
 
+## Did it help, or was it chance?
+
+A branch that ends below the training it came from does not show that its change
+helped. Two copies of the same state drift apart without any change: another order of
+the batches, other dropout masks. Early in a training that drift alone can be as large
+as the effect of a reasonable change. Comparing one branch with one continuation
+measures the change plus that drift.
+
+```elixir
+TrainViz.WhatIf.ask(fork, [learning_rate: 3.0e-4], at: 12, epochs: 3, seeds: 3)
+TrainViz.Kino.WhatIf.new(fork, changes: [[learning_rate: 3.0e-4]], model: model, examples: {x_val, y_val})
+```
+
+`TrainViz.WhatIf` asks the fork for an experiment: at the end of epoch 12, three branches
+with the change (the treatment) and three without it (the placebo) start from the same
+state and train 3 epochs.
+
+* **Pairs.** Seed 1 of the treatment and seed 1 of the placebo see the same batches in
+  the same order, with the same dropout masks: within a pair, only the change differs.
+* **Chance.** Between seeds the order and the masks differ. The placebo branches spread
+  as far as chance alone takes this training from this point: the gray band.
+* **The verdict.** The mean of the differences within the pairs, with its 95% interval
+  (as `TrainViz.Seeds` computes it: Student's t below five pairs). The change *helped*
+  or *made it worse* when the interval leaves 0, and otherwise cannot be told from
+  chance; the size of the effect is compared with the placebo's spread. Three pairs
+  that all agree are not enough by themselves: that happens by chance one time in
+  four.
+* **The examples.** With a model and examples: those the change moved the same way in
+  every pair (closer to the right class in each, and right more often), by class.
+  Some examples do that by chance, so the same count is taken with the treatment and
+  the placebo swapped in some of the pairs: if the change did nothing, that would
+  change nothing.
+  `notebooks/what_if.livemd` shows all of it on a real training.
+
+Two things it says rather than hides:
+
+* **Short horizons mislead.** A lower learning rate almost always looks better a few
+  epochs later and can still end worse (short-horizon bias, Wu et al., 2018). The
+  verdict carries a warning, and a longer `epochs:` answers more.
+* **No randomness, no chance.** With data that is not a function, the batches are
+  shuffled again at every epoch from the seed; with `data: fn variant -> ... end`,
+  shuffle with `variant.seed` yourself. A training with neither shuffling nor dropout
+  gives identical placebo branches, and the result says that chance was not measured.
+
+When an experiment ends, its verdict is a finding of the diagnosis (source `what_if`),
+and its branches are runs of their own: with `record:` in `:attach`, each has a file,
+whose `forked_from` says which experiment, role and seed it was. **Continue with it**,
+in the widget, forks the base with the change to train on to the end.
+
 ## Costs
 
 Every branch holds its own copy of the weights and of the optimizer's state, and they
 share the processor (or the accelerator) with the base. Fork a few at a time; stop the
-ones that fall behind early.
+ones that fall behind early. An experiment of `TrainViz.WhatIf` is 2 × `seeds` branches
+for its horizon: three pairs for three epochs cost as much as eighteen epochs of the
+base.
 
 A branch is reproducible as far as its data is: the same batches in the same order give
 the same branch.

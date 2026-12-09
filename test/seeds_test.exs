@@ -246,6 +246,26 @@ defmodule TrainViz.Kino.SeedsTest do
     end
   end
 
+  test "below five seeds the interval is Student's t" do
+    # 3 pairs, gains 1, 2 and 6: mean 3, sd 2.646, t(2) = 4.303.
+    runs =
+      for {s, a, b} <- [{1, 10.0, 9.0}, {2, 10.0, 8.0}, {3, 10.0, 4.0}],
+          {config, v} <- [{"a", a}, {"b", b}],
+          do: %{config: config, seed: s, value: v}
+
+    summary = TrainViz.Seeds.summarize(runs, metric: "loss", mode: :min, configs: ["a", "b"])
+    [c] = summary.comparisons
+    {lo, hi} = c.ci
+    half = 4.3027 * :math.sqrt(7) / :math.sqrt(3)
+    assert_in_delta lo, 3 - half, 1.0e-3
+    assert_in_delta hi, 3 + half, 1.0e-3
+    # All three pairs agree, yet 0 is inside: three pairs say little.
+    assert c.wins == 3 and lo < 0 and c.better == nil
+
+    assert_in_delta TrainViz.Seeds.t_quantile(0.975, 4), 2.7764, 1.0e-4
+    assert_in_delta TrainViz.Seeds.t_quantile(0.025, 10), -2.2281, 1.0e-4
+  end
+
   test "follows a comparison as it runs, or draws one done" do
     widget = TrainViz.Kino.Seeds.new(id: :seeds_widget_test)
     data = connect(widget)

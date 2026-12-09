@@ -220,7 +220,8 @@ for c <- result.comparisons,
 * `ci` is a **bootstrap** interval (bootstrap-t: the runs resampled 2000 times, the
   interval from how far the resampled means fall, in standard errors). It makes no
   assumption about the shape of the distribution, and it is wider than the textbook
-  interval with few seeds, as it should be.
+  interval with few seeds, as it should be. Below five seeds it is Student's t
+  interval: too few distinct resamples for the bootstrap.
 * `p` is the **sign test**: if the two were equal, how likely would at least this
   lopsided a count of wins be.
 * `superiority` is the share of all pairs of runs (one of each) that the other

@@ -181,6 +181,13 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
   it forked. A rule (`keep: [best: 2, after: 5]`) or a button stops the ones behind;
   a branch can fork again. Each branch is a run of its own, recorded with where it came
   from.
+* `TrainViz.WhatIf` and `TrainViz.Kino.WhatIf`: did the change help, or was it chance?
+  A change is tried in a few branches and as many **placebo** branches start from the
+  same state without it, paired by seed (same batches, same dropout masks). The placebo
+  draws how far chance alone takes the training from that point; the verdict is the
+  mean difference within the pairs with its interval, compared with that spread, with a
+  warning for short horizons; and the examples it moved the same way in every pair,
+  counted against the pairs with their roles swapped (what chance alone moves).
 * Live changes (`TrainViz.Control.change/2`): the learning rate of a running Axon
   training, read from and written to the optimizer's state, with a slider in
   `TrainViz.Kino.Progress`; a checkpoint now. Each change is an event of the run.
@@ -410,6 +417,10 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   rate too low; at epoch 4 it forks into three (ten and three times the rate, SGD with
   momentum), a rule keeps the best two five epochs later, the best checkpoint of all is
   loaded and trained on.
+* `notebooks/what_if.livemd`: three spirals with mislabeled points; at epoch 8, would a
+  lower learning rate, a higher one, no dropout or more dropout have helped? Each
+  against its placebo branches, with the examples each change moved, and what one
+  branch against the training would have said instead.
 
 ### Beyond Axon, across machines, from Python
 

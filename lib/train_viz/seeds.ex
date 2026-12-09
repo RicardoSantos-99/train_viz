@@ -53,7 +53,7 @@ defmodule TrainViz.Seeds do
     * `:baseline` — the configuration the others are compared with (default: the
       first);
     * `:confidence` — of the intervals (default 0.95); `:resamples` — of the bootstrap
-      (default 2000);
+      (default 2000; from 5 seeds: below, the interval is Student's t);
     * `:max_concurrency` — runs at the same time (default 1);
     * `:id` — a name for this comparison, in its events and run names.
 
@@ -68,7 +68,7 @@ defmodule TrainViz.Seeds do
       a finite number (the run diverged);
     * a group sums up one configuration's runs: `n` (runs with a value), `diverged`,
       `failed`, `mean`, `std`, `median`, `q1`, `q3`, `min`, `max`, `ci` (`{lo, hi}`, a
-      bootstrap interval of the mean), `best` and `worst` (`%{seed, run, value}`),
+      bootstrap-t interval of the mean; Student's t below 5 runs, `nil` below 3), `best` and `worst` (`%{seed, run, value}`),
       `seconds` (mean time per run) and `curve` (per epoch: `n`, `mean`, `std`, `min`,
       `max` over the seeds);
     * a comparison is each other configuration against the baseline: `paired`, `n`,
@@ -822,32 +822,148 @@ defmodule TrainViz.Seeds do
   # from the estimate, in standard errors. Wider than the plain percentile interval with
   # few seeds, as it should be. `stat` returns {estimate, standard error}. From a fixed
   # seed: the same runs give the same interval. nil below 3 values.
+  #
+  # Below 5 values a sample has too few distinct resamples for that (3 values: 10), and
+  # the interval came out too narrow: with 3 pairs and no difference at all, it left out
+  # 0 in about 16% of the cases instead of 5%. There, Student's t interval (Welch's for
+  # two samples), exact for values spread normally.
+  @bootstrap_from 5
+
   defp bootstrap(samples, stat, %{confidence: c, resamples: r}) do
-    if Enum.any?(samples, &(length(&1) < 3)) do
-      nil
-    else
-      {theta, se} = stat.(samples)
-      tuples = Enum.map(samples, &List.to_tuple/1)
-
-      {ts, _} =
-        Enum.map_reduce(1..r//1, :rand.seed_s(:exsss, {13, 31, 97}), fn _, st ->
-          {resampled, st} = Enum.map_reduce(tuples, st, &resample/2)
-          {estimate, s} = stat.(resampled)
-          {if(s > 0, do: (estimate - theta) / s), st}
-        end)
-
-      case ts |> Enum.filter(&is_number/1) |> Enum.sort() do
-        _ when se == 0 ->
-          {theta, theta}
-
-        [] ->
-          {theta, theta}
-
-        sorted ->
-          {theta - quantile(sorted, 1 - (1 - c) / 2) * se,
-           theta - quantile(sorted, (1 - c) / 2) * se}
-      end
+    cond do
+      Enum.any?(samples, &(length(&1) < 3)) -> nil
+      Enum.any?(samples, &(length(&1) < @bootstrap_from)) -> t_interval(samples, stat, c)
+      true -> bootstrap_t(samples, stat, c, r)
     end
+  end
+
+  defp t_interval(samples, stat, c) do
+    {theta, se} = stat.(samples)
+
+    if se == 0 do
+      {theta, theta}
+    else
+      q = t_quantile(1 - (1 - c) / 2, t_df(samples))
+      {theta - q * se, theta + q * se}
+    end
+  end
+
+  # The degrees of freedom: n - 1 for one sample, Welch-Satterthwaite for two.
+  defp t_df([xs]), do: length(xs) - 1
+
+  defp t_df([xs, ys]) do
+    {a, b} = {std(xs) ** 2 / length(xs), std(ys) ** 2 / length(ys)}
+
+    if a + b == 0,
+      do: length(xs) + length(ys) - 2,
+      else: (a + b) ** 2 / (a ** 2 / (length(xs) - 1) + b ** 2 / (length(ys) - 1))
+  end
+
+  defp bootstrap_t(samples, stat, c, r) do
+    {theta, se} = stat.(samples)
+    tuples = Enum.map(samples, &List.to_tuple/1)
+
+    {ts, _} =
+      Enum.map_reduce(1..r//1, :rand.seed_s(:exsss, {13, 31, 97}), fn _, st ->
+        {resampled, st} = Enum.map_reduce(tuples, st, &resample/2)
+        {estimate, s} = stat.(resampled)
+        {if(s > 0, do: (estimate - theta) / s), st}
+      end)
+
+    case ts |> Enum.filter(&is_number/1) |> Enum.sort() do
+      _ when se == 0 ->
+        {theta, theta}
+
+      [] ->
+        {theta, theta}
+
+      sorted ->
+        {theta - quantile(sorted, 1 - (1 - c) / 2) * se,
+         theta - quantile(sorted, (1 - c) / 2) * se}
+    end
+  end
+
+  # Student's t: the quantile by bisection on its distribution function, which is the
+  # regularized incomplete beta function (continued fraction, as in Numerical Recipes).
+  @doc false
+  def t_quantile(p, df) when p > 0.5 do
+    Enum.reduce(1..100, {0.0, 1.0e4}, fn _, {lo, hi} ->
+      mid = (lo + hi) / 2
+      if t_cdf(mid, df) < p, do: {mid, hi}, else: {lo, mid}
+    end)
+    |> then(fn {lo, hi} -> (lo + hi) / 2 end)
+  end
+
+  def t_quantile(p, df), do: -t_quantile(1 - p, df)
+
+  @doc false
+  def t_cdf(t, df) do
+    tail = 0.5 * beta_inc(df / 2, 0.5, df / (df + t * t))
+    if t >= 0, do: 1 - tail, else: tail
+  end
+
+  defp beta_inc(_a, _b, x) when x <= 0, do: 0.0
+  defp beta_inc(_a, _b, x) when x >= 1, do: 1.0
+
+  defp beta_inc(a, b, x) do
+    front =
+      :math.exp(
+        log_gamma(a + b) - log_gamma(a) - log_gamma(b) + a * :math.log(x) +
+          b * :math.log(1 - x)
+      )
+
+    if x < (a + 1) / (a + b + 2),
+      do: front * beta_cf(a, b, x) / a,
+      else: 1 - front * beta_cf(b, a, 1 - x) / b
+  end
+
+  defp beta_cf(a, b, x) do
+    tiny = 1.0e-300
+    fix = fn v -> if abs(v) < tiny, do: tiny, else: v end
+    d = 1 / fix.(1 - (a + b) * x / (a + 1))
+
+    Enum.reduce_while(1..300, {1.0, d, d}, fn m, {c, d, h} ->
+      num = m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m))
+      d = 1 / fix.(1 + num * d)
+      c = fix.(1 + num / c)
+      h = h * d * c
+      num = -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))
+      d = 1 / fix.(1 + num * d)
+      c = fix.(1 + num / c)
+      delta = d * c
+      h = h * delta
+      if abs(delta - 1) < 1.0e-12, do: {:halt, {c, d, h}}, else: {:cont, {c, d, h}}
+    end)
+    |> elem(2)
+  end
+
+  # Lanczos (g = 7, n = 9).
+  @lanczos [
+    0.99999999999980993,
+    676.5203681218851,
+    -1259.1392167224028,
+    771.32342877765313,
+    -176.61502916214059,
+    12.507343278686905,
+    -0.13857109526572012,
+    9.9843695780195716e-6,
+    1.5056327351493116e-7
+  ]
+
+  defp log_gamma(z) when z < 0.5,
+    do: :math.log(:math.pi() / abs(:math.sin(:math.pi() * z))) - log_gamma(1 - z)
+
+  defp log_gamma(z) do
+    z = z - 1
+    [c0 | cs] = @lanczos
+
+    x =
+      cs
+      |> Enum.with_index(1)
+      |> Enum.reduce(c0, fn {c, i}, acc -> acc + c / (z + i) end)
+
+    t = z + 7.5
+    0.5 * :math.log(2 * :math.pi()) + (z + 0.5) * :math.log(t) - t + :math.log(x)
   end
 
   defp resample(t, st) do

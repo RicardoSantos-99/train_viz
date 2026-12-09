@@ -73,7 +73,11 @@ longer. Accuracies are told in points.
 The intervals are bootstrap-t: the runs resampled 2000 times (`resamples:`) from a fixed
 seed, and the interval drawn from how far the resampled means fall, in standard errors.
 No assumption about the shape of the distribution, and wider than the plain percentile
-interval with few seeds, as it should be.
+interval with few seeds, as it should be. Below five seeds there are too few distinct
+resamples for that (three values give ten), and the interval is Student's t (Welch's
+when the seeds are not shared): with three pairs that differ by chance alone, the
+bootstrap left out 0 about one time in six, where a 95% interval should do it one time
+in twenty.
 
 ## The widget
 

@@ -105,7 +105,12 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
     @doc false
     def payload(%{fork: fork} = a) do
-      branches = safely_branches(fork)
+      # The branches of TrainViz.WhatIf have a widget of their own.
+      branches =
+        case safely_branches(fork) do
+          nil -> nil
+          bs -> Enum.reject(bs, &(&1.role in [:treatment, :placebo]))
+        end
 
       names =
         (branches || [])

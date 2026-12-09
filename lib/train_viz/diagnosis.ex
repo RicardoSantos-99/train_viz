@@ -39,7 +39,8 @@ defmodule TrainViz.Diagnosis do
     "performance" => TrainViz.Kino.Performance,
     "calibration" => TrainViz.Kino.Calibration,
     "slices" => TrainViz.Kino.Slices,
-    "data" => TrainViz.Kino.Data
+    "data" => TrainViz.Kino.Data,
+    "what_if" => TrainViz.Kino.WhatIf
   }
 
   @doc """

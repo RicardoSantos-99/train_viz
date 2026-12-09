@@ -47,6 +47,7 @@ defmodule TrainViz.MixProject do
           TrainViz.Control,
           TrainViz.Checkpoint,
           TrainViz.Fork,
+          TrainViz.WhatIf,
           TrainViz.Genetic,
           TrainViz.Topology
         ],

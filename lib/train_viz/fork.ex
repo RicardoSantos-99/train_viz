@@ -111,18 +111,49 @@ if Code.ensure_loaded?(Axon.Loop) do
     the names of the branches it will start.
     """
     def fork(fork, variants, opts \\ []) do
-      TrainViz.Args.options!(opts, [:at, :from], "TrainViz.Fork.fork/3")
+      TrainViz.Args.options!(opts, [:at, :from, :epochs], "TrainViz.Fork.fork/3")
       variants = Enum.map(variants, &variant!/1)
-      at = Keyword.get(opts, :at)
+      at = at!(Keyword.get(opts, :at))
+      epochs = epochs!(Keyword.get(opts, :epochs))
+      GenServer.call(fork, {:fork, variants, at, Keyword.get(opts, :from), epochs})
+    end
 
+    @doc false
+    def at!(at) do
       unless at == nil or (is_integer(at) and at >= 0),
         do: raise(ArgumentError, "at: must be an epoch (an integer >= 0), got: #{inspect(at)}")
 
-      GenServer.call(fork, {:fork, variants, at, Keyword.get(opts, :from)})
+      at
     end
 
-    @doc "The branches: the base first, then in the order they started."
+    @doc false
+    def epochs!(epochs) do
+      unless epochs == nil or (is_integer(epochs) and epochs > 0),
+        do: raise(ArgumentError, "epochs: must be a positive integer, got: #{inspect(epochs)}")
+
+      epochs
+    end
+
+    @doc """
+    The branches: the base first, then in the order they started. Each is `%{name,
+    parent, variant, epoch, forked_at, status, metrics, history, role, experiment,
+    seed}`; `role` is `:base`, `:branch`, or for the branches of `TrainViz.WhatIf`,
+    `:treatment` or `:placebo`.
+    """
     def branches(fork), do: GenServer.call(fork, :branches)
+
+    @doc false
+    # The experiments of TrainViz.WhatIf asked of this fork, in order.
+    def experiments(fork), do: GenServer.call(fork, :experiments)
+
+    @doc false
+    # The final model states of these branches (nil for one still training).
+    def model_states(fork, names), do: GenServer.call(fork, {:model_states, names})
+
+    @doc false
+    # Asks an experiment of TrainViz.WhatIf: `seeds` treatment branches with `change` and
+    # as many placebo branches without it, from the same state, paired by seed.
+    def what_if(fork, change, opts), do: GenServer.call(fork, {:what_if, change, opts})
 
     @doc "Stops a branch (or the base)."
     def stop(fork, name), do: GenServer.call(fork, {:stop, [to_string(name)]})
@@ -140,7 +171,11 @@ if Code.ensure_loaded?(Axon.Loop) do
     start, and returns `%{name => model_state}` of the branches it started (stopped ones
     included, as they were when stopped).
     """
-    def await(fork, timeout \\ :infinity), do: GenServer.call(fork, :await, timeout)
+    def await(fork, timeout \\ :infinity), do: GenServer.call(fork, {:await, :all}, timeout)
+
+    @doc false
+    # Waits for these branches only.
+    def await(fork, names, timeout), do: GenServer.call(fork, {:await, names}, timeout)
 
     @doc "Stops every branch it started and the process."
     def close(fork) do
@@ -155,22 +190,27 @@ if Code.ensure_loaded?(Axon.Loop) do
     def name(parent, variant) do
       case Map.get(variant, :name) do
         nil ->
-          change =
-            variant
-            |> Enum.sort()
-            |> Enum.map_join(", ", fn {k, v} -> "#{k}=#{TrainViz.Search.label(v)}" end)
-
-          parent <> @separator <> change
+          parent <> @separator <> change_label(variant)
 
         name ->
           to_string(name)
       end
     end
 
-    defp variant!(v) when is_map(v), do: v
-    defp variant!(v) when is_list(v), do: Map.new(v)
+    @doc false
+    # A change in words: "learning_rate=3.0e-4, dropout=0.3".
+    def change_label(variant) do
+      variant
+      |> Map.drop([:name, :seed])
+      |> Enum.sort()
+      |> Enum.map_join(", ", fn {k, v} -> "#{k}=#{TrainViz.Search.label(v)}" end)
+    end
 
-    defp variant!(v),
+    @doc false
+    def variant!(v) when is_map(v), do: v
+    def variant!(v) when is_list(v), do: Map.new(v)
+
+    def variant!(v),
       do: raise(ArgumentError, "a variant is a keyword list or a map, got: #{inspect(v)}")
 
     defp prepare_keep(nil), do: nil
@@ -213,7 +253,7 @@ if Code.ensure_loaded?(Axon.Loop) do
         attach: Keyword.get(opts, :attach, []),
         epochs: Keyword.get(opts, :epochs),
         keep: Keyword.get(opts, :keep),
-        branches: %{base => branch(base, nil, %{}, nil, :waiting)},
+        branches: %{base => branch(base, nil, %{}, nil, :waiting, %{role: :base})},
         order: [base],
         # Forks asked, by ref: %{from, variants, names, at}
         asked: %{},
@@ -221,13 +261,14 @@ if Code.ensure_loaded?(Axon.Loop) do
         groups: [],
         hyper: %{},
         waiting: [],
-        pids: %{}
+        pids: %{},
+        experiments: []
       }
 
       {:ok, state}
     end
 
-    defp branch(name, parent, variant, epoch, status),
+    defp branch(name, parent, variant, epoch, status, meta),
       do: %{
         name: name,
         parent: parent,
@@ -237,36 +278,107 @@ if Code.ensure_loaded?(Axon.Loop) do
         status: status,
         metrics: %{},
         history: [],
-        model_state: nil
+        model_state: nil,
+        role: Map.get(meta, :role, :branch),
+        experiment: Map.get(meta, :experiment),
+        seed: Map.get(meta, :seed)
       }
 
     @impl true
-    def handle_call({:fork, variants, at, from}, _from, state) do
+    def handle_call({:fork, variants, at, from, epochs}, _from, state) do
       from = if from, do: to_string(from), else: state.base
 
       case state.branches[from] do
         nil ->
           {:reply, {:error, "no branch named #{inspect(from)}"}, state}
 
-        parent ->
+        _parent ->
           names = Enum.map(variants, &name(from, &1))
-          ref = make_ref()
-          ask = %{from: from, variants: variants, names: names, at: at}
-          state = put_in(state.asked[ref], ask)
-          if parent.status == :running, do: send_ask(ref, ask)
-          {:reply, names, state}
+          metas = Enum.map(variants, fn _ -> %{role: :branch} end)
+
+          ask = %{
+            from: from,
+            variants: variants,
+            names: names,
+            metas: metas,
+            at: at,
+            epochs: epochs
+          }
+
+          {:reply, names, ask(state, ask)}
+      end
+    end
+
+    def handle_call({:what_if, change, opts}, _from, state) do
+      from = if opts[:from], do: to_string(opts[:from]), else: state.base
+
+      case state.branches[from] do
+        nil ->
+          {:reply, {:error, "no branch named #{inspect(from)}"}, state}
+
+        parent ->
+          id = length(state.experiments) + 1
+          label = change_label(change)
+          prefix = "#{from}#{@separator}what if #{id}: "
+          seeds = opts[:seeds]
+
+          roles =
+            for role <- [:treatment, :placebo], seed <- seeds do
+              what = if role == :treatment, do: label, else: "placebo"
+              variant = if role == :treatment, do: change, else: %{}
+              name = "#{prefix}#{what} · seed #{seed}"
+
+              {Map.merge(variant, %{name: name, seed: seed}), name,
+               %{role: role, experiment: id, seed: seed}}
+            end
+
+          {variants, names, metas} = unzip3(roles)
+
+          experiment = %{
+            id: id,
+            from: from,
+            change: Map.delete(change, :name),
+            label: label,
+            at: opts[:at],
+            epochs: opts[:epochs],
+            seeds: seeds,
+            epoch: nil,
+            hyperparams: Map.merge(state.hyper, parent.variant),
+            treatment: for({n, %{role: :treatment}} <- Enum.zip(names, metas), do: n),
+            placebo: for({n, %{role: :placebo}} <- Enum.zip(names, metas), do: n),
+            reported: false
+          }
+
+          ask = %{
+            from: from,
+            variants: variants,
+            names: names,
+            metas: metas,
+            at: opts[:at],
+            epochs: opts[:epochs],
+            experiment: id
+          }
+
+          state = %{state | experiments: state.experiments ++ [experiment]}
+          {:reply, experiment, ask(state, ask)}
       end
     end
 
     def handle_call(:branches, _from, state), do: {:reply, list(state), state}
+    def handle_call(:experiments, _from, state), do: {:reply, state.experiments, state}
+
+    def handle_call({:model_states, names}, _from, state) do
+      states = for n <- names, into: %{}, do: {n, get_in(state.branches, [n, :model_state])}
+      {:reply, states, state}
+    end
 
     def handle_call({:stop, names}, _from, state) do
       for n <- names, state.branches[n], do: TrainViz.Control.request(n, :stop)
       {:reply, :ok, state}
     end
 
-    def handle_call(:await, from, state) do
-      state = %{state | waiting: [from | state.waiting]}
+    def handle_call({:await, names}, from, state) do
+      state = %{state | waiting: [{from, names} | state.waiting]}
       {:noreply, reply_waiting(state)}
     end
 
@@ -297,7 +409,7 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     def handle_info({:branch_done, name, model_state}, state) do
       state = update_branch(state, name, &%{&1 | model_state: model_state})
-      {:noreply, state}
+      {:noreply, state |> report_experiments() |> reply_waiting()}
     end
 
     def handle_info({:DOWN, _ref, :process, pid, reason}, state) do
@@ -320,7 +432,7 @@ if Code.ensure_loaded?(Axon.Loop) do
               end
             end)
 
-          {:noreply, reply_waiting(state)}
+          {:noreply, state |> report_experiments() |> reply_waiting()}
       end
     end
 
@@ -364,40 +476,66 @@ if Code.ensure_loaded?(Axon.Loop) do
         b.name,
         &%{&1 | status: if(&1.status == :running, do: status, else: &1.status)}
       )
+      |> report_experiments()
       |> reply_waiting()
+    end
+
+    defp ask(state, ask) do
+      ref = make_ref()
+      state = put_in(state.asked[ref], ask)
+      if state.branches[ask.from].status == :running, do: send_ask(ref, ask)
+      state
     end
 
     defp send_ask(ref, %{from: from, variants: variants, at: at}),
       do: TrainViz.Control.change(from, {:fork, self(), ref, variants, at})
 
-    defp branch_out(state, %{from: from, variants: variants, names: names}, snapshot) do
+    defp branch_out(state, %{from: from, variants: variants, names: names} = ask, snapshot) do
       parent = state.branches[from]
       epoch = snapshot.epoch
       total = if state.epochs, do: epoch + 1 + state.epochs, else: snapshot.max_epoch
-      remaining = total - (epoch + 1)
+      remaining = if ask.epochs, do: ask.epochs, else: total - (epoch + 1)
+      experiment = Map.get(ask, :experiment)
 
       state =
-        Enum.zip(variants, names)
-        |> Enum.reduce(state, fn {variant, name}, state ->
+        [variants, names, ask.metas]
+        |> Enum.zip()
+        |> Enum.reduce(state, fn {variant, name, meta}, state ->
           variant = Map.merge(parent.variant, Map.delete(variant, :name))
-          b = branch(name, from, variant, epoch, :starting)
+          b = branch(name, from, variant, epoch, :starting, meta)
 
           if remaining <= 0 do
             put_branch(state, %{b | status: :completed})
           else
             me = self()
+            job = {name, variant, parent.variant, what_if_meta(state, experiment, meta)}
 
-            {pid, _} =
-              spawn_monitor(fn ->
-                train(me, state, {name, variant, parent.variant}, from, snapshot, remaining)
-              end)
-
+            {pid, _} = spawn_monitor(fn -> train(me, state, job, from, snapshot, remaining) end)
             state |> put_branch(b) |> put_in([:pids, pid], name)
           end
         end)
 
-      group = %{names: [from | names], epoch: epoch, done: false}
-      %{state | groups: state.groups ++ [group]}
+      # The branches of an experiment are not ranked by the rule: they end at its horizon.
+      if experiment do
+        experiments =
+          Enum.map(state.experiments, fn
+            %{id: ^experiment} = e -> %{e | epoch: epoch}
+            e -> e
+          end)
+
+        %{state | experiments: experiments}
+      else
+        group = %{names: [from | names], epoch: epoch, done: false}
+        %{state | groups: state.groups ++ [group]}
+      end
+    end
+
+    # What a branch of an experiment says of itself in its :start event.
+    defp what_if_meta(_state, nil, _meta), do: nil
+
+    defp what_if_meta(state, id, meta) do
+      e = Enum.find(state.experiments, &(&1.id == id))
+      %{experiment: id, role: meta.role, seed: meta.seed, change: e.label, epochs: e.epochs}
     end
 
     defp put_branch(state, b) do
@@ -412,20 +550,34 @@ if Code.ensure_loaded?(Axon.Loop) do
       end
     end
 
-    defp train(fork, state, {name, variant, parent_variant}, from, snapshot, remaining) do
-      data = if is_function(state.data, 1), do: state.data.(variant), else: state.data
+    defp train(fork, state, {name, variant, parent_variant, what_if}, from, snapshot, remaining) do
+      seed = Map.get(variant, :seed)
+
+      data =
+        cond do
+          is_function(state.data, 1) -> state.data.(variant)
+          seed != nil -> TrainViz.WhatIf.reorder(state.data, seed)
+          true -> state.data
+        end
+
       hyper = Map.merge(state.hyper, Map.delete(variant, :name))
+      forked_from = %{run: from, epoch: snapshot.epoch}
+      forked_from = if what_if, do: Map.put(forked_from, :what_if, what_if), else: forked_from
 
       attach =
-        Keyword.merge(state.attach,
-          run: name,
-          hyperparams: hyper,
-          forked_from: %{run: from, epoch: snapshot.epoch}
-        )
+        Keyword.merge(state.attach, run: name, hyperparams: hyper, forked_from: forked_from)
 
       loop = state.build.(variant)
       parent = state.build.(parent_variant)
       step_state = adapt(loop, parent, data, snapshot.step_state)
+
+      # The same seed draws the same dropout masks in a treatment and its placebo, and
+      # other ones in the other pairs.
+      step_state =
+        if seed != nil,
+          do: %{step_state | model_state: TrainViz.WhatIf.reseed(step_state.model_state, seed)},
+          else: step_state
+
       snapshot = %{snapshot | step_state: step_state}
 
       model_state =
@@ -553,24 +705,81 @@ if Code.ensure_loaded?(Axon.Loop) do
     defp reply_waiting(%{waiting: []} = state), do: state
 
     defp reply_waiting(state) do
-      busy =
-        map_size(state.asked) > 0 or map_size(state.pids) > 0 or
-          Enum.any?(state.branches, fn {name, b} ->
-            name != state.base and b.status in [:running, :starting]
-          end)
+      waiting =
+        Enum.reject(state.waiting, fn {from, names} ->
+          if busy?(state, names) do
+            false
+          else
+            wanted = if names == :all, do: Map.keys(state.branches) -- [state.base], else: names
 
-      if busy do
-        state
-      else
-        result =
-          for {name, b} <- state.branches,
-              name != state.base,
-              into: %{},
-              do: {name, b.model_state}
+            result =
+              for n <- wanted, b = state.branches[n], into: %{}, do: {n, b.model_state}
 
-        for from <- state.waiting, do: GenServer.reply(from, result)
-        %{state | waiting: []}
-      end
+            GenServer.reply(from, result)
+            true
+          end
+        end)
+
+      %{state | waiting: waiting}
+    end
+
+    defp busy?(state, :all) do
+      map_size(state.asked) > 0 or map_size(state.pids) > 0 or
+        Enum.any?(state.branches, fn {name, b} ->
+          name != state.base and b.status in [:running, :starting]
+        end)
+    end
+
+    defp busy?(state, names) do
+      pending = Enum.flat_map(state.asked, fn {_, ask} -> ask.names end)
+      running = Map.values(state.pids)
+
+      Enum.any?(names, fn n ->
+        n in pending or n in running or
+          match?(%{status: s} when s in [:running, :starting], state.branches[n])
+      end)
+    end
+
+    defp unzip3(triples) do
+      {a, b, c} =
+        Enum.reduce(triples, {[], [], []}, fn {x, y, z}, {a, b, c} ->
+          {[x | a], [y | b], [z | c]}
+        end)
+
+      {Enum.reverse(a), Enum.reverse(b), Enum.reverse(c)}
+    end
+
+    # Once every branch of an experiment has ended, its verdict goes to the diagnosis.
+    defp report_experiments(state) do
+      experiments =
+        Enum.map(state.experiments, fn e ->
+          names = e.treatment ++ e.placebo
+
+          done =
+            not e.reported and e.epoch != nil and
+              Enum.all?(names, fn n ->
+                match?(%{status: s} when s not in [:running, :starting], state.branches[n])
+              end) and not busy?(state, names)
+
+          if done do
+            branches = for n <- [state.base | names], b = state.branches[n], do: b
+            result = TrainViz.WhatIf.analyze(e, branches)
+
+            if result.finding,
+              do:
+                TrainViz.Diagnosis.report(:what_if, [result.finding],
+                  run: e.from,
+                  key: {:what_if, e.id},
+                  epoch: e.epoch
+                )
+
+            %{e | reported: true}
+          else
+            e
+          end
+        end)
+
+      %{state | experiments: experiments}
     end
   end
 end
