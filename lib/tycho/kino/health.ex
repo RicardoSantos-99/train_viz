@@ -12,15 +12,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `validation:`; dead neurons need `:model` and `:inputs` here.
 
     Options:
-      * `:model`, `:inputs` — a model and an `{n, features}` tensor of inputs, to check
+      * `:model`, `:inputs`: a model and an `{n, features}` tensor of inputs, to check
         dead ReLU neurons (dense chains);
-      * `:loss` — name of the loss measurement (default `"loss"`);
-      * `:group` — how alerts name the layers of a large model: `:auto` (default: by
+      * `:loss`: name of the loss measurement (default `"loss"`);
+      * `:group`: how alerts name the layers of a large model: `:auto` (default: by
         block beyond 16 layers), `false` or a function (see `Tycho.Blocks`);
-      * `:halt_on` — alert ids that stop the training (through `Tycho.Control`) as
+      * `:halt_on`: alert ids that stop the training (through `Tycho.Control`) as
         soon as they appear, e.g. `[:nan, :diverging, :exploding]`;
-      * `:run` — only watch the run with this name;
-      * `:id` — listener id (default `:tycho_health`).
+      * `:run`: only watch the run with this name;
+      * `:id`: listener id (default `:tycho_health`).
     """
 
     use Kino.JS

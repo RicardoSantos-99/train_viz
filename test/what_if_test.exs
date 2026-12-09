@@ -285,7 +285,7 @@ defmodule Tycho.WhatIfTest do
       assert two.verdict == :unclear and two.n == 2 and two.finding.level == "info"
       assert two.text =~ "over 2 pairs"
       assert two.text =~ "too few to tell from chance (3 pairs at least)"
-      refute two.text =~ "–"
+      refute two.text =~ ~r/(^|\s)-(\s|$)/
 
       none =
         WhatIf.analyze(

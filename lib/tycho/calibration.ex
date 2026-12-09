@@ -53,9 +53,9 @@ defmodule Tycho.Calibration do
 
   Of `track/4` and `Tycho.Kino.Calibration.new/4`:
 
-    * `:samples` — how many rows of `x` are followed (default 2000), evenly spaced;
-    * `:bins` — how many confidence bins (default 15);
-    * `:run` — only follow this run; `:id` — the listener id.
+    * `:samples`: how many rows of `x` are followed (default 2000), evenly spaced;
+    * `:bins`: how many confidence bins (default 15);
+    * `:run`: only follow this run; `:id`: the listener id.
 
   `y` holds class indices (`{n}` or `{n, 1}`) or one-hot rows; the model outputs one
   probability (binary) or one score per class, as for `Tycho.Kino.Confusion`.

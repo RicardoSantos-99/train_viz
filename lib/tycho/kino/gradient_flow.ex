@@ -18,9 +18,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     finite. `Tycho.Health` raises the alert; this shows where and when.
 
     Two measures:
-      * **gradient** — `‖∂loss/∂W‖` of each layer's kernel, on the fixed sample the
+      * **gradient**: `‖∂loss/∂W‖` of each layer's kernel, on the fixed sample the
         adapter's `gradients:` option gives (without it, this view stays empty);
-      * **update** — `‖W_now − W_before‖ / ‖W_now‖`, how much each layer's weights changed
+      * **update**: `‖W_now − W_before‖ / ‖W_now‖`, how much each layer's weights changed
         in the epoch, relative to their size: what the optimizer did with the gradients
         (divided by the epochs in between when the widget skipped some to keep up).
         Always available. A layer far below the others has stopped learning; one far
@@ -30,10 +30,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     combined.
 
     Options:
-      * `:group` — `:auto` (default), `false` (one row per layer) or a function from a
+      * `:group`: `:auto` (default), `false` (one row per layer) or a function from a
         layer name to its group;
-      * `:run` — only follow this run;
-      * `:id` — listener id (default `:tycho_gradient_flow`).
+      * `:run`: only follow this run;
+      * `:id`: listener id (default `:tycho_gradient_flow`).
 
     `model` (an Axon model or a `Tycho.Topology`) only gives the order of the layers;
     without it they are sorted by name.

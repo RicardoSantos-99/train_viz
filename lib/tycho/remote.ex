@@ -82,15 +82,15 @@ defmodule Tycho.Remote do
 
   Of `follow/2` and `tail/2`:
 
-    * `:run` — only this run; `:as` — the name it takes here (to tell two machines
+    * `:run`: only this run; `:as`: the name it takes here (to tell two machines
       apart, or a remote run from a local one with the same name);
-    * `:params` — `false` (the default of `follow/2`), `true` (of `tail/2`), or a list
+    * `:params`: `false` (the default of `follow/2`), `true` (of `tail/2`), or a list
       of layer names;
-    * `:from` — for a recording: `:last` (default) starts at its last recording
+    * `:from`: for a recording: `:last` (default) starts at its last recording
       session, `:start` at the beginning of the file, `:end` with what is added from now
       on;
-    * `:poll` — how often a recording is read, in milliseconds (default 250);
-    * `:id` — a follower with the same id replaces the previous one (re-evaluating a
+    * `:poll`: how often a recording is read, in milliseconds (default 250);
+    * `:id`: a follower with the same id replaces the previous one (re-evaluating a
       cell); by default one per node or path.
 
   ## What the events carry
@@ -102,8 +102,8 @@ defmodule Tycho.Remote do
 
   ## Options of follow/2 only
 
-  `:cookie` — the node's cookie, if it is not this node's;
-  `:recording` — follow that file on the node instead of its live events.
+  `:cookie`: the node's cookie, if it is not this node's;
+  `:recording`: follow that file on the node instead of its live events.
   """
 
   use GenServer

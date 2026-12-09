@@ -5,13 +5,13 @@ defmodule Tycho.Image do
 
   The layout of one example is read from `x`'s shape:
 
-    * `{n, h, w}` — grayscale;
-    * `{n, h, w, c}` with `c` 1 or 3 — channels last (Axon's default);
-    * `{n, c, h, w}` with `c` 1 or 3 — channels first (as `Scidata.MNIST` gives);
-    * anything else — give it: `image: {h, w}` or `{h, w, c}` for rows of `h · w · c`
+    * `{n, h, w}`: grayscale;
+    * `{n, h, w, c}` with `c` 1 or 3: channels last (Axon's default);
+    * `{n, c, h, w}` with `c` 1 or 3: channels first (as `Scidata.MNIST` gives);
+    * anything else needs `image: {h, w}` or `{h, w, c}` for rows of `h · w · c`
       values (channels last).
 
-  Values are scaled to 0–255 with the minimum and maximum of all of `x`, so examples
+  Values are scaled to 0..255 with the minimum and maximum of all of `x`, so examples
   compare: a faint digit stays faint.
   """
 

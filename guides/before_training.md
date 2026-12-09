@@ -38,7 +38,7 @@ do about it. The tabs below hold the details:
 | Unbalanced classes | accuracy can look fine while rare classes are ignored | watch per-class recall; class weights or resampling |
 | Duplicated rows | copies weigh more in the loss | usually harmless; many of them mean a join or append went wrong |
 | Constant features | no information | drop them |
-| Pixels not scaled | networks train better on inputs around 0–1 | divide by the maximum |
+| Pixels not scaled | networks train better on inputs around 0 to 1 | divide by the maximum |
 
 `Tycho.Data.check/3` returns the same report as a map, without Kino: useful in a
 script, or in a test that should fail when the data goes bad.

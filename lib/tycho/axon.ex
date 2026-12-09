@@ -16,39 +16,39 @@ if Code.ensure_loaded?(Axon) do
         )
 
     Options:
-      * `:every` — emit metrics after every N steps (default 10). Never on every step.
-      * `:params` — include the parameters in the epoch events (default `true`; `false`
+      * `:every`: emit metrics after every N steps (default 10). Never on every step.
+      * `:params`: include the parameters in the epoch events (default `true`; `false`
         keeps only the metrics, for widgets that do not need the weights).
-      * `:run` — name of this training run, added to every event; widgets created with
+      * `:run`: name of this training run, added to every event; widgets created with
         the same `run:` only listen to this run.
-      * `:hyperparams` — map or keyword list with this run's configuration (learning rate,
+      * `:hyperparams`: map or keyword list with this run's configuration (learning rate,
         layers...), added to every event; `Tycho.Kino.Compare` shows it in its table
         and tooltips.
-      * `:model` and `:loss` — the model being trained and its loss, needed by
+      * `:model` and `:loss`: the model being trained and its loss, needed by
         `:validation` and `:gradients`. `:loss` is the name of an `Axon.Losses` function
         or a `(y, predicted) -> scalar` function.
-      * `:validation` — `{x, y}` tensors (or a list of `{x, y}` batches). At the end of
+      * `:validation`: `{x, y}` tensors (or a list of `{x, y}` batches). At the end of
         each epoch the model is evaluated on them (inference mode: no dropout) and the
         epoch event gets `"validation_loss"` and one `"validation_<metric>"` per metric.
-      * `:metrics` — validation metrics: names of `Axon.Metrics` functions,
+      * `:metrics`: validation metrics: names of `Axon.Metrics` functions,
         `{name, opts}` (e.g. `{:accuracy, sparse: true}`) or `{"label", fun}` with
         `fun.(y, predicted)`. Default `:auto`: the training metrics that exist in
         `Axon.Metrics`, with default options.
-      * `:gradients` — `{x, y}`: also emit, at the end of each epoch, the loss gradients
+      * `:gradients`: `{x, y}`: also emit, at the end of each epoch, the loss gradients
         on this fixed sample. Use a small one (a few hundred rows): it is computed every
         epoch.
-      * `:timing` — measure where the time goes (default `true`; see below).
-      * `:record` — record every run of the loop to disk (see `Tycho.Runs`): a folder
+      * `:timing`: measure where the time goes (default `true`; see below).
+      * `:record`: record every run of the loop to disk (see `Tycho.Runs`): a folder
         (one file per run, named after `:run` and the time), a `.tycho` file, or
         `[path: ..., note: ..., tags: [...], data: x, params: false]`. The recording
         gets the run's name, hyperparameters and `:model`, and stops with the run.
-      * `:forked_from` — set by `Tycho.Fork` on the loops of its branches:
+      * `:forked_from`: set by `Tycho.Fork` on the loops of its branches:
         `%{run: name, epoch: e}`, carried by the `:start` event.
-      * `:checkpoint` — keep the training's state at the best epoch (`true`: by the
+      * `:checkpoint`: keep the training's state at the best epoch (`true`: by the
         validation loss, or the loss), by another metric (`best: "validation_accuracy"`)
         and/or every few epochs (`every: 10`), as `:checkpoint` events that a recording
         keeps. See `Tycho.Checkpoint`.
-      * `:flight` — the flight recorder for loss spikes: `true`, or
+      * `:flight`: the flight recorder for loss spikes: `true`, or
         `[factor: 4.0, window: 50, keep: 5]`. A step whose loss is `factor` times the
         median of the `window` steps before it is a `:spike` event and a finding; the
         first `keep` keep their batch and the weights before the step. See

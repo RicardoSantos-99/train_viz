@@ -9,11 +9,11 @@ defmodule Tycho.Performance do
 
   The time is split into:
 
-    * **compute** — the training steps themselves;
-    * **data** — between one step and the next: getting the next batch from the data
+    * **compute**: the training steps themselves;
+    * **data**: between one step and the next, getting the next batch from the data
       stream, and any other handler of the loop;
-    * **Tycho** — this library's own step events;
-    * **after each epoch** — copying the weights for the epoch event, the gradients and
+    * **Tycho**: this library's own step events;
+    * **after each epoch**: copying the weights for the epoch event, the gradients and
       the validation, when they are asked for.
 
   `summary/1` looks at the last epoch (or, before the first one ends, at the steps so

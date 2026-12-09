@@ -27,13 +27,13 @@ defmodule Tycho.Slices do
 
   ## Groups given (`:by`)
 
-    * `:class` — by the true class (classification; the default there);
-    * `:target` — by quartile of the target (regression; the default there);
-    * `{:feature, f}` — by quartile of a feature (`f` its index, or its name in
+    * `:class`: by the true class (classification; the default there);
+    * `:target`: by quartile of the target (regression; the default there);
+    * `{:feature, f}`: by quartile of a feature (`f` its index, or its name in
       `:features`), or by value when it has 8 values or fewer;
-    * `{:feature, f, cuts}` — by the ranges between the given cut points;
-    * `{name, labels}` — a group label per row of `x` (a list or a tensor);
-    * `{name, fun}` — `fun.(row)` gives the group of a row (its values, as a list).
+    * `{:feature, f, cuts}`: by the ranges between the given cut points;
+    * `{name, labels}`: a group label per row of `x` (a list or a tensor);
+    * `{name, fun}`: `fun.(row)` gives the group of a row (its values, as a list).
 
   ## Slices found
 

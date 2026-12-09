@@ -28,10 +28,10 @@ defmodule Tycho.Health do
 
   @doc """
   A new state. Options:
-    * `:loss` — name of the loss measurement (default `"loss"`);
-    * `:model` and `:inputs` — a dense-chain model (or topology) and an `{n, features}`
+    * `:loss`: name of the loss measurement (default `"loss"`);
+    * `:model` and `:inputs`: a dense-chain model (or topology) and an `{n, features}`
       tensor of inputs to check dead ReLU neurons on every epoch;
-    * `:group` — how alerts name many layers: `:auto` (default: by block beyond 16
+    * `:group`: how alerts name many layers: `:auto` (default: by block beyond 16
       layers), `false` or a function, as in `Tycho.Blocks.group/3`.
   """
   def new(opts \\ []) do

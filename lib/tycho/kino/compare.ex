@@ -18,12 +18,12 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     and in the tooltip.
 
     Options:
-      * `:metrics` — which metrics to plot, one chart each (default `["loss", "accuracy"]`);
-      * `:smoothing` — exponential moving average factor, from 0 (none) to 0.99 (default
+      * `:metrics`: which metrics to plot, one chart each (default `["loss", "accuracy"]`);
+      * `:smoothing`: exponential moving average factor, from 0 (none) to 0.99 (default
         0.6), as in TensorBoard. The raw curve shows faintly behind the smoothed one;
-      * `:window` — how many points to keep per chart (default 5000);
-      * `:runs` — only these runs (a list of names; default every run);
-      * `:id` — listener id (default `:tycho_compare`).
+      * `:window`: how many points to keep per chart (default 5000);
+      * `:runs`: only these runs (a list of names; default every run);
+      * `:id`: listener id (default `:tycho_compare`).
     """
 
     alias VegaLite, as: Vl
@@ -248,8 +248,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       Enum.join(["**Runs**", "", header, separator | body], "\n")
     end
 
-    defp cell(nil), do: "–"
-    defp cell(""), do: "–"
+    defp cell(nil), do: "-"
+    defp cell(""), do: "-"
     defp cell(v) when is_binary(v), do: String.replace(v, "|", "\\|")
     defp cell(v), do: to_string(v)
 

@@ -103,8 +103,8 @@ train.("batch 2000", 2000, 300)
 
 ## Reading the widgets
 
-**The curves.** Both runs reach a training accuracy of 99–100% and a test accuracy
-around 95–96%. The large batch drives its training loss much lower (about 0.0001
+**The curves.** Both runs reach a training accuracy of 99 to 100% and a test accuracy
+around 95 to 96%. The large batch drives its training loss much lower (about 0.0001
 against 0.005 to 0.03), after twenty times more epochs. The small batch's test loss (dashed)
 climbs again in its last epochs while its training loss keeps falling: it starts to
 memorize.

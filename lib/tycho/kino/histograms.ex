@@ -12,7 +12,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         (`‖W_now − W_previous‖ / ‖W_now‖`, per epoch: divided by the epochs in between
         when the widget skipped some to keep up), which shows how much the layer still
         changes;
-      * **weights over time**: percentile bands (0–100, 7–93, 16–84, 31–69 and the
+      * **weights over time**: percentile bands (0 to 100, 7 to 93, 16 to 84, 31 to 69 and the
         median) epoch by epoch;
       * **gradients** (if training emits them; see `Tycho.Axon.attach/2`, option
         `:gradients`): histogram and norm, with a warning when they vanish;
@@ -25,13 +25,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     #{1024} values), so the widget works the same for 10 weights or 10 million.
 
     Options:
-      * `:inputs` — an `{n, features}` tensor to compute the activations on (up to 500
+      * `:inputs`: an `{n, features}` tensor to compute the activations on (up to 500
         rows);
-      * `:group` — `:auto` (default): beyond 16 layers, one panel per block of layers,
+      * `:group`: `:auto` (default): beyond 16 layers, one panel per block of layers,
         their kernels summarized together (see `Tycho.Blocks`); `false` for one panel
         per layer, or a function from a layer name to its group;
-      * `:run` — only listen to the training attached with this same `run:`;
-      * `:id` — listener id (default `:tycho_histograms`).
+      * `:run`: only listen to the training attached with this same `run:`;
+      * `:id`: listener id (default `:tycho_histograms`).
 
     Without a model (`new(opts)`), it shows only weights and gradients, layers in name order.
     """

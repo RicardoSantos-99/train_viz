@@ -22,10 +22,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     announced by the `:start` event (`epochs` of `Axon.Loop.run/4`) or given in `:total`.
 
     Options:
-      * `:total` — number of epochs or generations, when the events do not say it;
-      * `:run` — only follow (and control) the run with this name; without it, the
+      * `:total`: number of epochs or generations, when the events do not say it;
+      * `:run`: only follow (and control) the run with this name; without it, the
         buttons control the run of the latest event;
-      * `:id` — listener id (default `:tycho_progress`).
+      * `:id`: listener id (default `:tycho_progress`).
     """
 
     use Kino.JS

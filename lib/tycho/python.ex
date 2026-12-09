@@ -79,9 +79,9 @@ defmodule Tycho.Python do
   Starts the process that receives the events of Python runs (`tycho.Run(...,
   pid=...)`), and returns its pid. Options:
 
-    * `:id` — a second `listen/1` with the same id (default `:tycho_python`)
+    * `:id`: a second `listen/1` with the same id (default `:tycho_python`)
       replaces the first (a cell evaluated again);
-    * `:path` — add `priv/python` to Python's `sys.path` (default `true`, when Pythonx
+    * `:path`: add `priv/python` to Python's `sys.path` (default `true`, when Pythonx
       is loaded).
   """
   def listen(opts \\ []) do

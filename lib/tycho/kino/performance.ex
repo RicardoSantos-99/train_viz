@@ -11,9 +11,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Needs the timing of `Tycho.Axon.attach/2` (on by default).
 
     Options:
-      * `:batch_size` — to show samples per second;
-      * `:run` — only watch the run with this name;
-      * `:id` — listener id (default `:tycho_performance`).
+      * `:batch_size`: to show samples per second;
+      * `:run`: only watch the run with this name;
+      * `:id`: listener id (default `:tycho_performance`).
     """
 
     use Kino.JS

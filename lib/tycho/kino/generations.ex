@@ -20,10 +20,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * at the top, how many generations the record has not improved (stagnation).
 
     Options:
-      * `:title` — panel title (default "Evolution");
-      * `:range` — a fixed `{min, max}` for the fitness axis (default: automatic);
-      * `:run` — only listen to the run with this name;
-      * `:id` — listener id (default `:tycho_generations`).
+      * `:title`: panel title (default "Evolution");
+      * `:range`: a fixed `{min, max}` for the fitness axis (default: automatic);
+      * `:run`: only listen to the run with this name;
+      * `:id`: listener id (default `:tycho_generations`).
     """
 
     use Kino.JS

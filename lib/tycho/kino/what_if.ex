@@ -39,12 +39,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     place of a fork, too.
 
     Options:
-      * `:changes` — the changes offered (keyword lists or maps); experiments asked from
+      * `:changes`: the changes offered (keyword lists or maps); experiments asked from
         code (`Tycho.WhatIf.ask/3`) are shown too;
-      * `:model`, `:examples` (`{x, y}`), `:classes` — for the examples that changed;
-      * `:metric` — the metric compared (default the validation loss, or the loss);
-      * `:epochs`, `:seeds` — the horizon and the pairs picked first (default 2 and 3);
-      * `:link` — see `Tycho.Selection`.
+      * `:model`, `:examples` (`{x, y}`), `:classes`: for the examples that changed;
+      * `:metric`: the metric compared (default the validation loss, or the loss);
+      * `:epochs`, `:seeds`: the horizon and the pairs picked first (default 2 and 3);
+      * `:link`: see `Tycho.Selection`.
     """
 
     use Kino.JS

@@ -28,27 +28,27 @@ defmodule Tycho.Race do
 
   Built in, each with its known minima and a classic starting point:
 
-    * `:rosenbrock` — a long, narrow, curved valley; the minimum is at its end, (1, 1);
-    * `:himmelblau` — four minima of the same depth;
-    * `:rastrigin` — a bowl covered in local minima; the global one is at (0, 0);
-    * `:beale` — flat plateaus and steep walls; the minimum is at (3, 0.5);
-    * `:saddle` — `x² + y⁴/4 − y²/2`: a saddle at the origin between two minima at
+    * `:rosenbrock`: a long, narrow, curved valley; the minimum is at its end, (1, 1);
+    * `:himmelblau`: four minima of the same depth;
+    * `:rastrigin`: a bowl covered in local minima; the global one is at (0, 0);
+    * `:beale`: flat plateaus and steep walls; the minimum is at (3, 0.5);
+    * `:saddle`: `x² + y⁴/4 − y²/2`: a saddle at the origin between two minima at
       (0, ±1). Starting near the saddle, a plain gradient barely moves at first.
 
   Or your own, with `function/2`.
 
   ## Optimizers
 
-  A list of `{name, learning_rate}` with a known name — `:sgd`, `:momentum` (SGD with
+  A list of `{name, learning_rate}` with a known name: `:sgd`, `:momentum` (SGD with
   momentum 0.9), `:nesterov`, `:adagrad`, `:rmsprop`, `:adam`, `:adamw`, `:adabelief`,
-  `:yogi`, `:radam`, `:lamb` — or of `{name, {fun, opts}}` with any Polaris optimizer:
+  `:yogi`, `:radam`, `:lamb`; or of `{name, {fun, opts}}` with any Polaris optimizer:
   `{"adam β1 0.5", {&Polaris.Optimizers.adam/1, learning_rate: 0.05, b1: 0.5}}`.
 
   ## Options
 
-    * `:start` — `{x, y}` (default: the function's);
-    * `:steps` — how many steps (default 500);
-    * `:tolerance` — a run has reached a minimum when it is within this fraction of the
+    * `:start`: `{x, y}` (default: the function's);
+    * `:steps`: how many steps (default 500);
+    * `:tolerance`: a run has reached a minimum when it is within this fraction of the
       map's diagonal from it (default 0.01).
 
   ## Result
@@ -57,12 +57,12 @@ defmodule Tycho.Race do
   `%{name, learning_rate, points, status, at, kind, final}`: `points` is
   `[[x, y, f(x, y)], ...]` from the start, and `status` is
 
-    * `:reached` — within the tolerance of a minimum, first at step `at`;
-    * `:stuck` — settled from step `at` on away from any minimum; `kind` says
+    * `:reached`: within the tolerance of a minimum, first at step `at`;
+    * `:stuck`: settled from step `at` on away from any minimum; `kind` says
       `:local_minimum` or `:saddle` (from the curvature there);
-    * `:diverged` — the value stopped being finite or the point flew far off the map, at
+    * `:diverged`: the value stopped being finite or the point flew far off the map, at
       step `at` (the points stop before it);
-    * `:moving` — none of these by the last step.
+    * `:moving`: none of these by the last step.
   """
 
   defmodule Function do

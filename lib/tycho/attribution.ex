@@ -22,12 +22,12 @@ defmodule Tycho.Attribution do
 
   Methods:
 
-    * `:gradient` — `∂f/∂x`, the saliency map (Simonyan et al., 2014): how much the class
+    * `:gradient`: `∂f/∂x`, the saliency map (Simonyan et al., 2014): how much the class
       score would change if one input moved a little. Cheap, noisy, and blind to inputs
       that matter but sit where the network is flat.
-    * `:gradient_x_input` — the gradient times the input: the first-order share of each
+    * `:gradient_x_input`: the gradient times the input: the first-order share of each
       input in the score, relative to an input of zero.
-    * `:integrated` (default) — integrated gradients (Sundararajan et al., 2017): the
+    * `:integrated` (default): integrated gradients (Sundararajan et al., 2017): the
       gradient averaged along the straight path from a baseline to the example, times
       the difference. The attributions add up to `f(x) − f(baseline)` (*completeness*),
       which `result.check` reports, so they can be read as a split of the change in the
@@ -43,11 +43,11 @@ defmodule Tycho.Attribution do
 
   ## Options of the explainer's function
 
-    * `:class` — the class to explain (default: the predicted one); for a single output,
+    * `:class`: the class to explain (default: the predicted one); for a single output,
       0 or 1;
-    * `:method` — as above;
-    * `:baseline` — `:zeros` (default), a number, or a tensor of the example's shape;
-    * `:steps` — points along the path for `:integrated` (default 32).
+    * `:method`: as above;
+    * `:baseline`: `:zeros` (default), a number, or a tensor of the example's shape;
+    * `:steps`: points along the path for `:integrated` (default 32).
 
   ## Result
 

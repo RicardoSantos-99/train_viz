@@ -27,18 +27,18 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     their labels come with the events; there are no inputs to show.
 
     Options:
-      * `:samples` — how many rows of `x` are followed (default 1000), evenly spaced;
-      * `:classes` — names for the classes, by index;
-      * `:features` — names for the input columns (shown for the selected
+      * `:samples`: how many rows of `x` are followed (default 1000), evenly spaced;
+      * `:classes`: names for the classes, by index;
+      * `:features`: names for the input columns (shown for the selected
         example);
-      * `:image` — draw the examples as pictures: guessed when `x` is `{n, h, w}` or
+      * `:image`: draw the examples as pictures: guessed when `x` is `{n, h, w}` or
         `{n, h, w, c}` (or channels first), `{h, w}` for flat rows, `false` for none (see
         `Tycho.Image`);
-      * `:confident`, `:easy` — see `Tycho.Examples.analyze/4`;
-      * `:link` — see `Tycho.Selection`: clicking an example picks it in the other
+      * `:confident`, `:easy`: see `Tycho.Examples.analyze/4`;
+      * `:link`: see `Tycho.Selection`: clicking an example picks it in the other
         widgets on the same data, and an example picked in them opens here;
-      * `:run` — only follow this run;
-      * `:id` — listener id (default `:tycho_examples`).
+      * `:run`: only follow this run;
+      * `:id`: listener id (default `:tycho_examples`).
     """
 
     use Kino.JS

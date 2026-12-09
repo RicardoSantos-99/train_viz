@@ -26,20 +26,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     when several runs train in the same notebook.
 
     Options:
-      * `:samples` — how many rows of `x` are projected (default 500), taken evenly
+      * `:samples`: how many rows of `x` are projected (default 500), taken evenly
         spaced so sorted data still has every class;
-      * `:layers` — the layer names to offer (default: every hidden layer, the input and
+      * `:layers`: the layer names to offer (default: every hidden layer, the input and
         the output when it has more than one unit; see `Tycho.Embeddings.layers/2`);
-      * `:projections` — `[:pca]` (default), or with `:tsne` and/or `:umap` as well
+      * `:projections`: `[:pca]` (default), or with `:tsne` and/or `:umap` as well
         (2D only);
-      * `:classes` — names for the classes, by index;
-      * `:image` — show the hovered example as a picture: guessed when `x` is images,
+      * `:classes`: names for the classes, by index;
+      * `:image`: show the hovered example as a picture: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `Tycho.Image`);
-      * `:link` — see `Tycho.Selection`: clicking a point (in 2D) picks its example in
+      * `:link`: see `Tycho.Selection`: clicking a point (in 2D) picks its example in
         the other widgets on the same data, and an example picked in them is circled
         here;
-      * `:run` — only follow this run;
-      * `:id` — listener id (default `:tycho_embeddings`).
+      * `:run`: only follow this run;
+      * `:id`: listener id (default `:tycho_embeddings`).
     """
 
     use Kino.JS

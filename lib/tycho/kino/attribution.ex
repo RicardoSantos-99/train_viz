@@ -28,23 +28,23 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     A new run (`:start` event) starts over.
 
     Options:
-      * `:examples` — how many rows of `x` can be picked (default 12, evenly spaced);
-      * `:y` — their targets (one-hot or class indices), to show the true class;
-      * `:classes` — names for the classes, by index;
-      * `:features` — names for the inputs, when they are not images;
-      * `:image` — how to draw an example (see `Tycho.Image`; guessed by default,
+      * `:examples`: how many rows of `x` can be picked (default 12, evenly spaced);
+      * `:y`: their targets (one-hot or class indices), to show the true class;
+      * `:classes`: names for the classes, by index;
+      * `:features`: names for the inputs, when they are not images;
+      * `:image`: how to draw an example (see `Tycho.Image`; guessed by default,
         `false` for bars);
-      * `:baseline` — `:zeros` (default), a number, or a tensor of one example's shape;
-      * `:steps` — points along the path for integrated gradients (default 32);
-      * `:output` — `:logits` (default) or `:probabilities`, see
+      * `:baseline`: `:zeros` (default), a number, or a tensor of one example's shape;
+      * `:steps`: points along the path for integrated gradients (default 32);
+      * `:output`: `:logits` (default) or `:probabilities`, see
         `Tycho.Attribution.explainer/2`;
-      * `:link` — see `Tycho.Selection`: an example picked in another widget on the
+      * `:link`: see `Tycho.Selection`: an example picked in another widget on the
         same data (Embeddings, Confusion, Examples) is explained here, added to the
         examples if it was not one of them;
-      * `:keep` — how many epochs are kept for the slider (default: as many as fit in
+      * `:keep`: how many epochs are kept for the slider (default: as many as fit in
         about 4 million weights);
-      * `:run` — only follow this run;
-      * `:id` — listener id (default `:tycho_attribution`).
+      * `:run`: only follow this run;
+      * `:id`: listener id (default `:tycho_attribution`).
     """
 
     use Kino.JS

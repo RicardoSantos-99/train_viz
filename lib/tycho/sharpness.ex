@@ -33,12 +33,12 @@ defmodule Tycho.Sharpness do
 
     * `:model`, `:data` (`{x, y}`) and `:loss`, or `:evaluate`, as in
       `Tycho.Landscape.compute/2`; `:samples` rows of the data (default 512);
-    * `:radii` — default #{inspect([0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0])};
-    * `:directions` — how many random directions (default 24);
-    * `:rise` — the rise in loss that defines `reach` (default 0.1);
-    * `:seed` — for the directions (default 0), the same for every run so their
+    * `:radii`: default #{inspect([0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.75, 1.0])};
+    * `:directions`: how many random directions (default 24);
+    * `:rise`: the rise in loss that defines `reach` (default 0.1);
+    * `:seed`: for the directions (default 0), the same for every run so their
       profiles compare;
-    * `:on_progress` — `fn done, total -> ... end`, after each direction.
+    * `:on_progress`: `fn done, total -> ... end`, after each direction.
 
   ## Result
 

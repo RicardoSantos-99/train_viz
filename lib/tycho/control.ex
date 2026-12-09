@@ -24,10 +24,10 @@ defmodule Tycho.Control do
   Besides pausing and stopping, `change/2` asks a running training to change something
   (`Tycho.Axon.attach/2` applies them between two steps):
 
-    * `{:learning_rate, x}` — the learning rate becomes `x`; `{:learning_rate_by, f}`
+    * `{:learning_rate, x}`: the learning rate becomes `x`; `{:learning_rate_by, f}`
       multiplies it by `f`. For an optimizer of `Polaris.Optimizers` built with a
       constant learning rate (not a schedule);
-    * `:checkpoint` — keep the training's state now (see `Tycho.Checkpoint`);
+    * `:checkpoint`: keep the training's state now (see `Tycho.Checkpoint`);
       `{:checkpoint, reason}` with the reason it is listed under (an atom or a string).
 
   (A training in Python also takes the experiments that `Tycho.WhatIf.ask/3` sends

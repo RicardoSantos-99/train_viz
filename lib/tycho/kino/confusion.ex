@@ -19,17 +19,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `y` can be the class index (`{n}` or `{n, 1}`) or one-hot (`{n, classes}`).
 
     Options:
-      * `:classes` — class names;
-      * `:features` — input names, for the example list (only the first 12
+      * `:classes`: class names;
+      * `:features`: input names, for the example list (only the first 12
         inputs are shown);
-      * `:image` — show the examples of a cell as pictures: guessed when `x` is images,
+      * `:image`: show the examples of a cell as pictures: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `Tycho.Image`);
-      * `:samples` — how many rows of `x` to use (default 2000, evenly
+      * `:samples`: how many rows of `x` to use (default 2000, evenly
         spaced, so data sorted by class keeps every class);
-      * `:link` — see `Tycho.Selection`: clicking an example picks it in the other
+      * `:link`: see `Tycho.Selection`: clicking an example picks it in the other
         widgets on the same data, and an example picked in them is highlighted here;
-      * `:run` — only listen to the training attached with this same `run:`;
-      * `:id` — listener id (default `:tycho_confusion`).
+      * `:run`: only listen to the training attached with this same `run:`;
+      * `:id`: listener id (default `:tycho_confusion`).
     """
 
     use Kino.JS

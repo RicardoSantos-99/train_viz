@@ -28,12 +28,12 @@ defmodule Tycho.Runs do
   a wildcard or a list of them. Most recent first.
 
   Filters (all optional, combined):
-    * `:status` — one status or a list (see `Tycho.Run`);
-    * `:tag` — runs with this tag (or all of these tags, given a list);
-    * `:name` — runs whose name contains this string, or matches this regex;
-    * `:hyperparams` — runs whose hyperparameters have these values
+    * `:status`: one status or a list (see `Tycho.Run`);
+    * `:tag`: runs with this tag (or all of these tags, given a list);
+    * `:name`: runs whose name contains this string, or matches this regex;
+    * `:hyperparams`: runs whose hyperparameters have these values
       (`hyperparams: [optimizer: :adam]`; compared as text, so `0.01` and `"0.01"` match);
-    * `:where` — any function of a `Tycho.Run` returning a boolean.
+    * `:where`: any function of a `Tycho.Run` returning a boolean.
   """
   def list(paths, filters \\ []) do
     Tycho.Args.options!(

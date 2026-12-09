@@ -186,9 +186,9 @@ train.(Nx.take(x, keep), Nx.take(y, keep), "suspects removed")
 Compare the dashed validation curves (clean data) in the Compare widget. The validation **loss** improves
 clearly, from about 0.13 to between 0.07 and 0.09 in our runs: without the wrong labels
 pulling against it, the network is more confident where it is right. The validation
-**accuracy** barely moves, both around 98–99%: this network is small, it hardly
+**accuracy** barely moves, both around 98 to 99%: this network is small, it hardly
 memorized the wrong labels (its training accuracy on the noisy labels stays around
-90–95%), and that is exactly why
+90 to 95%), and that is exactly why
 their margin stayed negative and AUM could find them.
 
 A bigger network trained for longer memorizes wrong labels (Zhang et al., 2017), and

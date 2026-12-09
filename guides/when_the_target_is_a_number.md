@@ -14,7 +14,7 @@ Tycho.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: names)
 ```
 
 * its distribution in train and test, side by side, with their statistics and the
-  largest gap between them (Kolmogorov–Smirnov): a split by time or place often shows
+  largest gap between them (Kolmogorov-Smirnov): a split by time or place often shows
   here;
 * values far from the others (more than 3.5 robust standard deviations from the median,
   measured with the median absolute deviation, which the extreme values themselves do

@@ -32,8 +32,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Clicking a seed (a dot, a bar) picks it out in every chart.
 
     Options:
-      * `:seeds` — only follow the comparison with this `:id`;
-      * `:id` — listener id (default `:tycho_seeds`).
+      * `:seeds`: only follow the comparison with this `:id`;
+      * `:id`: listener id (default `:tycho_seeds`).
     """
 
     use Kino.JS

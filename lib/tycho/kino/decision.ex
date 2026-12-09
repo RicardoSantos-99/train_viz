@@ -21,14 +21,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `y` can be the class index (`{n}` or `{n, 1}`) or one-hot (`{n, classes}`).
 
     Options:
-      * `:features` — input names (axis labels);
-      * `:classes` — class names (default "0"/"1" in the binary case);
-      * `:axes` — `{i, j}`, the inputs on the horizontal and vertical axes (default `{0, 1}`);
-      * `:resolution` — grid pixels per side (default 100, from 20 to 200);
-      * `:samples` — how many rows of `x` to draw (default 1500, evenly
+      * `:features`: input names (axis labels);
+      * `:classes`: class names (default "0"/"1" in the binary case);
+      * `:axes`: `{i, j}`, the inputs on the horizontal and vertical axes (default `{0, 1}`);
+      * `:resolution`: grid pixels per side (default 100, from 20 to 200);
+      * `:samples`: how many rows of `x` to draw (default 1500, evenly
         spaced);
-      * `:run` — only listen to the training attached with this same `run:`;
-      * `:id` — listener id (default `:tycho_decision`).
+      * `:run`: only listen to the training attached with this same `run:`;
+      * `:id`: listener id (default `:tycho_decision`).
     """
 
     use Kino.JS

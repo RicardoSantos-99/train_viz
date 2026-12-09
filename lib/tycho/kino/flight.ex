@@ -25,13 +25,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `:loss`, and without Axon.
 
     Options:
-      * `:model`, `:loss` — to take the spikes of an Axon training apart (without them,
+      * `:model`, `:loss`: to take the spikes of an Axon training apart (without them,
         the widget shows the spikes only);
-      * `:classes` — class names, for targets that are classes;
-      * `:run` — only this run's spikes;
-      * `:recording` — the spikes of a recording (a `.tycho` file) instead of a live
+      * `:classes`: class names, for targets that are classes;
+      * `:run`: only this run's spikes;
+      * `:recording`: the spikes of a recording (a `.tycho` file) instead of a live
         training;
-      * `:id` — the listener's id (default `:tycho_flight`).
+      * `:id`: the listener's id (default `:tycho_flight`).
     """
 
     use Kino.JS

@@ -30,17 +30,17 @@ defmodule Tycho.Examples do
 
   Each example gets the first that applies:
 
-    * `:mislabeled` — probably mislabeled: a negative AUM, and at the end the model
+    * `:mislabeled`: probably mislabeled: a negative AUM, and at the end the model
       either predicts another class with confidence (at least `:confident`, default 0.5:
       a majority; with two classes every wrong prediction is) or got it right only by
       memorizing it after a long time wrong. On spirals with 10% of the labels flipped,
       eight or nine in ten of the examples it flags were flipped;
-    * `:never_learned` — never right in any epoch;
-    * `:forgotten` — right at some epoch, wrong at the end;
-    * `:unstable` — right at the end, but forgotten at least once on the way;
-    * `:easy` — right from the first epochs (the first `:easy` fraction, default 0.1)
+    * `:never_learned`: never right in any epoch;
+    * `:forgotten`: right at some epoch, wrong at the end;
+    * `:unstable`: right at the end, but forgotten at least once on the way;
+    * `:easy`: right from the first epochs (the first `:easy` fraction, default 0.1)
       and never forgotten: candidates for pruning the dataset;
-    * `:learned` — the rest.
+    * `:learned`: the rest.
 
   Classification only: `y` holds one-hot rows or class indices, as in
   `Tycho.Embeddings.labels/1`.

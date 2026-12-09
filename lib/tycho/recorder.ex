@@ -60,19 +60,19 @@ defmodule Tycho.Recorder do
   Starts recording to `path` (creating its directory). Returns the recorder pid.
 
   Options:
-    * `:run` — only record events of this run;
-    * `:params` — keep the parameters and gradients of epoch events (default `true`;
+    * `:run`: only record events of this run;
+    * `:params`: keep the parameters and gradients of epoch events (default `true`;
       `false` keeps only the metrics and makes the file much smaller);
-    * `:model` — an Axon model or a topology, saved in the header so widgets can be
+    * `:model`: an Axon model or a topology, saved in the header so widgets can be
       built from the recording alone (see `info/1`);
-    * `:until` — `:done` (default) stops by itself when the run ends (the `:done`
+    * `:until`: `:done` (default) stops by itself when the run ends (the `:done`
       event of `Tycho.Axon.attach/2`); `:stop` waits for `stop/1`;
-    * `:id` — listener id (default: one per path);
-    * `:hyperparams`, `:note`, `:tags` — describe the run (the hyperparameters given to
+    * `:id`: listener id (default: one per path);
+    * `:hyperparams`, `:note`, `:tags`: describe the run (the hyperparameters given to
       `Tycho.Axon.attach/2` are taken from its events as well);
-    * `:data` — the training data (`x` or `{x, y}`): its shapes and a fingerprint are
+    * `:data`: the training data (`x` or `{x, y}`): its shapes and a fingerprint are
       saved, to tell later which runs used the same data;
-    * `:git` — save the commit of the current folder's git repository and whether it
+    * `:git`: save the commit of the current folder's git repository and whether it
       had uncommitted changes (default `true`; nothing is saved outside a repository).
 
   When the recorder stops, it writes a summary of each run (status, metrics by epoch,
@@ -102,12 +102,12 @@ defmodule Tycho.Recorder do
   (`"runs/*.tycho"`) or a list of them, one after the other.
 
   Options:
-    * `:speed` — `:instant` (default) emits everything at once; a number reproduces
+    * `:speed`: `:instant` (default) emits everything at once; a number reproduces
       the original pace that many times faster (`1` is real time);
-    * `:max_gap` — longest pause between two events in milliseconds when replaying
+    * `:max_gap`: longest pause between two events in milliseconds when replaying
       with `:speed` (default 1000), so a slow evaluation does not freeze the replay;
-    * `:only` — only replay the run with this name;
-    * `:as` — replay under another run name (e.g. `"adam (yesterday)"`).
+    * `:only`: only replay the run with this name;
+    * `:as`: replay under another run name (e.g. `"adam (yesterday)"`).
 
   Returns the number of events emitted.
   """

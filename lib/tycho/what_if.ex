@@ -69,12 +69,12 @@ defmodule Tycho.WhatIf do
 
   ## Functions
 
-    * `ask/3` — starts an experiment; `experiments/1` lists them; `continue/2` goes on
+    * `ask/3`: starts an experiment; `experiments/1` lists them; `continue/2` goes on
       with its change;
-    * `result/3` — what an experiment shows so far (live while it trains), and
+    * `result/3`: what an experiment shows so far (live while it trains), and
       `await/3` waits for its end and returns the same;
-    * `examples/6` — the examples it changed, from the final weights of its branches;
-    * `follow/1` and `recorded/2` — experiments run elsewhere, followed from their
+    * `examples/6`: the examples it changed, from the final weights of its branches;
+    * `follow/1` and `recorded/2`: experiments run elsewhere, followed from their
       events or read from a recording.
 
   When an experiment ends, its verdict goes to `Tycho.Diagnosis` as a finding of
@@ -88,11 +88,11 @@ defmodule Tycho.WhatIf do
   `follow/1` that branches itself: in Python, a run given `train=` and `state=` in
   `run.start()`. Options:
 
-    * `:at` — the epoch whose end the branches start from (default: the end of the
+    * `:at`: the epoch whose end the branches start from (default: the end of the
       current epoch);
-    * `:from` — a branch to start from instead of the base (a fork only);
-    * `:epochs` — how many epochs each branch trains (default 2);
-    * `:seeds` — how many pairs, or a list of seeds (default 3; at least 2, and 3 or
+    * `:from`: a branch to start from instead of the base (a fork only);
+    * `:epochs`: how many epochs each branch trains (default 2);
+    * `:seeds`: how many pairs, or a list of seeds (default 3; at least 2, and 3 or
       more for a verdict; 5 tell smaller effects, with a narrower interval).
 
   Returns the experiment: `%{id, label, change, at, epochs, seeds, treatment, placebo,
@@ -365,20 +365,20 @@ defmodule Tycho.WhatIf do
   The result of an experiment from its branches (as `Tycho.Fork.branches/1` gives
   them). A map with:
 
-    * `:status` — `:waiting`, `:running`, `:done` or `:missed`;
+    * `:status`: `:waiting`, `:running`, `:done` or `:missed`;
     * `:metric`, `:epoch` (the epoch the branches started after), `:reached` (the epoch
       compared: the last one the pairs reached; while they train, the last one that
       the most pairs have reached);
-    * `:curve` — one entry per epoch: the placebo's `min`, `max` and `mean`, the
+    * `:curve`: one entry per epoch: the placebo's `min`, `max` and `mean`, the
       treatment's, and the base's value;
-    * `:diff` — the mean, over the pairs, of treatment minus placebo at `:reached`, in
+    * `:diff`: the mean, over the pairs, of treatment minus placebo at `:reached`, in
       the metric's units, with `:interval` its 95% interval, `:wins` the pairs where
       the treatment did better, `:n` the pairs;
-    * `:spread` — how far apart the placebo branches end (max − min), and `:sd`;
-    * `:verdict` — `:helped`, `:hurt`, `:unclear` (the interval holds 0, or fewer than 3
+    * `:spread`: how far apart the placebo branches end (max − min), and `:sd`;
+    * `:verdict`: `:helped`, `:hurt`, `:unclear` (the interval holds 0, or fewer than 3
       pairs) or `:pending` (not ended, or missed);
-    * `:text` — all that in a few sentences, and `:warnings`;
-    * `:finding` — the same as a finding of `Tycho.Diagnosis` (nil while pending).
+    * `:text`: all that in a few sentences, and `:warnings`;
+    * `:finding`: the same as a finding of `Tycho.Diagnosis` (nil while pending).
   """
   def analyze(experiment, branches, opts \\ []) do
     e = experiment
@@ -720,7 +720,7 @@ defmodule Tycho.WhatIf do
 
   defp signed(v) when is_number(v) and v > 0, do: "+" <> num(v)
   defp signed(v) when is_number(v), do: num(v)
-  defp signed(_), do: "–"
+  defp signed(_), do: "-"
 
   @doc false
   # Three significant digits, without trailing zeros.
@@ -740,7 +740,7 @@ defmodule Tycho.WhatIf do
     end
   end
 
-  def num(_), do: "–"
+  def num(_), do: "-"
 
   defp trim(s) do
     if String.contains?(s, "."),

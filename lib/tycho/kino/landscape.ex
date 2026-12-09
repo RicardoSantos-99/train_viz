@@ -25,9 +25,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Options: those of `Tycho.Landscape.compute/2` (`:loss` is required; `:samples`
     defaults to 256 here, since every point of the grid is a forward pass over them),
     plus:
-      * `:runs` — only these run names (default: every run);
-      * `:run` — only this run;
-      * `:id` — listener id (default `:tycho_landscape`).
+      * `:runs`: only these run names (default: every run);
+      * `:run`: only this run;
+      * `:id`: listener id (default `:tycho_landscape`).
 
     On the CPU without EXLA, the default 31 × 31 grid takes one or two seconds for a
     small dense network (2 → 8 → 1) and about ten for two hidden layers of 32; other

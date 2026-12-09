@@ -35,14 +35,14 @@ defmodule Tycho.Regression do
 
   Of `track/4` and `Tycho.Kino.Regression.new/4`:
 
-    * `:samples` — how many rows of `x` are followed (default 1000), evenly spaced;
-    * `:output` — which column of the model's output (and of `y`) is the target, when
+    * `:samples`: how many rows of `x` are followed (default 1000), evenly spaced;
+    * `:output`: which column of the model's output (and of `y`) is the target, when
       there are several (default 0);
-    * `:inverse` — a function applied to the predictions and the targets before
+    * `:inverse`: a function applied to the predictions and the targets before
       anything is measured, to undo a transformation of the target
       (`&Nx.exp/1` for a log, `&Nx.add(Nx.multiply(&1, sd), mean)` for a standardized
       target): the residuals are then in the target's own units;
-    * `:run` — only follow this run; `:id` — the listener id.
+    * `:run`: only follow this run; `:id`: the listener id.
   """
 
   defmodule Tracker do

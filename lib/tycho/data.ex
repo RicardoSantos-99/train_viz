@@ -23,10 +23,10 @@ defmodule Tycho.Data do
       between train and test;
     * **outliers**: the rows furthest from the others (for tables, the largest |z| of
       their values; for images, the distance to the mean image of their class);
-    * **images**: the mean image per class, and pixels outside 0–1;
+    * **images**: the mean image per class, and pixels outside 0 to 1;
     * **a numeric target** (regression: `y` holds numbers that are not a few class
       indices, or `task: :regression`): its distribution in train and test (statistics,
-      histogram, the largest gap between the two: Kolmogorov–Smirnov), values far from
+      histogram, the largest gap between the two: Kolmogorov-Smirnov), values far from
       the others (robust z above 3.5, from the median and the median absolute
       deviation), many rows at exactly the largest (or smallest) value (a capped
       target), a long tail, and each feature's correlation with it (Pearson and
@@ -36,15 +36,15 @@ defmodule Tycho.Data do
 
   ## Options
 
-    * `:test` — `{x_test, y_test}` or `x_test`, for the leakage, drift and test balance;
-    * `:features` — names for the features of tabular data;
-    * `:classes` — names for the classes;
-    * `:task` — `:classification` or `:regression`, when the guess from `y` is wrong (a
+    * `:test`: `{x_test, y_test}` or `x_test`, for the leakage, drift and test balance;
+    * `:features`: names for the features of tabular data;
+    * `:classes`: names for the classes;
+    * `:task`: `:classification` or `:regression`, when the guess from `y` is wrong (a
       target with few integer values, such as a rating from 1 to 5, looks like
       classes);
-    * `:image` — the layout of images (see `Tycho.Image`), `false` for tables;
+    * `:image`: the layout of images (see `Tycho.Image`), `false` for tables;
       guessed from the shape by default;
-    * `:samples` — how many rows the statistics, histograms, outliers and mean images
+    * `:samples`: how many rows the statistics, histograms, outliers and mean images
       are computed on (evenly spaced through `x`), or `:all`. By default, as many as
       hold a million values (1275 MNIST digits), at least 500. Class counts, NaN,
       duplicates and leakage always cover every row.
@@ -306,7 +306,7 @@ defmodule Tycho.Data do
     |> Tuple.to_list()
   end
 
-  # The largest gap between the two empirical distributions (Kolmogorov–Smirnov),
+  # The largest gap between the two empirical distributions (Kolmogorov-Smirnov),
   # measured at each distinct value once both sides have passed all its copies: in the
   # middle of a run of equal values (a cap, an integer target) the gap means nothing.
   defp ks(a, b) do
@@ -1077,7 +1077,7 @@ defmodule Tycho.Data do
         "info",
         "Pixels not scaled",
         "Pixel values go from #{fmt(min)} to #{fmt(max)}.",
-        "Networks usually train better on inputs around 0–1: divide by #{fmt(max)}."
+        "Networks usually train better on inputs around 0 to 1: divide by #{fmt(max)}."
       )
     ]
   end
@@ -1157,7 +1157,7 @@ defmodule Tycho.Data do
         "target_shift",
         "warning",
         "The target differs between train and test",
-        "Mean #{fmt(t.mean)} in train, #{fmt(u.mean)} in test; the largest gap between their distributions is #{round(ks * 100)}% of the rows (Kolmogorov–Smirnov).",
+        "Mean #{fmt(t.mean)} in train, #{fmt(u.mean)} in test; the largest gap between their distributions is #{round(ks * 100)}% of the rows (Kolmogorov-Smirnov).",
         "The test set does not measure what the model was trained on: check how it was split (by time, by place?)."
       )
     ]

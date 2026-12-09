@@ -49,13 +49,13 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     ## Functions
 
-      * `start/1` — the fork process, listening to the base run;
-      * `fork/3` — branch now (at the end of the current epoch) or `at:` an epoch;
+      * `start/1`: the fork process, listening to the base run;
+      * `fork/3`: branch now (at the end of the current epoch) or `at:` an epoch;
         `from:` a branch instead of the base;
-      * `branches/1` — `[%{name, parent, variant, epoch, status, metrics}]`, with the
+      * `branches/1`: `[%{name, parent, variant, epoch, status, metrics}]`, with the
         base first;
       * `stop/2` a branch, `keep/2` one and stop the others;
-      * `await/2` — waits for the branches to end and returns their final model states;
+      * `await/2`: waits for the branches to end and returns their final model states;
       * `close/1`.
 
     `Tycho.Kino.Fork` draws the branches and has the buttons. Starting another fork
@@ -63,12 +63,12 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     ## Options of `start/1`
 
-      * `:run` — the base run (required);
-      * `:build` — `fn variant -> loop end`, the loop not yet attached (required);
-      * `:data` — the training data, or `fn variant -> data end` (required);
-      * `:attach` — options for `Tycho.Axon.attach/2` of every branch;
-      * `:epochs` — how many epochs a branch trains (default: up to the base's last);
-      * `:keep` — `[best: n, by: metric, after: k]`: `k` epochs after a fork, keep the
+      * `:run`: the base run (required);
+      * `:build`: `fn variant -> loop end`, the loop not yet attached (required);
+      * `:data`: the training data, or `fn variant -> data end` (required);
+      * `:attach`: options for `Tycho.Axon.attach/2` of every branch;
+      * `:epochs`: how many epochs a branch trains (default: up to the base's last);
+      * `:keep`: `[best: n, by: metric, after: k]`: `k` epochs after a fork, keep the
         `n` best of its group (the branches and the one they forked from) by `metric`
         (default the validation loss, or the loss), and stop the others.
     """

@@ -22,11 +22,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     (the default of `Tycho.Axon.attach/2`); a new run (`:start` event) starts over.
 
     Options: `:samples`, `:output`, `:inverse` (see `Tycho.Regression`), and:
-      * `:features` — names for the input columns;
-      * `:target` — a name for the target (default `"target"`);
-      * `:link` — see `Tycho.Selection`: an example clicked here is picked in the
+      * `:features`: names for the input columns;
+      * `:target`: a name for the target (default `"target"`);
+      * `:link`: see `Tycho.Selection`: an example clicked here is picked in the
         other widgets on the same data, and one picked there is picked here;
-      * `:run` — only follow this run; `:id` — listener id (default
+      * `:run`: only follow this run; `:id`: listener id (default
         `:tycho_regression`).
     """
 

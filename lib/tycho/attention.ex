@@ -25,8 +25,8 @@ defmodule Tycho.Attention do
     * one tensor: `{layers, heads, q, k}`, `{heads, q, k}` or `{q, k}`; with `batch: true`
       a rank-4 tensor is `{batch, heads, q, k}` (one layer).
 
-  Options: `:example` — the row to take when there is a batch axis (default 0);
-  `:batch` — see above; `:length` — keep only the first `length` queries and keys (the
+  Options: `:example`: the row to take when there is a batch axis (default 0);
+  `:batch`: see above; `:length`: keep only the first `length` queries and keys (the
   real tokens, without the padding).
   """
 

@@ -17,11 +17,11 @@ defmodule Tycho.Genetic do
 
   It emits three events, so every widget works unchanged:
 
-    * `type: :generation` — the fitness of every individual and the population's
+    * `type: :generation`: the fitness of every individual and the population's
       diversity, for `Tycho.Kino.Generations`;
-    * `type: :step` (with `step` = generation) — `"best"`, `"mean"` and `"worst"`, for
+    * `type: :step` (with `step` = generation): `"best"`, `"mean"` and `"worst"`, for
       `Tycho.Kino.Curves` and `Tycho.Kino.Compare`;
-    * `type: :epoch` (with `epoch` = generation) — the weights of the best individual, for
+    * `type: :epoch` (with `epoch` = generation): the weights of the best individual, for
       `Tycho.Kino.Graph`, `Decision`, `Confusion` and `Histograms`. Only when there is
       a `:topology` and a genome (`:best` or `:population`).
 
@@ -107,12 +107,12 @@ defmodule Tycho.Genetic do
   higher is better.
 
   Options:
-    * `:population` — an `{individuals, genes}` tensor: gives the diversity (mean standard
+    * `:population`: an `{individuals, genes}` tensor: gives the diversity (mean standard
       deviation of the genes) and, together with `:topology`, the best individual's weights;
-    * `:best` — the genome to show in the network widgets (default: the fittest one);
-    * `:topology` — an Axon model or `Tycho.Topology.new/2`;
-    * `:metrics` — other metrics of the generation, e.g. `%{"best accuracy" => 0.9}`;
-    * `:run`, `:hyperparams` — as in `Tycho.Axon.attach/2`.
+    * `:best`: the genome to show in the network widgets (default: the fittest one);
+    * `:topology`: an Axon model or `Tycho.Topology.new/2`;
+    * `:metrics`: other metrics of the generation, e.g. `%{"best accuracy" => 0.9}`;
+    * `:run`, `:hyperparams`: as in `Tycho.Axon.attach/2`.
   """
   def generation(n, fitness, opts \\ []) when is_integer(n) do
     fit =

@@ -47,19 +47,19 @@ defmodule Tycho.Landscape do
   ## Options
 
     * `:model`, `:data` (`{x, y}`) and `:loss` (an `Axon.Losses` name or a
-      `(y, predicted) -> scalar` function) — what to evaluate; or `:evaluate`, a
+      `(y, predicted) -> scalar` function): what to evaluate; or `:evaluate`, a
       `params -> number` function, for anything else;
-    * `:samples` — rows of `:data` used (default 512): each grid point is one forward
+    * `:samples`: rows of `:data` used (default 512): each grid point is one forward
       pass over them;
-    * `:resolution` — grid points per side (default 31, so 961 evaluations);
-    * `:plane` — `:pca` (default) or `:random`;
-    * `:center` — run whose last epoch is the origin (default: the first run);
-    * `:margin` — `:pca` only: how far the grid goes beyond the paths, as a fraction of
+    * `:resolution`: grid points per side (default 31, so 961 evaluations);
+    * `:plane`: `:pca` (default) or `:random`;
+    * `:center`: run whose last epoch is the origin (default: the first run);
+    * `:margin`: `:pca` only: how far the grid goes beyond the paths, as a fraction of
       their extent (default 0.3);
-    * `:span` — `:random` only: the grid goes from `-span` to `span` (default 1.0, the
+    * `:span`: `:random` only: the grid goes from `-span` to `span` (default 1.0, the
       size of the weights themselves);
-    * `:seed` — for the random directions (default 0);
-    * `:on_progress` — `fn done, total -> ... end`, called after each row of the grid.
+    * `:seed`: for the random directions (default 0);
+    * `:on_progress`: `fn done, total -> ... end`, called after each row of the grid.
 
   ## Result
 

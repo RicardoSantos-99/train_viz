@@ -31,35 +31,35 @@ defmodule Tycho.Search do
 
   A map or keyword list, `name => spec`:
 
-    * `{:log, lo, hi}` — a float, uniform on a log scale (learning rates, decays);
-    * `{:float, lo, hi}` — a float, uniform;
-    * `{:int, lo, hi}` — an integer, uniform, both ends included;
-    * `{:log_int, lo, hi}` — an integer, uniform on a log scale (units, batch sizes);
-    * a list — one of its elements (`[:adam, :sgd]`);
-    * anything else — a fixed value, passed as it is.
+    * `{:log, lo, hi}`: a float, uniform on a log scale (learning rates, decays);
+    * `{:float, lo, hi}`: a float, uniform;
+    * `{:int, lo, hi}`: an integer, uniform, both ends included;
+    * `{:log_int, lo, hi}`: an integer, uniform on a log scale (units, batch sizes);
+    * a list: one of its elements (`[:adam, :sgd]`);
+    * anything else: a fixed value, passed as it is.
 
   The configuration reaches the function as a map with the same keys.
 
   ## Options
 
-    * `:trials` — how many configurations (default 20);
-    * `:sampler` — `:random` (Monte Carlo, the default), `:latin` (Latin hypercube:
+    * `:trials`: how many configurations (default 20);
+    * `:sampler`: `:random` (Monte Carlo, the default), `:latin` (Latin hypercube:
       every range cut into `trials` slices, each slice used once) or `:halton` (a
       low-discrepancy sequence). The last two cover the space more evenly when there are
       few trials;
-    * `:seed` — the samples depend only on it (default 0);
-    * `:metric` — the measurement to optimize (default: `"validation_loss"` when the
+    * `:seed`: the samples depend only on it (default 0);
+    * `:metric`: the measurement to optimize (default: `"validation_loss"` when the
       trial reports it, `"loss"` otherwise);
-    * `:mode` — `:min` or `:max` (default: by the metric's name, see
+    * `:mode`: `:min` or `:max` (default: by the metric's name, see
       `Tycho.better?/3`);
-    * `:max_concurrency` — trials at the same time (default 1). On the CPU without EXLA,
+    * `:max_concurrency`: trials at the same time (default 1). On the CPU without EXLA,
       Nx is plain Elixir, so a few concurrent trials use a few cores;
-    * `:prune` — `:median` stops a trial whose best value so far is worse than the
+    * `:prune`: `:median` stops a trial whose best value so far is worse than the
       median of the other trials at the same epoch (the median stopping rule), after
       `:prune_warmup` (default 0.25) of its epochs and once 4 trials got that far. It
       stops through `Tycho.Control`, so the training must use
       `Tycho.Axon.attach/2`. Default `false`;
-    * `:id` — a name for this search, in its events (default: a reference).
+    * `:id`: a name for this search, in its events (default: a reference).
 
   ## Result
 
@@ -400,7 +400,7 @@ defmodule Tycho.Search do
     if length(primes) < dims,
       do: raise(ArgumentError, "the :halton sampler supports up to 15 hyperparameters")
 
-    # The seed shifts every dimension (a Cranley–Patterson rotation), so different seeds
+    # The seed shifts every dimension (a Cranley-Patterson rotation), so different seeds
     # give different, equally even, points.
     {shifts, _} =
       Enum.map_reduce(primes, :rand.seed_s(:exsss, {seed, 3, 5}), fn _, st ->

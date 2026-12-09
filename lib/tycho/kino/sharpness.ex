@@ -31,9 +31,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Options: those of `Tycho.Sharpness.profile/2` (`:loss` is required; `:samples`
     defaults to 512), plus:
-      * `:runs` — only these run names (default: every run);
-      * `:run` — only this run;
-      * `:id` — listener id (default `:tycho_sharpness`).
+      * `:runs`: only these run names (default: every run);
+      * `:run`: only this run;
+      * `:id`: listener id (default `:tycho_sharpness`).
 
     Each run costs `directions × radii` forward passes over the samples (240 by
     default): a few seconds for a small network on the CPU, less with EXLA.

@@ -26,13 +26,13 @@ defmodule Tycho.Report do
   `kino_vega_lite`); without it the report has the header and the curves only.
 
   Options:
-    * `:run` — the name of the run, when a file holds several (default: the last one);
-    * `:title` — the report's title (default: the run's name);
-    * `:analyses` — which widgets to include, from `:diagnosis`, `:health`, `:histograms`,
+    * `:run`: the name of the run, when a file holds several (default: the last one);
+    * `:title`: the report's title (default: the run's name);
+    * `:analyses`: which widgets to include, from `:diagnosis`, `:health`, `:histograms`,
       `:gradient_flow`, `:performance`, `:generations`, `:graph` (default: every one
       the run has the events for);
-    * `:smoothing` — of the curves by step, as in `Tycho.Kino.Compare` (default 0.6);
-    * `:max_points` — points kept per curve by step (default 2000).
+    * `:smoothing`: of the curves by step, as in `Tycho.Kino.Compare` (default 0.6);
+    * `:max_points`: points kept per curve by step (default 2000).
   """
 
   alias Tycho.{Recorder, Run, Runs}

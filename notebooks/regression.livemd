@@ -79,7 +79,7 @@ Three things stand out:
   features must be standardized before training.
 
 Train and validation have the same distribution of prices (the split is random), which
-the Kolmogorov–Smirnov gap under the histogram confirms.
+the Kolmogorov-Smirnov gap under the histogram confirms.
 
 ### What a leak looks like
 

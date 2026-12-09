@@ -15,15 +15,15 @@ defmodule Tycho.LRFinder do
 
   ## Options
 
-    * `:loss` — as in `Axon.Loop.trainer/3` (required);
-    * `:optimizer` — a `Polaris.Optimizers` name (default `:adam`) or a function that takes
+    * `:loss`: as in `Axon.Loop.trainer/3` (required);
+    * `:optimizer`: a `Polaris.Optimizers` name (default `:adam`) or a function that takes
       the learning-rate schedule and returns an optimizer, e.g.
       `&Polaris.Optimizers.sgd(learning_rate: &1, momentum: 0.9)`;
-    * `:min` and `:max` — the range of learning rates (default `1.0e-6` and `10.0`);
-    * `:steps` — how many steps (default 100); the data is cycled if it is shorter;
-    * `:stop_factor` — stop when the smoothed loss passes this multiple of the best
+    * `:min` and `:max`: the range of learning rates (default `1.0e-6` and `10.0`);
+    * `:steps`: how many steps (default 100); the data is cycled if it is shorter;
+    * `:stop_factor`: stop when the smoothed loss passes this multiple of the best
       (default 4);
-    * `:run` — run name added to the events.
+    * `:run`: run name added to the events.
 
   ## Result
 

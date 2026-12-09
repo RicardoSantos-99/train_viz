@@ -27,8 +27,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     (`Tycho.Search.importance/3`).
 
     Options:
-      * `:search` — only follow the search with this `:id`;
-      * `:id` — listener id (default `:tycho_search`).
+      * `:search`: only follow the search with this `:id`;
+      * `:id`: listener id (default `:tycho_search`).
     """
 
     use Kino.JS

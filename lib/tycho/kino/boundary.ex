@@ -6,8 +6,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
         Tycho.Kino.Boundary.new(x, y)
 
-      * `x` — a `{n, 2}` tensor; `y` — `{n}` or `{n, 1}` labels (0/1).
-      * `:layer` — name of the dense layer (default: the first one found).
+      * `x`: a `{n, 2}` tensor; `y`: `{n}` or `{n, 1}` labels (0/1).
+      * `:layer`: name of the dense layer (default: the first one found).
 
     The boundary is the line `w1*x1 + w2*x2 + b = 0`, where the sigmoid equals 0.5.
     """

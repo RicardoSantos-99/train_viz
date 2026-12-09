@@ -24,11 +24,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Its findings go to `Tycho.Diagnosis` too.
 
     Options: `:samples`, `:bins` (see `Tycho.Calibration`), and:
-      * `:classes` — class names;
-      * `:class` — open on the probability of this class (an index) instead of the
+      * `:classes`: class names;
+      * `:class`: open on the probability of this class (an index) instead of the
         predicted class's confidence: `class: 1` for the usual diagram of a binary
         classifier;
-      * `:run` — only follow this run; `:id` — listener id (default
+      * `:run`: only follow this run; `:id`: listener id (default
         `:tycho_calibration`).
     """
 

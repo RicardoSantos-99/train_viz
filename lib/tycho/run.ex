@@ -6,37 +6,37 @@ defmodule Tycho.Run do
   `Tycho.Runs.list/2` returns these; nothing here needs the run's events, so listing
   a folder of large recordings stays fast.
 
-    * `:key` — unique: the file, the recording session and the run name;
-    * `:name` — the `run:` of the training (`nil` if it had none);
-    * `:path`, `:session` — where it is: a file can hold several recordings;
-    * `:status` — `:completed`, `:halted` (stopped early: early stopping, the Stop
+    * `:key`: unique: the file, the recording session and the run name;
+    * `:name`: the `run:` of the training (`nil` if it had none);
+    * `:path`, `:session`: where it is (a file can hold several recordings);
+    * `:status`: `:completed`, `:halted` (stopped early: early stopping, the Stop
       button), `:stopped` (the recorder was stopped before the training ended),
       `:running` (still being recorded, here) or `:interrupted` (the recording ends
       without an end: the node went down, or the training raised);
     * `:started_at`, `:ended_at` (`DateTime`), `:duration_ms`;
     * `:epochs` (completed), `:epochs_planned`, `:steps`;
-    * `:hyperparams` — given to `Tycho.Axon.attach/2` or `Tycho.record/2`;
-    * `:metrics` — the last epoch's metrics; `:best` — per metric, `{value, epoch}` of the
+    * `:hyperparams`: given to `Tycho.Axon.attach/2` or `Tycho.record/2`;
+    * `:metrics`: the last epoch's metrics; `:best`: per metric, `{value, epoch}` of the
       best epoch (lowest for losses and errors, highest otherwise);
-    * `:history` — `[%{epoch: e, metrics: %{...}}]`, one per epoch (or generation), the
+    * `:history`: `[%{epoch: e, metrics: %{...}}]`, one per epoch (or generation), the
       numbers only;
-    * `:has` — what the events hold, which decides the analyses a run can be opened
+    * `:has`: what the events hold, which decides the analyses a run can be opened
       in: `:steps`, `:epochs`, `:validation`, `:params`, `:gradients`, `:timing`,
       `:generations`, `:start`, `:findings`, `:checkpoints` (`Tycho.Checkpoint`),
       `:changes` (made while it trained: see `Tycho.Control.change/2`);
-    * `:forked_from` — `%{run: name, epoch: e}` for a branch of `Tycho.Fork`;
-    * `:params` — the number of parameters of the model, when the weights went by;
-    * `:topology` — the model's layers, when the recording was given a chain of dense
+    * `:forked_from`: `%{run: name, epoch: e}` for a branch of `Tycho.Fork`;
+    * `:params`: the number of parameters of the model, when the weights went by;
+    * `:topology`: the model's layers, when the recording was given a chain of dense
       layers;
-    * `:architecture` — the map of the model's layers (`Tycho.Architecture`), when the
+    * `:architecture`: the map of the model's layers (`Tycho.Architecture`), when the
       recording was given an Axon model;
-    * `:data` — `%{fingerprint: ..., shapes: [...]}` of the data given as `data:`;
+    * `:data`: `%{fingerprint: ..., shapes: [...]}` of the data given as `data:`;
     * `:backend`, `:compiler`, `:versions` (Elixir, OTP, Nx, Axon, Tycho);
-    * `:git` — `%{commit: sha, dirty: boolean}` of the folder it was recorded in, if it
+    * `:git`: `%{commit: sha, dirty: boolean}` of the folder it was recorded in, if it
       is a git repository;
-    * `:note`, `:tags`, `:artifacts` (`[%{kind: ..., path: ...}]`) — set when recording
+    * `:note`, `:tags`, `:artifacts` (`[%{kind: ..., path: ...}]`): set when recording
       or later with `Tycho.Runs.annotate/2`;
-    * `:events` — how many events the run has.
+    * `:events`: how many events the run has.
   """
 
   defstruct [

@@ -13,13 +13,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `Axon.ModelState`), or `fn state, epoch -> ... end` for the epoch too (`nil` before
     the first one). What it returns decides how it is shown:
 
-      * a string, or a list of strings — as text;
+      * a string, or a list of strings, as text;
       * a list of `{input, output}` or `{input, output, expected}` tuples, or of maps with
-        `:output` (and `:input`, `:expected`) — as a table; with `expected`, each output is
+        `:output` (and `:input`, `:expected`): as a table; with `expected`, each output is
         marked right or wrong and the epoch gets a score;
       * a tensor of images (`{n, h, w}`, `{n, h, w, c}`, channels first, or rows with
-        `image: {h, w}`) — as pictures (see `Tycho.Image`);
-      * anything else — inspected.
+        `image: {h, w}`): as pictures (see `Tycho.Image`);
+      * anything else: inspected.
 
     Two views: one epoch at a time with a slider, or all of them as a timeline (one row
     per epoch, so an answer can be followed as it forms).
@@ -28,12 +28,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     while it is still running, that epoch is skipped (the latest waiting one runs next).
 
     Options:
-      * `:every` — make samples every N epochs (default 1);
-      * `:image` — the layout of image outputs, when they are flat rows;
-      * `:keep` — how many epochs to keep (default 200; beyond it, older ones are
+      * `:every`: make samples every N epochs (default 1);
+      * `:image`: the layout of image outputs, when they are flat rows;
+      * `:keep`: how many epochs to keep (default 200; beyond it, older ones are
         thinned out);
-      * `:run` — only watch the run with this name;
-      * `:id` — listener id (default `:tycho_samples`).
+      * `:run`: only watch the run with this name;
+      * `:id`: listener id (default `:tycho_samples`).
     """
 
     use Kino.JS

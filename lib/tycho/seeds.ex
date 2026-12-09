@@ -48,18 +48,18 @@ defmodule Tycho.Seeds do
 
   ## Options
 
-    * `:seeds` — how many (`20`: the seeds 1 to 20) or which (`[7, 11, 42]`); default 10;
-    * `:metric` — the measurement compared (default: `"validation_loss"` when reported,
+    * `:seeds`: how many (`20`: the seeds 1 to 20) or which (`[7, 11, 42]`); default 10;
+    * `:metric`: the measurement compared (default: `"validation_loss"` when reported,
       `"loss"` otherwise);
-    * `:mode` — `:min` or `:max` (default: by the metric's name);
-    * `:value` — which epoch's value is a run's result: `:last` (default) or `:best`
+    * `:mode`: `:min` or `:max` (default: by the metric's name);
+    * `:value`: which epoch's value is a run's result: `:last` (default) or `:best`
       (as if stopped early at the best epoch: flatters every run alike);
-    * `:baseline` — the configuration the others are compared with (default: the
+    * `:baseline`: the configuration the others are compared with (default: the
       first);
-    * `:confidence` — of the intervals (default 0.95); `:resamples` — of the bootstrap
+    * `:confidence`: of the intervals (default 0.95); `:resamples`: of the bootstrap
       (default 2000; from 5 seeds: below, the interval is Student's t);
-    * `:max_concurrency` — runs at the same time (default 1);
-    * `:id` — a name for this comparison, in its events and run names.
+    * `:max_concurrency`: runs at the same time (default 1);
+    * `:id`: a name for this comparison, in its events and run names.
 
   ## Result
 
@@ -345,12 +345,12 @@ defmodule Tycho.Seeds do
       |> Tycho.Seeds.from_runs(group: :optimizer, seed: :seed)
 
   Options:
-    * `:group` — a hyperparameter's name, or a function of the run (default: the run's
+    * `:group`: a hyperparameter's name, or a function of the run (default: the run's
       name without its `" seed N"` ending, as `run/3` names runs);
-    * `:seed` — a hyperparameter's name, or a function of the run (default `:seed`, else
+    * `:seed`: a hyperparameter's name, or a function of the run (default `:seed`, else
       the `"seed N"` in the run's name); runs of two groups with the same seed are
       paired;
-    * `:metric`, `:mode`, `:value`, `:baseline`, `:confidence`, `:resamples` — as in
+    * `:metric`, `:mode`, `:value`, `:baseline`, `:confidence`, `:resamples`: as in
       `run/3`.
 
   A run's time is its recorded duration; runs that did not complete (`:interrupted`,

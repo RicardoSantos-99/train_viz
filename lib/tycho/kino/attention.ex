@@ -42,11 +42,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Bumblebee's inputs are). An epoch slider goes back through training.
 
     Options:
-      * `:tokens` — labels of the positions: a list (one input) or a list of lists (one
+      * `:tokens`: labels of the positions: a list (one input) or a list of lists (one
         per row of `x` or of the batch). Padding beyond the tokens is cut off;
-      * `:keys` — labels for the keys, when they differ from the queries
+      * `:keys`: labels for the keys, when they differ from the queries
         (cross-attention);
-      * `:keep`, `:run`, `:id` (default `:tycho_attention`) — as in the other
+      * `:keep`, `:run`, `:id` (default `:tycho_attention`): as in the other
         widgets, for the live form.
     """
 

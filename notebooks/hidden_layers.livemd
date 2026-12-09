@@ -96,7 +96,7 @@ do.
 below 100%. Each layer does part of the work, the later ones more.
 
 **Even before training**, the hidden layers are already more separable than the input
-(about 70–80% instead of 50%). Random weights spread 2 inputs over 16 bent features, and
+(about 70 to 80% instead of 50%). Random weights spread 2 inputs over 16 bent features, and
 some straight cuts in that bigger space already work a little: the idea behind "random
 features". Training is what takes it to 100%.
 

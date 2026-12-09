@@ -20,16 +20,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     the same notebook. See `Tycho.Conv` for the computation.
 
     Options:
-      * `:examples` — how many rows of `x` can be picked (default 12, evenly spaced);
-      * `:y` — their targets (one-hot or class indices), to show the true class;
-      * `:classes` — names for the classes, by index;
-      * `:image` — how to draw an example (see `Tycho.Image`; guessed by default);
-      * `:max_filters` — filters shown per layer (default 64), `:max_channels` — input
-        channels shown per filter (default 16), `:max_maps` — maps per layer (default 64);
-      * `:keep` — how many epochs are kept for the slider (default: as many as fit in
+      * `:examples`: how many rows of `x` can be picked (default 12, evenly spaced);
+      * `:y`: their targets (one-hot or class indices), to show the true class;
+      * `:classes`: names for the classes, by index;
+      * `:image`: how to draw an example (see `Tycho.Image`; guessed by default);
+      * `:max_filters`: filters shown per layer (default 64), `:max_channels`: input
+        channels shown per filter (default 16), `:max_maps`: maps per layer (default 64);
+      * `:keep`: how many epochs are kept for the slider (default: as many as fit in
         about 4 million weights; older epochs are thinned, never dropped all);
-      * `:run` — only follow this run;
-      * `:id` — listener id (default `:tycho_conv`).
+      * `:run`: only follow this run;
+      * `:id`: listener id (default `:tycho_conv`).
     """
 
     use Kino.JS

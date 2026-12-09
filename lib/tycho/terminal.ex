@@ -26,14 +26,14 @@ defmodule Tycho.Terminal do
   widget.
 
   Options:
-    * `:run` — only this run;
-    * `:id` — the listener's id (default `:tycho_terminal`); `stop/1` takes it;
-    * `:device` — where to write (default `:stdio`);
-    * `:progress` — the progress bar during an epoch (default: when the device is an
+    * `:run`: only this run;
+    * `:id`: the listener's id (default `:tycho_terminal`); `stop/1` takes it;
+    * `:device`: where to write (default `:stdio`);
+    * `:progress`: the progress bar during an epoch (default: when the device is an
       ANSI terminal, `IO.ANSI.enabled?/0`); `false` on CI logs;
-    * `:color` — ANSI colors (default: `IO.ANSI.enabled?/0`);
-    * `:health` — report the problems found (default `true`);
-    * `:metrics` — the metrics to print, by name (default: all of them).
+    * `:color`: ANSI colors (default: `IO.ANSI.enabled?/0`);
+    * `:health`: report the problems found (default `true`);
+    * `:metrics`: the metrics to print, by name (default: all of them).
   """
 
   use GenServer

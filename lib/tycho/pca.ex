@@ -126,7 +126,7 @@ defmodule Tycho.PCA do
     {scores, Enum.map(values, &(max(&1, 0.0) / total))}
   end
 
-  # Gram–Schmidt on the columns (twice, for stability). Nx.LinAlg.qr is far slower on
+  # Gram-Schmidt on the columns (twice, for stability). Nx.LinAlg.qr is far slower on
   # the binary backend; here there are only a handful of columns.
   defp orthonormal(m) do
     columns = for j <- 0..(Nx.axis_size(m, 1) - 1), do: m[[.., j]]

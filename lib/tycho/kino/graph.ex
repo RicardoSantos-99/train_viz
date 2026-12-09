@@ -5,7 +5,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
         Tycho.Kino.Graph.new(model, inputs: x, labels: y)
 
-      * **Neurons** — for a chain of dense layers (an MLP), every unit of every layer and
+      * **Neurons**: for a chain of dense layers (an MLP), every unit of every layer and
         the connections between them. Small layers are circles; wide ones become grids of
         cells, and an input shaped like an image (`{nil, 28, 28, 1}` flattened by the
         model, or `:image`) is drawn as the image, which you can draw on. Pick a sample
@@ -14,7 +14,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         connections drawn are the strongest signals (`weight × input`). Hover a unit to
         see its strongest connections and, right after an image, the pattern its weights
         look for; click it to keep it highlighted.
-      * **Map** — for any Axon model (convolutions, residual connections, attention,
+      * **Map**: for any Axon model (convolutions, residual connections, attention,
         several inputs): one block per layer, with what it outputs and the parameters it
         holds, an activation or a dropout folded into the layer before it. Layers named
         with dots (`encoder.blocks.0.attention.query`, as in Bumblebee) are grouped into
@@ -28,32 +28,32 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     The epoch slider goes back to any epoch already seen; ▶ replays them.
 
     Options:
-      * `:view` — `:neurons` or `:map` to start with (default: neurons when the model is
+      * `:view`: `:neurons` or `:map` to start with (default: neurons when the model is
         a chain of dense layers, map otherwise);
-      * `:features`, `:classes` — names of the input and output units, for example
+      * `:features`, `:classes`: names of the input and output units, for example
         `features: ["obstacle distance", "speed"], classes: ["jump", "duck"]`. The output chosen by the network is highlighted: the largest one or, with
         a sigmoid, every one above 0.5;
-      * `:inputs` — an `{n, ...}` tensor of inputs to pick from (up to 1000 rows). Rows
+      * `:inputs`: an `{n, ...}` tensor of inputs to pick from (up to 1000 rows). Rows
         with more than one axis (`{n, 28, 28}`, `{n, 28, 28, 1}`) are images;
-      * `:labels` — the right answers for those inputs (class indices with several
+      * `:labels`: the right answers for those inputs (class indices with several
         outputs), to find mistakes and show the answer next to the output;
-      * `:image` — `{height, width}` or `{height, width, channels}`: draw a flat input as
+      * `:image`: `{height, width}` or `{height, width, channels}`: draw a flat input as
         an image;
-      * `:activations` — how to show the activation above each layer: `:plot` (default, a
+      * `:activations`: how to show the activation above each layer: `:plot` (default, a
         small plot of the function), `:name` (a label with its name), `:both` or `false`;
-      * `:thickness` — maximum edge width, in px (default `3`);
-      * `:edges` — where edges end: at the node's `:center` (default) or at its `:border`;
-      * `:shape` — neuron shape: `:circle` (default) or `:square`;
-      * `:heatmaps` — `true` paints each neuron with a heatmap: for every point of the
+      * `:thickness`: maximum edge width, in px (default `3`);
+      * `:edges`: where edges end: at the node's `:center` (default) or at its `:border`;
+      * `:shape`: neuron shape: `:circle` (default) or `:square`;
+      * `:heatmaps`: `true` paints each neuron with a heatmap: for every point of the
         input plane, how much that neuron activates (needs the model). Looks best with
         `shape: :square`. A dot marks the current input;
-      * `:axes` — which two inputs make the map's plane (default `{0, 1}`); the others
+      * `:axes`: which two inputs make the map's plane (default `{0, 1}`); the others
         stay fixed at the sliders' values;
-      * `:resolution` — map pixels per side (default 24, from 8 to 64);
-      * `:range` — `{min, max}` of the input sliders when there are no samples (default `{-1, 1}`);
-      * `:layers` — explicit layer order, when there is no model;
-      * `:run` — only listen to the training attached with this same `run:`;
-      * `:id` — listener id (default `:tycho_graph`).
+      * `:resolution`: map pixels per side (default 24, from 8 to 64);
+      * `:range`: `{min, max}` of the input sliders when there are no samples (default `{-1, 1}`);
+      * `:layers`: explicit layer order, when there is no model;
+      * `:run`: only listen to the training attached with this same `run:`;
+      * `:id`: listener id (default `:tycho_graph`).
 
     Without a model, dense layers come from the events themselves, in natural name order
     (`dense_2` before `dense_10`), and only the weights are shown. The neuron view needs
