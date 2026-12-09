@@ -92,10 +92,14 @@ from train_viz.lightning import TrainVizCallback
 trainer = L.Trainer(max_epochs=10, callbacks=[TrainVizCallback("mlp", pid=tv)])
 ```
 
-The loss that `training_step` returns, the metrics logged by the end of each epoch
-(`self.log("val_loss", ...)`; `_step` variants are left out, `_epoch` ones lose the
-suffix), the hyperparameters of `save_hyperparameters()`. Stop sets
-`trainer.should_stop`; the first optimizer and its schedulers take a new learning rate.
+The loss that `training_step` returns (of the batch, not divided by the batches
+accumulated), the metrics logged by the end of each epoch (`self.log("val_loss", ...)`;
+`_step` variants are left out, `_epoch` ones lose the suffix), the hyperparameters of
+`save_hyperparameters()`. Stop sets `trainer.should_stop`; the first optimizer and its
+schedulers take a new learning rate. `flight=` is the flight recorder (below), with the
+module's `forward` as the model: `TrainVizCallback("mlp", pid=tv, flight={"loss":
+F.cross_entropy})` takes the spikes apart with the weights their step started from (with
+manual optimization, those it left).
 
 ```python
 from train_viz.hf import TrainVizCallback
@@ -110,7 +114,23 @@ hyperparameters. Stop sets `control.should_training_stop`; a new learning rate s
 the scheduler's base rates, so the warmup and decay go on from it.
 
 The options of both are those of `train_viz.Run` (`pid=` or `path=`, `every=`,
-`hyperparams=`...).
+`hyperparams=`...). The Hugging Face Trainer gives its callbacks neither the loss of
+each step nor its batch: the flight recorder is not offered for it.
+
+Both trainings can be asked what if (below) from the widget or a breakpoint, with
+nothing more to give: at the end of an epoch, each branch is a trainer of its own,
+resumed from a checkpoint of the training taken there, which is how Lightning and the
+Hugging Face Trainer go on from where a training was. The checkpoint holds the weights,
+the optimizer, the schedulers and the trainer's own state (its epoch, its step); each
+branch trains a copy of the model with the training's precision, device, gradient
+clipping and accumulation, and none of its other callbacks or loggers (a
+`ModelCheckpoint` does not save the branches). A Hugging Face branch is a Trainer of
+the training's class, with its arguments, datasets, collator and metrics, and the
+branch's seed as `args.seed`; its schedule is the training's, unless it trains past the
+training's last epoch: then as if the training had been planned to the branch's end.
+The cost: the checkpoint on disk, a copy of the model, and a trainer started for each
+branch. One device only; a Hugging Face Trainer given an optimizer of its own
+(`optimizers=`) cannot branch.
 
 ## Outside Livebook
 
@@ -264,7 +284,8 @@ difference and the placebo's spread; the interval and the verdict are TrainViz's
 ### Asked from here
 
 Given the epoch function and the state at its start, the training is asked from
-TrainViz too, while it trains:
+TrainViz too, while it trains (the callbacks of Lightning and the Hugging Face Trainer
+need nothing more: see above):
 
 ```python
 run.start(epochs=30, steps_per_epoch=len(loader), optimizer=optimizer,

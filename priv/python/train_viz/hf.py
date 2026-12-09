@@ -9,13 +9,31 @@ metrics at the end of each epoch (`eval_loss` becomes `validation_loss`), the ma
 arguments as hyperparameters. Stop ends the training; Pause waits; the learning rate can
 be changed (the scheduler goes on from the new one). The options are those of
 `train_viz.Run`.
+
+TrainViz can ask the training what if (the What if widget, a breakpoint of
+TrainViz.Diagnosis): at the end of an epoch, each branch is a Trainer of its own (of the
+training's class, with its arguments, datasets, collator and metrics), on a copy of the
+model, resumed from a checkpoint of the training taken there (the weights, the optimizer,
+the scheduler, the trainer's state), with the branch's seed as `args.seed`, and none of
+the training's other callbacks; the schedule is the training's own, unless a branch
+trains past the training's end: then as if it had been planned to the branch's end.
+The training goes on afterwards as it was. A Trainer given an optimizer of its own
+(`optimizers=`) cannot branch. The Trainer gives its callbacks neither the loss of each
+step nor its batch: the flight recorder of `Run.start` is not offered here.
 """
 
+import copy
+import dataclasses
+import inspect
 import math
+import os
+import shutil
+import tempfile
+import warnings
 
-from transformers import TrainerCallback
+from transformers import PrinterCallback, ProgressCallback, Trainer, TrainerCallback
 
-from .run import Run
+from .run import Run, _set_variant
 
 __all__ = ["TrainVizCallback"]
 
@@ -28,8 +46,10 @@ class TrainVizCallback(TrainerCallback):
         self._epoch_ended = False
 
     def on_train_begin(self, args, state, control, optimizer=None, lr_scheduler=None, **kwargs):
-        epochs = math.ceil(args.num_train_epochs) if args.num_train_epochs else None
-        steps = state.max_steps // epochs if epochs and state.max_steps and state.max_steps > 0 else None
+        epochs, steps = _plan(args, state)
+        trainer = _trainer()
+        if trainer is not None:
+            self.run._branches = lambda: _Branches(trainer)
         self.run.start(
             epochs=epochs,
             steps_per_epoch=steps,
@@ -80,3 +100,142 @@ class TrainVizCallback(TrainerCallback):
         # Stopped here, the next on_step_end stops the Trainer.
         self._epoch_ended = False
         self.run.epoch(**metrics)
+
+
+class _Branch(TrainVizCallback):
+    """A branch of what if, in its own Trainer: its run, the change it trains with, and
+    how many epochs it trains from the end of epoch `at`."""
+
+    def __init__(self, run, variant, at, epochs):
+        self.run, self.variant, self.at, self.epochs = run, variant, at, epochs
+        self._epoch_ended = False
+        self.ended = 0
+        self.history = []
+
+    def on_train_begin(self, args, state, control, optimizer=None, lr_scheduler=None, **kwargs):
+        # Resumed from the checkpoint by now: the change goes over what it restored.
+        schedulers = [lr_scheduler] if hasattr(lr_scheduler, "base_lrs") else []
+        _set_variant(self.variant, [optimizer] if optimizer is not None else [], schedulers)
+        _, steps = _plan(args, state)
+        self.run.start(epochs=self.epochs, steps_per_epoch=steps, optimizer=optimizer,
+                       scheduler=lr_scheduler, epoch=self.at + 1)
+
+    def on_epoch_end(self, args, state, control, **kwargs):
+        super().on_epoch_end(args, state, control, **kwargs)
+        self.ended += 1
+        if self.ended >= self.epochs:
+            control.should_training_stop = True  # after its evaluation
+
+    def _end_epoch(self, metrics):
+        self._epoch_ended = False
+        self.run.epoch(**metrics)
+        self.history.append(self.run._last_metrics)
+
+
+class _Branches:
+    """The branches of a training, from a checkpoint of it taken at the end of an epoch:
+    what `Trainer.train(resume_from_checkpoint=)` goes on from."""
+
+    def __init__(self, trainer):
+        from transformers.trainer import OPTIMIZER_NAME, SCHEDULER_NAME, TRAINER_STATE_NAME
+
+        if trainer.args.world_size > 1:
+            raise RuntimeError("a training on several devices or processes cannot branch")
+        optimizer = getattr(trainer.optimizer, "optimizer", trainer.optimizer)
+        try:
+            made, _ = Trainer.get_optimizer_cls_and_kwargs(trainer.args, trainer.model)
+        except TypeError:  # before transformers 4.46
+            made, _ = Trainer.get_optimizer_cls_and_kwargs(trainer.args)
+        if type(optimizer) is not made:
+            raise RuntimeError("a Trainer given an optimizer of its own (optimizers=) cannot "
+                               "branch: its branches would make theirs from the arguments")
+        self.trainer = trainer
+        self.dir = tempfile.mkdtemp(prefix="train_viz-")
+        try:
+            self.checkpoint = os.path.join(self.dir, "checkpoint")
+            # No RNG state: each branch is seeded with its own seed.
+            trainer.save_model(self.checkpoint, _internal_call=True)
+            import torch
+
+            torch.save(trainer.optimizer.state_dict(),
+                       os.path.join(self.checkpoint, OPTIMIZER_NAME))
+            torch.save(trainer.lr_scheduler.state_dict(),
+                       os.path.join(self.checkpoint, SCHEDULER_NAME))
+            trainer.state.save_to_json(os.path.join(self.checkpoint, TRAINER_STATE_NAME))
+        except BaseException:
+            shutil.rmtree(self.dir, ignore_errors=True)
+            raise
+
+    def train(self, branch, variant, seed, epochs, at, steps_per_epoch):
+        t = self.trainer
+        # The schedule is made for max_steps: the training's own, unless the branch
+        # goes past it.
+        _, per_epoch = _plan(t.args, t.state)
+        end = t.state.global_step + epochs * (per_epoch or 1)
+        args = dataclasses.replace(
+            t.args,
+            output_dir=os.path.join(self.dir, "branch"),
+            max_steps=max(t.state.max_steps, end),
+            seed=seed,
+            save_strategy="no",
+            load_best_model_at_end=False,
+            push_to_hub=False,
+            report_to=[],
+            disable_tqdm=True,
+        )
+        callback = _Branch(branch, variant, at, epochs)
+        given = dict(
+            model=copy.deepcopy(t.model),
+            args=args,
+            data_collator=t.data_collator,
+            train_dataset=t.train_dataset,
+            eval_dataset=t.eval_dataset,
+            compute_metrics=t.compute_metrics,
+            preprocess_logits_for_metrics=t.preprocess_logits_for_metrics,
+            callbacks=[callback],
+        )
+        if "processing_class" in inspect.signature(type(t).__init__).parameters:
+            given["processing_class"] = t.processing_class
+        else:  # before transformers 4.46
+            given["tokenizer"] = t.tokenizer
+        try:
+            with warnings.catch_warnings():
+                # The training has shown them already (the loading of the checkpoint...).
+                warnings.simplefilter("ignore")
+                trainer = type(t)(**given)
+                for printer in (PrinterCallback, ProgressCallback):
+                    trainer.remove_callback(printer)
+                trainer.train(resume_from_checkpoint=self.checkpoint)
+        except BaseException as error:
+            branch.done("halted" if isinstance(error, KeyboardInterrupt) else "failed")
+            raise
+        branch.done()
+        return callback.history
+
+    def close(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def _plan(args, state):
+    """The epochs of a training and its optimizer steps per epoch, as the Trainer
+    planned them (from `num_train_epochs`, or from `max_steps`)."""
+    epochs = state.num_train_epochs or (
+        math.ceil(args.num_train_epochs) if args.num_train_epochs else None)
+    steps = None
+    if epochs and state.max_steps and state.max_steps > 0:
+        steps = math.ceil(state.max_steps / epochs)
+    return epochs, steps
+
+
+def _trainer():
+    """The Trainer calling its callbacks: they are not given it."""
+    frame = inspect.currentframe()
+    try:
+        while frame is not None:
+            found = frame.f_locals.get("self")
+            if isinstance(found, Trainer):
+                return found
+            frame = frame.f_back
+        return None
+    finally:
+        del frame

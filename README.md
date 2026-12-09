@@ -133,7 +133,8 @@ Guide: [`guides/something_broken.md`](guides/something_broken.md).
   widget takes it apart: each example's share of the step's gradient (one long bar:
   one example carried the spike), its loss, target and prediction, and the layers the
   step went to. A spike is also a finding, so `:break` can pause right after it. A
-  training in PyTorch takes its spikes apart itself (`flight=` in `run.start()`).
+  training in PyTorch takes its spikes apart itself (`flight=` in `run.start()`, or in
+  the Lightning callback).
 
 ### Is it fast enough?
 
@@ -318,7 +319,9 @@ Guide: [`guides/from_python.md`](guides/from_python.md).
   batches, same dropout), and puts the training back as it was afterwards;
   `TrainViz.Kino.WhatIf.new(run: name)` gives the verdict as for an Axon training. With
   `run.start(train=epoch, state={...})`, the widget (**What if?**, **Continue with
-  it**) and the breakpoints ask it while it trains.
+  it**) and the breakpoints ask it while it trains. The callbacks of Lightning and the
+  Hugging Face Trainer are asked with nothing more: each branch is a trainer of its own,
+  resumed from a checkpoint of the training taken at the end of the epoch.
 * The weights stay in Python.
 
 ### Beyond Axon, across runs, outside Livebook

@@ -106,6 +106,185 @@ class LightningTest(unittest.TestCase):
             self.assertEqual(done["status"], "halted")
 
 
+    def test_what_if(self):
+        # Asked as TrainViz.WhatIf.ask/3 sends it: each branch a Trainer of its own,
+        # resumed from a checkpoint of the fit, which goes on as it was.
+        import torch
+
+        try:
+            import lightning as L
+        except ImportError:
+            import pytorch_lightning as L
+        from train_viz.lightning import TrainVizCallback
+
+        class Model(L.LightningModule):
+            def __init__(self):
+                super().__init__()
+                self.net = torch.nn.Sequential(torch.nn.Linear(4, 8), torch.nn.Tanh(),
+                                               torch.nn.Dropout(0.2), torch.nn.Linear(8, 1))
+
+            def forward(self, x):
+                return self.net(x)
+
+            def training_step(self, batch, _):
+                x, y = batch
+                return torch.nn.functional.mse_loss(self(x), y)
+
+            def validation_step(self, batch, _):
+                x, y = batch
+                self.log("val_loss", torch.nn.functional.mse_loss(self(x), y))
+
+            def configure_optimizers(self):
+                opt = torch.optim.SGD(self.parameters(), lr=0.05, momentum=0.9)
+                return {"optimizer": opt,
+                        "lr_scheduler": torch.optim.lr_scheduler.StepLR(opt, 1, 0.5)}
+
+        def ask(path, ref, change, **more):
+            request = {Atom("ref"): ref, Atom("at"): 1,
+                       Atom("change"): {Atom(k): v for k, v in change.items()}}
+            request.update({Atom(k): v for k, v in more.items()})
+            with open(path + ".control", "ab") as f:
+                f.write(frame((Atom("train_viz_control"), "pl",
+                               (Atom("change"), ref.encode(), (Atom("what_if"), request)))))
+
+        class Ask(L.Callback):
+            def __init__(self, path, callback):
+                self.path, self.callback = path, callback
+
+            def on_train_epoch_start(self, trainer, module):
+                if trainer.current_epoch == 1:
+                    # The learning rate of the epoch after (the scheduler has stepped:
+                    # halved twice): the same in a treatment and its placebo.
+                    ask(self.path, "same", {"learning_rate": 0.0125}, id=1, seeds=[1, 2],
+                        epochs=1)
+                    ask(self.path, "lower", {"learning_rate": 0.0025}, id=2, seeds=[3, 4],
+                        epochs=2)
+                    self.callback.run._poll(force=True)
+
+        def fit(path, asked):
+            torch.manual_seed(0)
+            x, y = data()
+            train = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x, y),
+                                                batch_size=8, shuffle=True)
+            val = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x, y), batch_size=32)
+            model = Model()
+            callback = TrainVizCallback("pl", path=path, git=False)
+            trainer = L.Trainer(
+                max_epochs=3, accelerator="cpu", logger=False, enable_checkpointing=False,
+                enable_progress_bar=False, enable_model_summary=False,
+                callbacks=[callback] + ([Ask(path, callback)] if asked else []),
+            )
+            trainer.fit(model, train, val)
+            return model
+
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "pl.tvr")
+            asked = fit(path, True)
+            plain = fit(os.path.join(d, "plain.tvr"), False)
+            evs = [meta for _, meta in events(path)]
+            (start,) = [m for m in evs if m["type"] == "start" and m["run"] == "pl"]
+            self.assertTrue(start["branchable"])
+
+            # The fit went on as if the experiments had not happened.
+            for a, b in zip(asked.parameters(), plain.parameters()):
+                self.assertTrue(torch.equal(a, b))
+            ours = [m for m, meta in events(path, "epoch") if meta["run"] == "pl"]
+            alone = [m for m, _ in events(os.path.join(d, "plain.tvr"), "epoch")]
+            self.assertEqual(ours, alone)
+
+            branches = {}
+            for m, meta in events(path):
+                if meta["run"] != "pl":
+                    branches.setdefault(meta["run"], []).append((m, meta))
+            self.assertEqual(len(branches), 8)
+            for name, evs in branches.items():
+                (_, start), = [(m, meta) for m, meta in evs if meta["type"] == "start"]
+                w = start["forked_from"]["what_if"]
+                self.assertEqual(start["forked_from"]["epoch"], 1)
+                epochs = [meta["epoch"] for _, meta in evs if meta["type"] == "epoch"]
+                self.assertEqual(epochs, [2] if w["experiment"] == 1 else [2, 3])
+                lr = 0.0025 if w["experiment"] == 2 and w["role"] == "treatment" else 0.0125
+                self.assertAlmostEqual(start["learning_rate"], lr)
+                self.assertEqual([meta["status"] for _, meta in evs if meta["type"] == "done"],
+                                 ["completed"])
+
+            def last(experiment, role, seed):
+                for name, evs in branches.items():
+                    (_, start), = [(m, meta) for m, meta in evs if meta["type"] == "start"]
+                    w = start["forked_from"]["what_if"]
+                    if (w["experiment"], w["role"], w["seed"]) == (experiment, role, seed):
+                        return [m for m, meta in evs if meta["type"] == "epoch"][-1]
+
+            # The same batches, in the same order, and the same dropout: a change that
+            # changes nothing is its placebo.
+            for seed in (1, 2):
+                self.assertEqual(last(1, "treatment", seed), last(1, "placebo", seed))
+            self.assertNotEqual(last(1, "placebo", 1), last(1, "placebo", 2))
+            self.assertNotEqual(last(2, "treatment", 3), last(2, "placebo", 3))
+
+
+    def test_flight(self):
+        # The loss of each batch (not divided by the batches accumulated), and a spike
+        # taken apart with the weights its step started from.
+        import torch
+        import torch.nn.functional as F
+
+        try:
+            import lightning as L
+        except ImportError:
+            import pytorch_lightning as L
+        from train_viz.lightning import TrainVizCallback
+
+        class Model(L.LightningModule):
+            def __init__(self):
+                super().__init__()
+                self.net = torch.nn.Linear(4, 1)
+                self.losses = []
+
+            def forward(self, x):
+                return self.net(x)
+
+            def training_step(self, batch, _):
+                x, y, _ = batch
+                loss = F.mse_loss(self(x), y)
+                self.losses.append(loss.item())
+                return loss
+
+            def configure_optimizers(self):
+                return torch.optim.SGD(self.parameters(), lr=0.01)
+
+        torch.manual_seed(0)
+        x, y = data(256)
+        y[203] = 60.0  # a typo, in the 26th batch
+        loader = torch.utils.data.DataLoader(
+            torch.utils.data.TensorDataset(x, y, torch.arange(256)), batch_size=8)
+        model = Model()
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "pl.tvr")
+            callback = TrainVizCallback("pl", path=path, every=1, git=False,
+                                        flight={"loss": F.mse_loss, "window": 20})
+            trainer = L.Trainer(
+                max_epochs=1, accelerator="cpu", accumulate_grad_batches=2, logger=False,
+                enable_checkpointing=False, enable_progress_bar=False,
+                enable_model_summary=False, callbacks=[callback],
+            )
+            trainer.fit(model, loader)
+
+            steps = [m["loss"] for m, _ in events(path, "step")]
+            self.assertEqual(len(steps), 32)
+            for a, b in zip(steps, model.losses):
+                self.assertAlmostEqual(a, b, places=4)
+            (m, spike), = events(path, "spike")
+            self.assertEqual((spike["step"], spike["flight"]["index"]), (26, 25))
+            explained = spike["flight"]["explained"]
+            self.assertEqual(explained["n"], 8)
+            top = max(explained["examples"], key=lambda e: e["share"])
+            self.assertEqual(top["index"], 203)
+            # Before the step: the examples' losses are those of the batch's own loss.
+            losses = [e["loss"] for e in explained["examples"]]
+            self.assertAlmostEqual(sum(losses) / len(losses), m["loss"], places=3)
+
+
 @unittest.skipUnless(HAS_HF, "transformers is not installed")
 class HuggingFaceTest(unittest.TestCase):
     def test_callback(self):
@@ -164,6 +343,132 @@ class HuggingFaceTest(unittest.TestCase):
             self.assertAlmostEqual(change["value"], change["previous"] / 2)
             self.assertAlmostEqual(trainer.lr_scheduler.base_lrs[0], 0.025)
 
+
+    def test_what_if(self):
+        # Each branch a Trainer of its own, resumed from a checkpoint of the training,
+        # which goes on as it was.
+        import torch
+        from transformers import Trainer, TrainerCallback, TrainingArguments
+
+        from train_viz.hf import TrainVizCallback
+
+        class Model(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.net = torch.nn.Sequential(torch.nn.Linear(4, 8), torch.nn.Tanh(),
+                                               torch.nn.Dropout(0.2), torch.nn.Linear(8, 1))
+
+            def forward(self, x, labels=None):
+                out = self.net(x)
+                loss = torch.nn.functional.mse_loss(out, labels) if labels is not None else None
+                return {"loss": loss, "logits": out}
+
+        class Ask(TrainerCallback):
+            def __init__(self, path, callback):
+                self.path, self.callback = path, callback
+
+            def on_epoch_end(self, args, state, control, optimizer=None, **kwargs):
+                if round(state.epoch) == 2:
+                    # The learning rate it goes on with: the same in a treatment and its
+                    # placebo.
+                    lr = optimizer.param_groups[0]["lr"]
+                    for ref, change, more in [("same", lr, dict(id=1, seeds=[1, 2], epochs=1)),
+                                              ("lower", lr / 10, dict(id=2, seeds=[3, 4],
+                                                                      epochs=2))]:
+                        request = {Atom("ref"): ref, Atom("at"): 1,
+                                   Atom("change"): {Atom("learning_rate"): change}}
+                        request.update({Atom(k): v for k, v in more.items()})
+                        with open(self.path + ".control", "ab") as f:
+                            f.write(frame((Atom("train_viz_control"), "hf",
+                                           (Atom("change"), ref.encode(),
+                                            (Atom("what_if"), request)))))
+                    self.callback.run._poll(force=True)
+                    self.lr = lr
+
+            def on_train_end(self, args, state, control, lr_scheduler=None, **kwargs):
+                self.end = (state.global_step, lr_scheduler.get_last_lr()[0])
+
+        # Where each branch ended, and with what learning rate.
+        import train_viz.hf
+
+        ends = {}
+        real = train_viz.hf._Branch.on_train_end
+
+        def on_train_end(callback, args, state, control, lr_scheduler=None, **kwargs):
+            experiment = 1 if "what if 1:" in callback.run.name else 2
+            ends[(experiment, callback.run.role, callback.run.seed)] = (
+                state.global_step, lr_scheduler.get_last_lr()[0])
+            return real(callback, args, state, control, lr_scheduler=lr_scheduler, **kwargs)
+
+        self.addCleanup(setattr, train_viz.hf._Branch, "on_train_end", real)
+        train_viz.hf._Branch.on_train_end = on_train_end
+
+        def train(d, name, asked):
+            x, y = data()
+            rows = [{"x": x[i], "labels": y[i]} for i in range(len(x))]
+            path = os.path.join(d, name + ".tvr")
+            args = TrainingArguments(
+                output_dir=os.path.join(d, name), num_train_epochs=3,
+                per_device_train_batch_size=8, learning_rate=0.05, logging_steps=4,
+                eval_strategy="epoch", save_strategy="no", report_to=[], use_cpu=True,
+                disable_tqdm=True, seed=7,
+            )
+            callback = TrainVizCallback("hf", path=path, git=False)
+            ask = Ask(path, callback)
+            torch.manual_seed(0)
+            model = Model()
+            trainer = Trainer(model=model, args=args, train_dataset=rows, eval_dataset=rows,
+                              callbacks=[callback] + ([ask] if asked else []))
+            trainer.remove_callback(PrinterCallback)
+            trainer.train()
+            return path, model, ask
+
+        from transformers import PrinterCallback
+
+        with tempfile.TemporaryDirectory() as d:
+            path, asked, ask = train(d, "asked", True)
+            plain_path, plain, _ = train(d, "plain", False)
+
+            # The training went on as if the experiments had not happened.
+            for a, b in zip(asked.parameters(), plain.parameters()):
+                self.assertTrue(torch.equal(a, b))
+            ours = [m for m, meta in events(path, "epoch") if meta["run"] == "hf"]
+            self.assertEqual(ours, [m for m, _ in events(plain_path, "epoch")])
+
+            branches = {}
+            for m, meta in events(path):
+                if meta["run"] != "hf":
+                    branches.setdefault(meta["run"], []).append((m, meta))
+            self.assertEqual(len(branches), 8)
+            finals = {}
+            for name, evs in branches.items():
+                (_, start), = [(m, meta) for m, meta in evs if meta["type"] == "start"]
+                w = start["forked_from"]["what_if"]
+                self.assertEqual(start["forked_from"]["epoch"], 1)
+                epochs = [(m, meta) for m, meta in evs if meta["type"] == "epoch"]
+                self.assertEqual([meta["epoch"] for _, meta in epochs],
+                                 [2] if w["experiment"] == 1 else [2, 3])
+                self.assertTrue(all("validation_loss" in m for m, _ in epochs))
+                lower = w["experiment"] == 2 and w["role"] == "treatment"
+                self.assertAlmostEqual(start["learning_rate"], ask.lr / 10 if lower else ask.lr)
+                self.assertEqual([meta["status"] for _, meta in evs if meta["type"] == "done"],
+                                 ["completed"])
+                finals[(w["experiment"], w["role"], w["seed"])] = epochs[-1][0]
+
+            # The same batches, in the same order, and the same dropout: a change that
+            # changes nothing is its placebo.
+            for seed in (1, 2):
+                self.assertEqual(finals[(1, "treatment", seed)], finals[(1, "placebo", seed)])
+            self.assertNotEqual(finals[(1, "placebo", 1)], finals[(1, "placebo", 2)])
+            self.assertNotEqual(finals[(2, "treatment", 3)], finals[(2, "placebo", 3)])
+            # The schedule is the training's (a linear decay to 0 at step 24) for the
+            # branches that end with it; those that go past train as if it had been
+            # planned to their end.
+            self.assertEqual(ask.end, (24, 0.0))
+            self.assertEqual({k: v for k, v in ends.items() if k[0] == 1},
+                             {(1, r, s): (24, 0.0) for r in ("treatment", "placebo")
+                              for s in (1, 2)})
+            self.assertEqual({v[0] for k, v in ends.items() if k[0] == 2}, {32})
 
 if __name__ == "__main__":
     unittest.main()

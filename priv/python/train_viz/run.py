@@ -87,8 +87,11 @@ class Run:
         self._ended_epoch = False
         self._last_metrics = None
         self._forked_from = None
-        # What branches of this training train with, when TrainViz asks (start()).
+        # What branches of this training train with, when TrainViz asks (start()), or
+        # what makes them, for a trainer that trains them itself (the callbacks of
+        # Lightning and the Hugging Face Trainer).
         self._train, self._state = None, None
+        self._branches = None
         # The experiments and changes asked from TrainViz, waiting for an epoch to end.
         self._asked = []
         self._used, self._reserved = set(), set()
@@ -161,7 +164,7 @@ class Run:
             meta[_A("learning_rate")] = lr
         if self._forked_from is not None:
             meta[_A("forked_from")] = self._forked_from
-        if self._train is not None:
+        if self._train is not None or self._branches is not None:
             meta[_A("branchable")] = True
         # Answered, it tells the training that TrainViz decides on its events.
         meta[_A("decide")] = self._next_decision()
@@ -307,7 +310,8 @@ class Run:
         `state` is what every branch starts from and what the training goes on from
         afterwards: a dict of the objects to keep (`{"model": model, "optimizer":
         optimizer, "scheduler": scheduler}`), or a `State` taken now. `train` and `state`
-        default to those given to `start()`. Before each branch
+        default to those given to `start()` (the callbacks of Lightning and the Hugging
+        Face Trainer make their branches themselves: see them). Before each branch
         it is restored and the random generators are seeded with the branch's seed: a
         treatment and the placebo of its seed see the same batches in the same order (a
         DataLoader that shuffles draws its order from PyTorch's generator) and the same
@@ -326,14 +330,6 @@ class Run:
         if not self._ended_epoch:
             raise RuntimeError("what_if comes after run.epoch(): the branches start from "
                                "the end of an epoch")
-        train = self._train if train is None else train
-        state = self._state if state is None else state
-        if not callable(train):
-            raise TypeError("train: a function that trains one epoch of a branch (or give "
-                            "train= and state= to start())")
-        if state is None:
-            raise TypeError("state: the dict of the objects to keep (or give train= and "
-                            "state= to start())")
         change = {("learning_rate" if k == "lr" else str(k)): v for k, v in dict(change).items()}
         if not change:
             raise ValueError("what_if needs a change, such as {\"learning_rate\": 3e-4}")
@@ -341,43 +337,40 @@ class Run:
         epochs = int(epochs)
         if epochs < 1:
             raise ValueError("epochs: 1 at least")
-        if isinstance(state, dict):
-            state = State(**state)
-        elif not isinstance(state, State):
-            raise TypeError("state: a dict of the objects to keep, or a train_viz.State")
+        if train is None and state is None and self._train is None and self._branches is not None:
+            branches = self._branches()  # a trainer's own
+        else:
+            branches = _Loop(self._train if train is None else train,
+                             self._state if state is None else state)
 
         generators = random_state()
-        optimizers = [o for o in state.objects.values() if hasattr(o, "param_groups")]
-        schedulers = [o for o in state.objects.values() if hasattr(o, "base_lrs")]
-        # The number TrainViz gave an experiment it asked, unless this one took it.
-        wanted = _asked and _asked.get("id")
-        if isinstance(wanted, int) and wanted > 0 and wanted not in self._used:
-            eid = wanted
-        else:
-            eid = max(self._used | self._reserved, default=0) + 1
-        self._used.add(eid)
-        label = _change_label(change)
-        at = self.current_epoch - 1
-        plan = {_A("experiment"): eid, _A("change"): label, _A("epochs"): epochs,
-                _A("seeds"): seeds, _A("variant"): _plain(change)}
-        if _asked:
-            plan[_A("asked")] = _asked["ref"]
-        names = [_branch_name(self.name, eid, label if role == "treatment" else "placebo", seed)
-                 for seed in seeds for role in ("treatment", "placebo")]
-        extra = {_A("change"): _A("fork"), _A("variants"): names}
-        self._change(extra)
-
         histories = {}
         try:
+            # The number TrainViz gave an experiment it asked, unless this one took it.
+            wanted = _asked and _asked.get("id")
+            if isinstance(wanted, int) and wanted > 0 and wanted not in self._used:
+                eid = wanted
+            else:
+                eid = max(self._used | self._reserved, default=0) + 1
+            self._used.add(eid)
+            label = _change_label(change)
+            at = self.current_epoch - 1
+            plan = {_A("experiment"): eid, _A("change"): label, _A("epochs"): epochs,
+                    _A("seeds"): seeds, _A("variant"): _plain(change)}
+            if _asked:
+                plan[_A("asked")] = _asked["ref"]
+            names = [_branch_name(self.name, eid, label if role == "treatment" else "placebo",
+                                  seed)
+                     for seed in seeds for role in ("treatment", "placebo")]
+            extra = {_A("change"): _A("fork"), _A("variants"): names}
+            self._change(extra)
+
             # Pair by pair: the verdict sharpens as the pairs end.
             for seed in seeds:
                 for role in ("treatment", "placebo"):
                     variant = change if role == "treatment" else {}
                     # What the training adopted so far, under the change tried.
                     adopted = dict(self.change, **variant)
-                    state.restore(random=False)
-                    seed_all(seed)
-                    _set_variant(variant, optimizers, schedulers)
                     what = label if role == "treatment" else "placebo"
                     branch = Run(_branch_name(self.name, eid, what, seed),
                                  hyperparams=dict(self.hyperparams, **_plain(adopted)),
@@ -389,24 +382,10 @@ class Run:
                         _A("epoch"): at,
                         _A("what_if"): dict(plan, **{_A("role"): _A(role), _A("seed"): seed}),
                     }
-                    branch.start(epochs=epochs, steps_per_epoch=self._steps_per_epoch,
-                                 optimizer=optimizers[0] if optimizers else None,
-                                 scheduler=schedulers, epoch=at + 1)
-                    history = []
-                    try:
-                        for _ in range(epochs):
-                            metrics = train(branch)
-                            go = branch.epoch(**(metrics or {}))
-                            history.append(branch._last_metrics)
-                            if not go:
-                                break
-                    except BaseException as error:
-                        branch.done("halted" if isinstance(error, KeyboardInterrupt) else "failed")
-                        raise
-                    branch.done()
-                    histories[(role, seed)] = history
+                    histories[(role, seed)] = branches.train(branch, variant, seed, epochs,
+                                                             at, self._steps_per_epoch)
         finally:
-            state.restore(random=False)
+            branches.close()
             set_random_state(generators)
         return _what_if_result(eid, label, at, epochs, seeds, histories)
 
@@ -505,7 +484,7 @@ class Run:
                 self._refuse(kind, request, "epoch %d had ended when it was asked" % at)
             elif kind == "adopt":
                 self._adopt(request)
-            elif self._train is None:
+            elif self._train is None and self._branches is None:
                 self._refuse(kind, request, "this training cannot be asked: give train= and "
                              "state= to start()")
             else:
@@ -950,6 +929,51 @@ def _seeds(seeds):
 def _change_label(change):
     """As TrainViz.Fork names a change: `learning_rate=0.0003, weight_decay=0.01`."""
     return ", ".join("%s=%s" % (k, _plain({k: v})[k]) for k, v in sorted(change.items()))
+
+
+class _Loop:
+    """The branches of a hand-written loop: `train(branch)` an epoch at a time, each from
+    `state`, which is put back afterwards."""
+
+    def __init__(self, train, state):
+        if not callable(train):
+            raise TypeError("train: a function that trains one epoch of a branch (or give "
+                            "train= and state= to start())")
+        if state is None:
+            raise TypeError("state: the dict of the objects to keep (or give train= and "
+                            "state= to start())")
+        if isinstance(state, dict):
+            state = State(**state)
+        elif not isinstance(state, State):
+            raise TypeError("state: a dict of the objects to keep, or a train_viz.State")
+        self.one_epoch, self.state = train, state
+        self.optimizers = [o for o in state.objects.values() if hasattr(o, "param_groups")]
+        self.schedulers = [o for o in state.objects.values() if hasattr(o, "base_lrs")]
+
+    def train(self, branch, variant, seed, epochs, at, steps_per_epoch):
+        """Trains a branch; returns the metrics of its epochs."""
+        self.state.restore(random=False)
+        seed_all(seed)
+        _set_variant(variant, self.optimizers, self.schedulers)
+        branch.start(epochs=epochs, steps_per_epoch=steps_per_epoch,
+                     optimizer=self.optimizers[0] if self.optimizers else None,
+                     scheduler=self.schedulers, epoch=at + 1)
+        history = []
+        try:
+            for _ in range(epochs):
+                metrics = self.one_epoch(branch)
+                go = branch.epoch(**(metrics or {}))
+                history.append(branch._last_metrics)
+                if not go:
+                    break
+        except BaseException as error:
+            branch.done("halted" if isinstance(error, KeyboardInterrupt) else "failed")
+            raise
+        branch.done()
+        return history
+
+    def close(self):
+        self.state.restore(random=False)
 
 
 def _branch_name(run, experiment, what, seed):
