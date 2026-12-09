@@ -178,8 +178,8 @@ examples' gradients, and each example's share is how much of that sum goes its w
 (one example with most of it is a wrong target or an outlier).
 
 ```python
-run.start(epochs=10, optimizer=optimizer,
-          flight={"model": model, "loss": torch.nn.functional.mse_loss})
+loss_fn = torch.nn.functional.mse_loss
+run.start(epochs=10, optimizer=optimizer, flight={"model": model, "loss": loss_fn})
 for epoch in range(10):
     for x, y, index in loader:            # index: the rows of the batch in the data
         loss = loss_fn(model(x), y)
