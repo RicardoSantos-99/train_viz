@@ -13,9 +13,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     which epoch, and which widget shows it.
 
     With `:on`, findings act on the training when they appear: keep a checkpoint, lower
-    the learning rate, stop (see `TrainViz.Diagnosis.act/2`):
+    the learning rate, stop, break at the end of the epoch, ask a what-if (see
+    `TrainViz.Diagnosis.act/2`):
 
-        TrainViz.Kino.Diagnosis.new(run: "adam", on: %{"overfitting" => :checkpoint})
+        TrainViz.Kino.Diagnosis.new(run: "adam", on: %{"overfitting" => [:break, :checkpoint]})
 
     The widget is one diagnosis: give it `run:` when several runs train at once (a base
     and its forks), or act on all of them with `TrainViz.Diagnosis.act/2`, which
@@ -41,19 +42,34 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       id = Keyword.get(opts, :id, :train_viz_diagnosis)
+      on = Diagnosis.actions!(Keyword.get(opts, :on, %{}))
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           state: Diagnosis.new(Keyword.take(opts, [:loss, :batch_size])),
           run: opts[:run],
-          on: Diagnosis.actions!(Keyword.get(opts, :on, %{}))
+          on: on
         })
 
       TrainViz.listen(
         id,
         fn measurements, meta ->
-          if meta[:type] in [:start, :step, :epoch, :findings],
-            do: Kino.JS.Live.cast(widget, {:event, measurements, meta})
+          case meta[:type] do
+            # With actions, the training waits for the decision on its epoch (see
+            # Breakpoints in TrainViz.Diagnosis.act/2).
+            :epoch when on != %{} ->
+              try do
+                Kino.JS.Live.call(widget, {:event, measurements, meta}, 5_000)
+              catch
+                :exit, _ -> :ok
+              end
+
+            type when type in [:start, :step, :epoch, :findings] ->
+              Kino.JS.Live.cast(widget, {:event, measurements, meta})
+
+            _ ->
+              :ok
+          end
         end,
         Keyword.take(opts, [:run])
       )
@@ -80,12 +96,21 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def handle_cast({:event, measurements, meta}, ctx) do
+      {:noreply, act(ctx, measurements, meta)}
+    end
+
+    @impl true
+    def handle_call({:event, measurements, meta}, _from, ctx) do
+      {:reply, :ok, act(ctx, measurements, meta)}
+    end
+
+    defp act(ctx, measurements, meta) do
       a = ctx.assigns
 
       {state, acted} =
         Diagnosis.step_acting(a.state, a.acted, a.on, a.run || meta[:run], measurements, meta)
 
-      {:noreply, ctx |> assign(state: state, acted: acted) |> schedule()}
+      ctx |> assign(state: state, acted: acted) |> schedule()
     end
 
     @impl true

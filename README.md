@@ -196,6 +196,10 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
   `resume/2` to train on from it.
 * Findings that act (`TrainViz.Diagnosis.act/2`, or `on:` in `TrainViz.Kino.Diagnosis`):
   keep a checkpoint, lower the learning rate or stop when a finding appears.
+  **Breakpoints**: `:break` stops the training at the end of the epoch where the
+  finding appears, with a checkpoint, and says why; forks and what-ifs asked while it
+  waits (`{:what_if, fork, change}` asks one as the finding appears) start from that
+  state.
 
 ### How is it learning?
 
@@ -420,7 +424,8 @@ download MNIST through `scidata`); the others run on Nx's default backend.
 * `notebooks/what_if.livemd`: three spirals with mislabeled points; at epoch 8, would a
   lower learning rate, a higher one, no dropout or more dropout have helped? Each
   against its placebo branches, with the examples each change moved, and what one
-  branch against the training would have said instead.
+  branch against the training would have said instead. Then the same training with a
+  breakpoint: it stops at the plateau and tests a lower learning rate from there.
 
 ### Beyond Axon, across machines, from Python
 

@@ -246,7 +246,8 @@ defmodule TrainViz.Diagnosis do
 
   @doc """
   Acts when a finding appears in a training: keeps a checkpoint, lowers the learning
-  rate, stops. `on` maps a finding's id (or `{source, id}`) to an action:
+  rate, stops, breaks, asks what if. `on` maps a finding's id (or `{source, id}`) to an
+  action, or to a list of them:
 
       TrainViz.Diagnosis.act(
         %{"overfitting" => :checkpoint, "plateau" => {:learning_rate_by, 0.5}, "nan" => :stop},
@@ -255,9 +256,35 @@ defmodule TrainViz.Diagnosis do
 
   The actions: `:checkpoint` (the state now, with the finding's id as its reason: see
   `TrainViz.Checkpoint`), `{:learning_rate, x}`, `{:learning_rate_by, f}` (see
-  `TrainViz.Control.change/2`), `:pause`, `:stop`, or `fun.(finding)`. Each acts once
-  per finding and training, when the finding first shows up active (a "good" finding
-  never acts). `TrainViz.Kino.Diagnosis` does the same with its `:on` option.
+  `TrainViz.Control.change/2`), `:pause`, `:stop`, `:break`, `{:what_if, fork, change}`
+  or `{:what_if, fork, change, opts}`, or `fun.(finding)`. Each acts once per finding
+  and training, when the finding first shows up active (a "good" finding never acts).
+  `TrainViz.Kino.Diagnosis` does the same with its `:on` option.
+
+  ## Breakpoints
+
+  A finding seen at the end of an epoch acts before the next epoch starts: the
+  training waits for the decision. So `:break` stops the training *at the end of that
+  epoch*: it keeps a checkpoint there (the finding's id as its reason), pauses, and says
+  why (a `:change` event of kind `:break`, which `TrainViz.Kino.Progress` lists). While
+  it is paused there, the widgets show that moment, the learning rate can be changed,
+  and the forks and experiments asked start from that very state; Resume (or
+  `TrainViz.Control.request(run, :resume)`) goes on. The training waits 5 seconds at
+  most for a decision: a function given as an action should be quick, or hand its work
+  to another process.
+
+  `{:what_if, fork, change}` asks `TrainViz.WhatIf.ask/3` on `fork` (a
+  `TrainViz.Fork` process following the run), from the run of the finding, at the end
+  of that epoch: the change in a few branches, against as many placebo branches.
+  `opts` are those of `TrainViz.WhatIf.ask/3` (`seeds:`, `epochs:`):
+
+      TrainViz.Diagnosis.act(
+        %{"overfitting" => [:break, {:what_if, fork, [dropout: 0.3], seeds: 5}]},
+        run: "base"
+      )
+
+  stops the training at the first epoch it overfits, and tests more dropout against
+  chance from there while it waits.
 
   Returns the pid of the process that listens; options: `:run` (only this run; otherwise
   every run is diagnosed on its own, a base and its forks too, and the actions go to the
@@ -278,7 +305,12 @@ defmodule TrainViz.Diagnosis do
     TrainViz.listen(
       id,
       fn m, meta ->
-        if meta[:type] in [:start, :step, :epoch, :findings], do: send(pid, {:event, m, meta})
+        case meta[:type] do
+          # The training waits for the decision on its epoch (see Breakpoints).
+          :epoch -> decide(pid, m, meta)
+          type when type in [:start, :step, :findings] -> send(pid, {:event, m, meta})
+          _ -> :ok
+        end
       end,
       Keyword.take(opts, [:run])
     )
@@ -286,19 +318,43 @@ defmodule TrainViz.Diagnosis do
     pid
   end
 
+  # Sends the event to the process that acts, and waits (5 s at most) until it has.
+  defp decide(pid, m, meta) do
+    ref = Process.monitor(pid)
+    send(pid, {:event, m, meta, {self(), ref}})
+
+    receive do
+      {^ref, :acted} -> Process.demonitor(ref, [:flush])
+      {:DOWN, ^ref, :process, _, _} -> :ok
+    after
+      5_000 -> Process.demonitor(ref, [:flush])
+    end
+
+    :ok
+  end
+
   # A diagnosis per run: without `run:`, several can train at once (a base and its
   # forks), and the start of one must not clear what was seen of the others.
   defp acting(runs, new_opts, on, run) do
     receive do
       {:event, m, meta} ->
-        name = run || meta[:run]
-        {state, acted} = Map.get_lazy(runs, name, fn -> {new(new_opts), MapSet.new()} end)
-        {state, acted} = step_acting(state, acted, on, name, m, meta)
-        acting(Map.put(runs, name, {state, acted}), new_opts, on, run)
+        acting(act_on(runs, new_opts, on, run, m, meta), new_opts, on, run)
+
+      {:event, m, meta, {from, ref}} ->
+        runs = act_on(runs, new_opts, on, run, m, meta)
+        send(from, {ref, :acted})
+        acting(runs, new_opts, on, run)
 
       :stop ->
         :ok
     end
+  end
+
+  defp act_on(runs, new_opts, on, run, m, meta) do
+    name = run || meta[:run]
+    {state, acted} = Map.get_lazy(runs, name, fn -> {new(new_opts), MapSet.new()} end)
+    {state, acted} = step_acting(state, acted, on, name, m, meta)
+    Map.put(runs, name, {state, acted})
   end
 
   @doc false
@@ -306,7 +362,11 @@ defmodule TrainViz.Diagnosis do
     acted = if meta[:type] == :start, do: MapSet.new(), else: acted
     state = observe(state, measurements, meta)
     {due, acted} = due(state, acted, on)
-    for {action, f} <- due, do: perform(run, action, f)
+
+    for {actions, f} <- due,
+        action <- List.wrap(actions),
+        do: perform(run, action, Map.put(f, :epoch, meta[:epoch]))
+
     {state, acted}
   end
 
@@ -333,13 +393,23 @@ defmodule TrainViz.Diagnosis do
           id when is_binary(id) or is_atom(id) -> to_string(id)
         end
 
-      check_action!(action)
+      Enum.each(List.wrap(action), &check_action!/1)
       {key, action}
     end)
   end
 
-  defp check_action!(action) when action in [:checkpoint, :pause, :stop], do: :ok
+  defp check_action!(action) when action in [:checkpoint, :pause, :stop, :break], do: :ok
   defp check_action!(fun) when is_function(fun, 1), do: :ok
+
+  defp check_action!({:what_if, fork, change}), do: check_action!({:what_if, fork, change, []})
+
+  defp check_action!({:what_if, fork, change, opts})
+       when is_pid(fork) and (is_list(change) or is_map(change)) and is_list(opts) do
+    if change == [] or change == %{},
+      do: raise(ArgumentError, "a :what_if action needs a change, got: #{inspect(change)}")
+
+    :ok
+  end
 
   defp check_action!({kind, _} = change) when kind in [:learning_rate, :learning_rate_by],
     do: TrainViz.Control.check_change!(change)
@@ -349,10 +419,44 @@ defmodule TrainViz.Diagnosis do
       raise(
         ArgumentError,
         "an action is :checkpoint, {:learning_rate, x}, {:learning_rate_by, f}, :pause, " <>
-          ":stop or a function of the finding, got: #{inspect(other)}"
+          ":stop, :break, {:what_if, fork, change}, {:what_if, fork, change, opts} or a " <>
+          "function of the finding (or a list of these), got: #{inspect(other)}"
       )
 
   defp perform(run, :checkpoint, f), do: TrainViz.Control.change(run, {:checkpoint, f.id})
+
+  defp perform(run, :break, f) do
+    TrainViz.Control.change(run, {:checkpoint, f.id})
+    TrainViz.Control.request(run, :pause)
+
+    TrainViz.emit(%{}, %{
+      type: :change,
+      change: :break,
+      run: run,
+      epoch: f.epoch,
+      finding: f.id,
+      source: f.source,
+      title: f.title
+    })
+  end
+
+  defp perform(run, {:what_if, fork, change}, f),
+    do: perform(run, {:what_if, fork, change, []}, f)
+
+  defp perform(run, {:what_if, fork, change, opts}, _f) do
+    # TrainViz.WhatIf needs Axon; a fork that is gone, or that does not follow this run,
+    # leaves the training as it is.
+    apply(TrainViz.WhatIf, :ask, [fork, change, Keyword.merge([from: run], opts)])
+  rescue
+    error ->
+      require Logger
+
+      Logger.warning(
+        "TrainViz.Diagnosis: :what_if on #{inspect(run)}: #{Exception.message(error)}"
+      )
+  catch
+    :exit, _ -> :ok
+  end
 
   defp perform(run, action, _f) when action in [:pause, :stop],
     do: TrainViz.Control.request(run, action)

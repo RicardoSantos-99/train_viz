@@ -103,6 +103,8 @@ if Code.ensure_loaded?(Axon) do
     """
 
     @batch 1024
+    # How often a paused training looks for a resume, a stop or a change (ms).
+    @hold 50
 
     # Axon 0.8 wraps the result of a loop in an output transform; 0.9 has none.
     @output_transform Map.has_key?(Axon.Loop.__struct__(), :output_transform)
@@ -238,21 +240,10 @@ if Code.ensure_loaded?(Axon) do
 
           {:continue, state}
         end)
-        |> Axon.Loop.handle_event(:iteration_completed, fn state ->
-          case TrainViz.Control.check(run) do
-            :stop ->
-              unless @output_transform, do: finish(counter, :halted, state)
-              {:halt_loop, state}
-
-            :continue ->
-              state =
-                run
-                |> TrainViz.Control.take_changes()
-                |> Enum.reduce(state, &apply_change(&1, &2, counter, {run, hyper}))
-
-              {:continue, state}
-          end
-        end)
+        |> Axon.Loop.handle_event(
+          :iteration_completed,
+          &control(&1, counter, {run, hyper}, false)
+        )
 
       if @output_transform do
         output = Map.fetch!(loop, :output_transform)
@@ -427,7 +418,36 @@ if Code.ensure_loaded?(Axon) do
     defp after_epoch(state, checkpoint, counter, run) do
       measured = Process.get({__MODULE__, counter, :measured}, %{})
       if checkpoint, do: checkpoints(state, checkpoint, measured, counter, run)
+      control(state, counter, run, true)
+    end
 
+    # Between two steps, and at the end of an epoch: the changes asked are applied, and a
+    # pause holds the training here, applying those asked meanwhile, until it is resumed
+    # or stopped. At the end of an epoch the forks that are due start too: asked while
+    # the training is paused there (a breakpoint), they start from that very state.
+    defp control(state, counter, {name, _} = run, boundary?) do
+      state =
+        name
+        |> TrainViz.Control.take_changes()
+        |> Enum.reduce(state, &apply_change(&1, &2, counter, run))
+
+      if boundary?, do: send_forks(state, counter, run)
+
+      case TrainViz.Control.status(name) do
+        :run ->
+          {:continue, state}
+
+        :stop ->
+          unless @output_transform, do: finish(counter, :halted, state)
+          {:halt_loop, state}
+
+        :pause ->
+          Process.sleep(@hold)
+          control(state, counter, run, boundary?)
+      end
+    end
+
+    defp send_forks(state, counter, run) do
       {due, later} =
         Process.get({__MODULE__, counter, :forks}, [])
         |> Enum.split_with(fn {:fork, _, _, _, at} -> at == nil or state.epoch >= at end)
@@ -438,8 +458,6 @@ if Code.ensure_loaded?(Axon) do
         send(pid, {:train_viz_fork, ref, elem(run, 0), TrainViz.Checkpoint.snapshot(state)})
         TrainViz.emit(%{}, change_meta(state, counter, run, %{change: :fork, variants: variants}))
       end
-
-      {:continue, state}
     end
 
     defp checkpoints(state, %{best: best, every: every}, measured, counter, run) do

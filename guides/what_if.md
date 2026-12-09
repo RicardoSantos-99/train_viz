@@ -171,6 +171,30 @@ and its branches are runs of their own: with `record:` in `:attach`, each has a 
 whose `forked_from` says which experiment, role and seed it was. **Continue with it**,
 in the widget, forks the base with the change to train on to the end.
 
+## Breakpoints
+
+```elixir
+TrainViz.Diagnosis.act(
+  %{"plateau" => [:break, {:what_if, fork, [learning_rate: 3.0e-4], seeds: 5}]},
+  run: "base"
+)
+```
+
+A finding of the diagnosis can stop the training where it appears, as a breakpoint
+stops a program. Findings seen at the end of an epoch (a plateau, overfitting, updates
+too large) act before the next epoch starts: the training waits for the decision. So
+`:break` stops it at the end of that very epoch, keeps a checkpoint there (named after
+the finding) and pauses; `TrainViz.Kino.Progress` says why, and its **Resume** goes
+on. A finding seen during an epoch (a NaN, the loss spiking) breaks at the next step.
+
+While the training is paused there, everything asked of it applies to that moment: a
+checkpoint, a new learning rate (the slider in Progress), and the forks and what-ifs,
+whose branches start from that state and train while it waits.
+`{:what_if, fork, change}` asks one as the finding appears, from the run of the
+finding; the two together stop the training at a plateau and test a lower learning
+rate against chance from there, before deciding how to go on. `on:` in
+`TrainViz.Kino.Diagnosis` takes the same actions.
+
 ## Costs
 
 Every branch holds its own copy of the weights and of the optimizer's state, and they

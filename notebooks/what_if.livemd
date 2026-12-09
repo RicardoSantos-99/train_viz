@@ -201,6 +201,50 @@ the pairs moves: few, but not chance. A learning rate of 0.03, which made the lo
 in every pair, changed no answer at all (`TrainViz.WhatIf.examples(fork, 2, ...)`): the
 network got less sure of the same answers.
 
+## When a finding asks the question
+
+The same training again, as `"spirals again"`, this time with nobody choosing the
+moment. The diagnosis follows it, and a finding acts when it appears: at a **plateau**
+(the training loss improved by less than 0.5% in five epochs), stop there, and ask
+whether a lower learning rate would get it moving.
+
+```elixir
+fork2 = TrainViz.Fork.start(run: "spirals again", build: build, data: train, attach: attach)
+
+TrainViz.Diagnosis.act(
+  %{"plateau" => [:break, {:what_if, fork2, [learning_rate: 0.003], seeds: 5, epochs: 4}]},
+  run: "spirals again"
+)
+
+TrainViz.Kino.Progress.new(run: "spirals again")
+```
+
+```elixir
+TrainViz.Kino.WhatIf.new(fork2, changes: [[learning_rate: 0.003]], seeds: 5, epochs: 4)
+```
+
+`:break` is a breakpoint. A finding seen at the end of an epoch acts before the next
+epoch starts (the training waits for the decision), so the training stops at the end
+of that very epoch: a checkpoint is kept there, and Progress says why it paused. The
+what-if starts its ten branches from that state while the training waits. When the
+widget above has its verdict, press **Resume** in Progress; this cell returns when the
+training ends.
+
+```elixir
+build.(%{})
+|> TrainViz.Axon.attach(
+  [run: "spirals again", hyperparams: %{learning_rate: 0.01, dropout: 0.1}] ++ attach
+)
+|> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
+```
+
+The plateau shows up at epoch 19. From there, a learning rate of 0.003 lowers the
+validation loss by about 0.002 on average, better in 2 pairs of 5, while the placebo
+branches end 0.05 apart: chance. Whatever holds the training back at that point, it is
+not that the learning rate is too high. While it was paused, the **What if?** button
+could have asked other changes from the same state, the slider in Progress could have
+changed the learning rate before resuming.
+
 ## Reading it well
 
 * **The horizon.** Four epochs after the change is not the end of the training. A lower
@@ -219,4 +263,5 @@ network got less sure of the same answers.
 
 ```elixir
 TrainViz.Fork.close(fork)
+TrainViz.Fork.close(fork2)
 ```

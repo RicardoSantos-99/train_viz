@@ -95,9 +95,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
         %{type: :change} = m ->
           state =
-            if m[:change] == :learning_rate and is_number(m[:value]),
-              do: %{state | learning_rate: m[:value]},
-              else: state
+            case m do
+              %{change: :learning_rate, value: v} when is_number(v) -> %{state | learning_rate: v}
+              # A breakpoint paused the run: the button resumes it.
+              %{change: :break} -> %{state | control: "pause"}
+              _ -> state
+            end
 
           %{state | changes: Enum.take([change_text(m) | state.changes], 8)}
 
@@ -165,7 +168,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     defp change_text(m) do
-      at = "epoch #{m[:epoch]}, step #{m[:step]}"
+      at =
+        if m[:step],
+          do: "epoch #{m[:epoch]}, step #{m[:step]}",
+          else: "end of epoch #{m[:epoch]}"
 
       text =
         case m do
@@ -178,8 +184,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           %{change: :learning_rate, value: v} ->
             "learning rate → #{fmt(v)}"
 
+          %{change: :checkpoint, reason: reason} when reason not in [nil, :requested] ->
+            "checkpoint kept (#{reason})"
+
           %{change: :checkpoint} ->
             "checkpoint kept"
+
+          %{change: :break, title: title} ->
+            "paused at a breakpoint: #{title}"
 
           %{change: :fork, variants: vs} ->
             "forked into #{length(vs)}"
