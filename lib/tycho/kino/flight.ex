@@ -90,7 +90,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             if meta[:type] == :spike,
               do: Kino.JS.Live.cast(widget, {:spike, Flight.spike(measurements, meta)})
           end,
-          Keyword.take(opts, [:run])
+          Tycho.Kino.Assets.listening(widget, opts)
         )
       end
 

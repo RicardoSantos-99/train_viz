@@ -88,7 +88,9 @@ curves:
 
 Two widgets of the same kind on different runs (say `Tycho.Kino.Curves.new(run: "adam")`
 and `Tycho.Kino.Curves.new(run: "sgd")`) live side by side. Creating one again for the same run
-replaces the earlier one, so re-evaluating a cell does not draw twice.
+replaces the earlier one, so re-evaluating a cell does not draw twice. If the earlier one is
+in another cell, it says that it no longer follows the training; to keep both, give one an
+`id:` of its own (`Tycho.Kino.Curves.new(id: :second)`).
 
 ## Pausing and stopping
 

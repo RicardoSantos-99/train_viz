@@ -51,10 +51,19 @@ if Code.ensure_loaded?(Kino.VegaLite) do
           _, _ ->
             :ok
         end,
-        Keyword.take(opts, [:run])
+        Keyword.take(opts, [:run]) ++ [replaced: fn -> replaced(frame) end]
       )
 
       Kino.Layout.grid([chart, frame])
+    end
+
+    @doc false
+    # A chart of Kino.VegaLite shows no notice of ours: the frame under it does.
+    def replaced(frame) do
+      Kino.Frame.append(frame, Kino.Markdown.new("**" <> Tycho.Kino.Assets.replaced() <> "**"))
+    catch
+      # The frame of a cell evaluated again is gone.
+      :exit, _ -> :ok
     end
 
     defp validation_curves(frame, state, measurements, epoch) do

@@ -72,20 +72,24 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       only = Keyword.get(opts, :seeds)
       widget = Kino.JS.Live.new(__MODULE__, %{state: empty_state()})
 
-      Tycho.listen(id, fn measurements, meta ->
-        case meta do
-          %{type: type, seeds: group}
-          when type in [:seeds_start, :seed_start, :seed_done, :seeds_done] ->
-            if only == nil or only == group,
-              do: Kino.JS.Live.cast(widget, {type, measurements, meta})
+      Tycho.listen(
+        id,
+        fn measurements, meta ->
+          case meta do
+            %{type: type, seeds: group}
+            when type in [:seeds_start, :seed_start, :seed_done, :seeds_done] ->
+              if only == nil or only == group,
+                do: Kino.JS.Live.cast(widget, {type, measurements, meta})
 
-          %{type: :epoch, run: run} when is_binary(run) ->
-            Kino.JS.Live.cast(widget, {:epoch, measurements, meta})
+            %{type: :epoch, run: run} when is_binary(run) ->
+              Kino.JS.Live.cast(widget, {:epoch, measurements, meta})
 
-          _ ->
-            :ok
-        end
-      end)
+            _ ->
+              :ok
+          end
+        end,
+        Tycho.Kino.Assets.listening(widget, [])
+      )
 
       widget
     end

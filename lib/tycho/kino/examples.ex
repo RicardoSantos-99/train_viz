@@ -93,7 +93,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             _ -> :ok
           end
         end,
-        Keyword.take(opts, [:run])
+        Tycho.Kino.Assets.listening(widget, opts)
       )
 
       widget
@@ -155,7 +155,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
               :ok
           end
         end,
-        Keyword.take(opts, [:run])
+        Tycho.Kino.Assets.listening(widget, opts)
       )
 
       widget

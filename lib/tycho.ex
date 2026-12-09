@@ -39,12 +39,19 @@ defmodule Tycho do
   listener is kept per run: listeners with the same `id` and different runs live side
   by side. That is why two widgets of the same kind, one per run, need no `id:` of
   their own, while re-evaluating a widget's cell still replaces it.
+
+  With `replaced: fun`, `fun.()` is called if another listener takes this one's place: how
+  a widget that stopped following the training says so.
   """
   def listen(id, fun, opts \\ []) when is_function(fun, 2) do
     filter = Keyword.get(opts, :run)
     handler = if filter == nil, do: id, else: {id, {:run, to_string(filter)}}
+    replaced = for %{id: ^handler, config: {_, _, f}} <- :telemetry.list_handlers(@event), do: f
     :telemetry.detach(handler)
-    :ok = :telemetry.attach(handler, @event, &__MODULE__.__dispatch__/4, {fun, filter})
+    config = {fun, filter, Keyword.get(opts, :replaced)}
+    :ok = :telemetry.attach(handler, @event, &__MODULE__.__dispatch__/4, config)
+    for f <- replaced, f != nil, do: f.()
+    :ok
   end
 
   @doc "Removes the listeners registered with `id`, for every run."
@@ -57,9 +64,10 @@ defmodule Tycho do
   end
 
   @doc false
-  def __dispatch__(_event, measurements, metadata, {fun, nil}), do: fun.(measurements, metadata)
+  def __dispatch__(_event, measurements, metadata, {fun, nil, _}),
+    do: fun.(measurements, metadata)
 
-  def __dispatch__(_event, measurements, metadata, {fun, filter}) do
+  def __dispatch__(_event, measurements, metadata, {fun, filter, _}) do
     if same_run?(Map.get(metadata, :run), filter), do: fun.(measurements, metadata), else: :ok
   end
 

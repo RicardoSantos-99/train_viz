@@ -47,42 +47,44 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
       only = opts[:runs] && MapSet.new(opts[:runs], &to_string/1)
 
-      Tycho.listen(id, fn measurements, meta ->
-        name = run_name(Map.get(meta, :run))
-        hyper = Map.get(meta, :hyperparams, %{})
+      Tycho.listen(
+        id,
+        fn measurements, meta ->
+          name = run_name(Map.get(meta, :run))
+          hyper = Map.get(meta, :hyperparams, %{})
 
-        case if(only == nil or MapSet.member?(only, name), do: meta, else: :skip) do
-          :skip ->
-            :ok
+          case if(only == nil or MapSet.member?(only, name), do: meta, else: :skip) do
+            :skip ->
+              :ok
 
-          %{type: :step, step: step} ->
-            points =
-              Agent.get_and_update(state, &record(&1, name, hyper, measurements, step, alpha))
+            %{type: :step, step: step} ->
+              points =
+                Agent.get_and_update(state, &record(&1, name, hyper, measurements, step, alpha))
 
-            for %{metric: m} = p <- points, c = charts[m] do
-              Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
-            end
+              for %{metric: m} = p <- points, c = charts[m] do
+                Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
+              end
 
-          %{type: :epoch} ->
-            {points, rows, columns} =
-              Agent.get_and_update(state, fn s ->
-                {points, s} = validation(s, name, hyper, measurements, meta, metrics)
-                s = Map.update!(s, name, &%{&1 | epochs: &1.epochs + 1})
-                {{points, summary(s, metrics), columns(s, metrics)}, s}
-              end)
+            %{type: :epoch} ->
+              {points, rows, columns} =
+                Agent.get_and_update(state, fn s ->
+                  {points, s} = validation(s, name, hyper, measurements, meta, metrics)
+                  s = Map.update!(s, name, &%{&1 | epochs: &1.epochs + 1})
+                  {{points, summary(s, metrics), columns(s, metrics)}, s}
+                end)
 
-            for %{metric: m} = p <- points, c = charts[m] do
-              Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
-            end
+              for %{metric: m} = p <- points, c = charts[m] do
+                Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
+              end
 
-            # Markdown and not Kino.DataTable: replacing a JS widget every epoch (which may
-            # last milliseconds) triggers a race in Livebook's channel and freezes the page.
-            Kino.Frame.render(table, Kino.Markdown.new(markdown(rows, columns)))
+              # Markdown and not Kino.DataTable: replacing a JS widget every epoch (which may
+              # last milliseconds) triggers a race in Livebook's channel and freezes the page.
+              Kino.Frame.render(table, Kino.Markdown.new(markdown(rows, columns)))
 
-          _ ->
-            :ok
-        end
-      end)
+            _ ->
+              :ok
+          end
+        end, replaced: fn -> Tycho.Kino.Curves.replaced(table) end)
 
       Kino.Layout.grid(Enum.map(metrics, &charts[&1]) ++ [table])
     end

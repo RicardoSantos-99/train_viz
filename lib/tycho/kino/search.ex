@@ -45,20 +45,24 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       only = Keyword.get(opts, :search)
       widget = Kino.JS.Live.new(__MODULE__, %{})
 
-      Tycho.listen(id, fn measurements, meta ->
-        case meta do
-          %{type: type, search: search}
-          when type in [:search_start, :trial_start, :trial_done, :search_done] ->
-            if only == nil or only == search,
-              do: Kino.JS.Live.cast(widget, {type, measurements, meta})
+      Tycho.listen(
+        id,
+        fn measurements, meta ->
+          case meta do
+            %{type: type, search: search}
+            when type in [:search_start, :trial_start, :trial_done, :search_done] ->
+              if only == nil or only == search,
+                do: Kino.JS.Live.cast(widget, {type, measurements, meta})
 
-          %{type: :epoch, run: run} when is_binary(run) ->
-            Kino.JS.Live.cast(widget, {:epoch, measurements, meta})
+            %{type: :epoch, run: run} when is_binary(run) ->
+              Kino.JS.Live.cast(widget, {:epoch, measurements, meta})
 
-          _ ->
-            :ok
-        end
-      end)
+            _ ->
+              :ok
+          end
+        end,
+        Tycho.Kino.Assets.listening(widget, [])
+      )
 
       widget
     end

@@ -4,6 +4,9 @@ defmodule Tycho.Kino.Assets do
   # serves lib/tycho/kino/x.js as main.js, and every file it imports ("./y.js",
   # followed through their own imports) under its own name. Each is read at compile
   # time and recompiles the widget when it changes.
+  #
+  # It also gives the widget what it says when another one takes its place as the
+  # listener of a training (the same `id:` and `run:`): see `listening/2`.
 
   @dir __DIR__
 
@@ -12,6 +15,52 @@ defmodule Tycho.Kino.Assets do
       for {name, path} <- Tycho.Kino.Assets.files(main) do
         Module.put_attribute(__MODULE__, :external_resource, path)
         Module.put_attribute(__MODULE__, :inline_assets, {name, File.read!(path)})
+      end
+
+      @before_compile Tycho.Kino.Assets
+    end
+  end
+
+  @doc """
+  The options of `Tycho.listen/3` for `widget`: the run it follows, and the notice it shows
+  if another one takes its place. A cell evaluated again replaces its own widget, which is
+  gone from the page: nobody sees that notice.
+  """
+  def listening(widget, opts) do
+    Keyword.take(opts, [:run]) ++ [replaced: fn -> send(widget.pid, :tycho_replaced) end]
+  end
+
+  @replaced "Another widget of this kind took this one's place: this one no longer follows " <>
+              "the training. To keep both, give one of them an id of its own (id: :second) " <>
+              "or each the run it follows (run:)."
+
+  @doc "What a replaced widget says."
+  def replaced, do: @replaced
+
+  # Around the widget's own callbacks: the notice goes to the pages that show it now, and to
+  # those that open later (two widgets made in one cell are drawn after the second one).
+  defmacro __before_compile__(env) do
+    info? = Module.defines?(env.module, {:handle_info, 2})
+
+    quote do
+      defoverridable handle_connect: 1
+
+      def handle_connect(ctx) do
+        if ctx.assigns[:tycho_replaced], do: send(self(), :tycho_replaced)
+        super(ctx)
+      end
+
+      if unquote(info?), do: defoverridable(handle_info: 2)
+
+      def handle_info(:tycho_replaced, ctx) do
+        Kino.JS.Live.Context.broadcast_event(ctx, "tycho_replaced", Tycho.Kino.Assets.replaced())
+        {:noreply, Kino.JS.Live.Context.assign(ctx, tycho_replaced: true)}
+      end
+
+      if unquote(info?) do
+        def handle_info(message, ctx), do: super(message, ctx)
+      else
+        def handle_info(_message, ctx), do: {:noreply, ctx}
       end
     end
   end
