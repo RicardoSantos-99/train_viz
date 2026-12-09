@@ -203,7 +203,11 @@ model's `.grad` and its mode (train or eval) are left as they were; dropout is o
 the step is taken apart. Only the shares, losses, targets, predictions and the first 8
 inputs of each example cross, and a recording keeps them: `TrainViz.Kino.Flight.new(
 recording: path)` and `TrainViz.Flight.explain/2` read them back. Taking a step apart
-costs a backward pass per example of its batch.
+costs a few forward passes (the shares of all the examples come from one forward-mode
+derivative, `torch.func.jvp`) and a backward pass for each of the 12 largest (the length
+of its own gradient): on a CPU, 1.2 s for a small convolutional network and a batch of
+128, where a backward pass per example takes 10 s. A model that forward mode cannot go
+through is taken apart that slower way.
 
 ## What if, against chance
 

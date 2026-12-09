@@ -449,6 +449,24 @@ class RunTest(unittest.TestCase):
         self.assertEqual(spikes[1]["flight"],
                          {"index": 36, "error": "no batch: give batch=(x, y) to run.step()"})
 
+        # In forward mode, the same shares as a backward pass per example (the lengths of
+        # the largest only); and a model forward mode cannot go through takes that way.
+        from train_viz import flight as flight_module
+
+        batch = (torch.randn(16, 4), torch.randn(16, 1) * 3)
+        fast = flight_module.explain(model, loss_fn, batch)["examples"]
+        along = flight_module._along
+        flight_module._along = lambda *args: 1 / 0
+        try:
+            slow = flight_module.explain(model, loss_fn, batch)["examples"]
+        finally:
+            flight_module._along = along
+        for f, b in zip(fast, slow):
+            self.assertAlmostEqual(f["share"], b["share"], places=4)
+            self.assertTrue(f["norm"] is None or abs(f["norm"] - b["norm"]) < 1e-4)
+        self.assertEqual(sum(f["norm"] is None for f in fast), 16 - flight_module._NORMS)
+        self.assertNotIn(None, [b["norm"] for b in slow])
+
         # A loss it cannot apply: the spike says why, and the training goes on.
         run = Run("bad", path=self.path + "2", git=False)
         run.start(flight={"model": model, "loss": lambda p, t: p.foo})

@@ -71,17 +71,27 @@ def finding(steps, step, ratio, before):
     }
 
 
+# The examples whose own gradient's length is measured, the largest shares in size first:
+# as many as TrainViz.Kino.Flight draws as bars.
+_NORMS = 12
+
+
 def explain(model, loss_fn, batch, classes=None):
     """Each example's share of the step's gradient: its gradient projected on the sum of
     the batch's, over that sum's length squared (the shares add up to 1), with the
     weights as they are, in inference mode (no dropout), without touching the
     parameters' `.grad`. `batch` is `(x, y)` (tensors, one row per example), or `(x, y,
-    index)` with each row's index in the data."""
+    index)` with each row's index in the data.
+
+    The projections of all the examples come from one forward-mode derivative (the
+    per-example losses along the step's gradient: a few forward passes), and the
+    lengths of the largest ones' own gradients from a backward pass each; a model that
+    forward mode cannot go through takes a backward pass per example instead."""
     import torch
 
     x, y, index = _batch(batch)
-    params = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
-    tensors = [p for _, p in params]
+    named = [(n, p) for n, p in model.named_parameters() if p.requires_grad]
+    tensors = [p for _, p in named]
     # Each module's own mode, put back after: a module the training keeps in eval mode
     # (a frozen batch norm) stays so.
     modes = [(m, m.training) for m in model.modules()]
@@ -96,28 +106,37 @@ def explain(model, loss_fn, batch, classes=None):
                 return [torch.zeros_like(p) if g is None else g.detach()
                         for g, p in zip(gs, tensors)]
 
+            def dot(a, b):
+                return sum(float((u * v).sum()) for u, v in zip(a, b))
+
             total = grad(sum(losses))
-            length2 = sum(float((t * t).sum()) for t in total)
-            examples = []
-            for i, loss in enumerate(losses):
-                g = grad(loss)
-                dot = sum(float((a * b).sum()) for a, b in zip(g, total))
-                examples.append({
-                    _A("row"): i,
-                    _A("index"): None if index is None else index[i],
-                    _A("loss"): float(loss.detach()),
-                    _A("share"): dot / length2 if length2 > 0 else 0.0,
-                    _A("norm"): math.sqrt(sum(float((a * a).sum()) for a in g)),
-                    _A("target"): _answer(y, i, classes, out),
-                    _A("prediction"): _answer(out.detach(), i, classes),
-                    _A("input"): _input(x, i),
-                })
+            length2 = dot(total, total)
+            try:
+                dots = _along(model, named, loss_fn, x, y, total)
+                largest = sorted(range(len(losses)), key=lambda i: -abs(dots[i]))[:_NORMS]
+                norms = {i: math.sqrt(dot(g, g)) for i in largest for g in [grad(losses[i])]}
+            except Exception:
+                dots, norms = [], {}
+                for i, loss in enumerate(losses):
+                    g = grad(loss)
+                    dots.append(dot(g, total))
+                    norms[i] = math.sqrt(dot(g, g))
+            examples = [{
+                _A("row"): i,
+                _A("index"): None if index is None else index[i],
+                _A("loss"): float(loss.detach()),
+                _A("share"): dots[i] / length2 if length2 > 0 else 0.0,
+                _A("norm"): norms.get(i),
+                _A("target"): _answer(y, i, classes, out),
+                _A("prediction"): _answer(out.detach(), i, classes),
+                _A("input"): _input(x, i),
+            } for i, loss in enumerate(losses)]
     finally:
         for m, training in modes:
             m.training = training
 
     layers = {}
-    for (name, _), t in zip(params, total):
+    for (name, _), t in zip(named, total):
         layer = name.split(".")[0]
         layers[layer] = layers.get(layer, 0.0) + float((t * t).sum())
     per_loss = sorted(e[_A("loss")] for e in examples)
@@ -127,6 +146,24 @@ def explain(model, loss_fn, batch, classes=None):
         _A("median_loss"): per_loss[len(per_loss) // 2] if per_loss else None,
         _A("layers"): [{_A("name"): k, _A("norm"): math.sqrt(v)} for k, v in layers.items()],
     }
+
+
+def _along(model, named, loss_fn, x, y, direction):
+    """The derivative of each example's loss along `direction` (its gradient's dot
+    product with it), all at once, in forward mode."""
+    import torch
+    from torch.func import functional_call, jvp
+
+    params = {n: p.detach() for n, p in named}
+    tangents = {n: d for (n, _), d in zip(named, direction)}
+
+    def per_example(ps):
+        out = functional_call(model, ps, (x,))
+        return torch.stack([loss_fn(out[i:i + 1], y[i:i + 1]).reshape(())
+                            for i in range(len(out))])
+
+    _, dots = jvp(per_example, (params,), (tangents,))
+    return [float(d) for d in dots]
 
 
 def _batch(batch):
