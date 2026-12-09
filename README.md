@@ -27,7 +27,7 @@ In Livebook:
 
 ```elixir
 Mix.install([
-  {:tycho, github: "RicardoSantos-99/tycho"},
+  {:tycho, "~> 0.1"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
