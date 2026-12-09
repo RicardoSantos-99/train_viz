@@ -50,11 +50,10 @@ defmodule Tycho.Topology do
     }
   end
 
-  @doc """
-  The activations of every layer for the inputs `x` (`{samples, inputs}`), with the
-  parameters `params` (`%{"dense_0" => %{"kernel" => t, "bias" => t}, ...}`): a list
-  with one `{samples, units}` tensor per layer, the last being the output.
-  """
+  @doc false
+  # The activations of every layer for the inputs `x` (`{samples, inputs}`), with the
+  # parameters `params` (`%{"dense_0" => %{"kernel" => t, "bias" => t}, ...}`): a list
+  # with one `{samples, units}` tensor per layer, the last being the output.
   def forward(topology, params, x) do
     topology = from(topology)
     h = Nx.as_type(x, :f32)
@@ -91,21 +90,19 @@ defmodule Tycho.Topology do
     end
   end
 
-  @doc """
-  Like `from/1`, but returns `{:ok, topology}` or `:error` for models that are not a
-  chain of dense layers (convolutions, several inputs...).
-  """
+  @doc false
+  # Like `from/1`, but returns `{:ok, topology}` or `:error` for models that are not a
+  # chain of dense layers (convolutions, several inputs...).
   def try_from(model) do
     {:ok, from(model)}
   rescue
     ArgumentError -> :error
   end
 
-  @doc """
-  The layers of `params` that have a `"kernel"` (dense, convolution...), as
-  `[{name, %{"kernel" => t, ...}}]`, in the given `order` of names or, without one, in
-  natural order (`dense_2` before `dense_10`).
-  """
+  @doc false
+  # The layers of `params` that have a `"kernel"` (dense, convolution...), as
+  # `[{name, %{"kernel" => t, ...}}]`, in the given `order` of names or, without one, in
+  # natural order (`dense_2` before `dense_10`).
   def kernel_layers(params, order \\ nil) do
     layers = for {name, %{"kernel" => %Nx.Tensor{}} = p} <- params, do: {to_string(name), p}
 
@@ -132,7 +129,8 @@ defmodule Tycho.Topology do
     end)
   end
 
-  @doc "Accepts a ready topology or an Axon model."
+  @doc false
+  # Accepts a ready topology or an Axon model.
   def from(%{input: %{units: _}, layers: [_ | _]} = topology), do: topology
 
   def from(model) do

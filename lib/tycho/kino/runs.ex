@@ -123,7 +123,7 @@ if Code.ensure_loaded?(Kino) do
       widgets =
         for kind <- analyses(run) do
           case kind do
-            :curves -> Tycho.Kino.curves(run: as, id: id.(:curves))
+            :curves -> Tycho.Kino.Curves.new(run: as, id: id.(:curves))
             :diagnosis -> Tycho.Kino.Diagnosis.new(run: as, id: id.(:diagnosis))
             :health -> Tycho.Kino.Health.new(run: as, id: id.(:health))
             :histograms -> Tycho.Kino.Histograms.new(run: as, id: id.(:histograms))

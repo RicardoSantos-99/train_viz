@@ -5,7 +5,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     and contour lines) or 3D (drag to turn it). See `Tycho.Landscape` for what is
     computed.
 
-        Tycho.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
+        Tycho.Kino.Landscape.new(model, x, y, loss: :binary_cross_entropy)
 
         # then train one or more runs with Tycho.Axon.attach(run: "...")
 
@@ -40,8 +44,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @compute ~w(loss samples resolution plane center margin span seed)a
 
-    def new(model, {x, y}, opts) do
-      Tycho.Args.options!(opts, @compute ++ ~w(runs run id)a, "Tycho.Kino.Landscape.new/3")
+    def new(model, x, y, opts) do
+      Tycho.Args.options!(opts, @compute ++ ~w(runs run id)a, "Tycho.Kino.Landscape.new/4")
       x = Tycho.Args.tensor!(x, "x")
       y = Tycho.Args.tensor!(y, "y")
       Tycho.Args.same_rows!(x, y)

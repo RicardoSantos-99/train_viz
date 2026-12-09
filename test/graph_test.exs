@@ -43,7 +43,7 @@ defmodule Tycho.Kino.GraphTest do
   test "widget from an Axon model, with samples" do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :tanh) |> Axon.dense(1)
     x = Nx.iota({5, 2}, type: :f32)
-    widget = Graph.new(model, id: :test_graph_model, samples: x, labels: Nx.iota({5, 1}))
+    widget = Graph.new(model, id: :test_graph_model, inputs: x, labels: Nx.iota({5, 1}))
 
     Tycho.emit(%{}, %{
       type: :epoch,
@@ -177,7 +177,7 @@ defmodule Tycho.Kino.GraphTest do
 
       %{opts: opts} =
         connect(
-          Graph.new(model, id: :test_image, samples: x, labels: Nx.tensor([0, 1, 0, 1, 0, 1]))
+          Graph.new(model, id: :test_image, inputs: x, labels: Nx.tensor([0, 1, 0, 1, 0, 1]))
         )
 
       assert opts.topology.input == %{name: "x", units: 16, image: [4, 4, 1]}

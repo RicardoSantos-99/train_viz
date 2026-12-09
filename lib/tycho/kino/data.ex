@@ -15,7 +15,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     correlation with it.
 
     Options: those of `Tycho.Data.check/3` (`:test`, `:features`, `:classes`,
-    `:image`, `:sample`, `:task`).
+    `:image`, `:samples`, `:task`).
     """
 
     use Kino.JS

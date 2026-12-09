@@ -6,6 +6,10 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
     their state and value, a **Stop** button and **Keep only this** (which stops the
     others).
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         fork = Tycho.Fork.start(run: "base", build: build, data: data)
         Tycho.Kino.Fork.new(fork,
           variants: [

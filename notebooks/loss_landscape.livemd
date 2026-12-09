@@ -57,7 +57,7 @@ in the background (a few seconds: 961 points, each a forward pass over 256 sampl
 * The slider and ▶ replay the training epoch by epoch.
 
 ```elixir
-Tycho.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
+Tycho.Kino.Landscape.new(model, x, y, loss: :binary_cross_entropy)
 ```
 
 ```elixir

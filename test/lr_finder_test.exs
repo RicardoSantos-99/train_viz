@@ -60,7 +60,7 @@ defmodule Tycho.LRFinderTest do
   end
 
   test "the chart widget takes the events" do
-    chart = Tycho.Kino.lr_finder(id: :test_lr_chart)
+    chart = Tycho.Kino.LRFinder.new(id: :test_lr_chart)
     Tycho.emit(%{}, %{type: :lr_range_start})
     Tycho.emit(%{"lr" => 0.1, "loss" => 1.0, "smooth" => 1.0}, %{type: :lr_range})
     Tycho.emit(%{}, %{type: :lr_range_done, result: %{suggestion: 0.01, min_loss: 0.002}})

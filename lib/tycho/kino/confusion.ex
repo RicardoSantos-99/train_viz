@@ -19,12 +19,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `y` can be the class index (`{n}` or `{n, 1}`) or one-hot (`{n, classes}`).
 
     Options:
-      * `:classes` (or `:outputs`) — class names;
-      * `:features` (or `:inputs`) — input names, for the example list (only the first 12
+      * `:classes` — class names;
+      * `:features` — input names, for the example list (only the first 12
         inputs are shown);
       * `:image` — show the examples of a cell as pictures: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `Tycho.Image`);
-      * `:samples` (or `:max_samples`) — how many rows of `x` to use (default 2000, evenly
+      * `:samples` — how many rows of `x` to use (default 2000, evenly
         spaced, so data sorted by class keeps every class);
       * `:link` — see `Tycho.Selection`: clicking an example picks it in the other
         widgets on the same data, and an example picked in them is highlighted here;
@@ -41,7 +41,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(classes outputs features inputs image samples max_samples link run id)a,
+        ~w(classes features image samples link run id)a,
         "Tycho.Kino.Confusion.new/4"
       )
 
@@ -54,7 +54,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       Tycho.Predict.check_input!(model, x)
       id = Keyword.get(opts, :id, :tycho_confusion)
       link = Tycho.Selection.link(x, opts)
-      samples = Keyword.get(opts, :samples, Keyword.get(opts, :max_samples, 2000))
+      samples = Keyword.get(opts, :samples, 2000)
       {[x, y], indices} = Tycho.Args.sample([x, y], samples)
       count = length(indices)
       labels = Tycho.Examples.labels!(y, "Tycho.Kino.Confusion")
@@ -69,8 +69,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           client: %{
-            classes: Keyword.get(opts, :classes, Keyword.get(opts, :outputs)),
-            inputs: Keyword.get(opts, :features, Keyword.get(opts, :inputs, [])),
+            classes: Keyword.get(opts, :classes),
+            inputs: Keyword.get(opts, :features, []),
             indices: indices,
             samples: shown,
             n_inputs: n_inputs,

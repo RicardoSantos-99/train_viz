@@ -125,7 +125,7 @@ The curves, and the attention for six test sequences (the buttons above the maps
 one; the tokens are the digits):
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 ```elixir

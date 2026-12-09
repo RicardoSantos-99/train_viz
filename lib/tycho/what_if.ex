@@ -2,6 +2,10 @@ defmodule Tycho.WhatIf do
   @moduledoc """
   "What if I had changed it at epoch 12?", answered against chance.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   Two trainings that start from the same weights drift apart even without any
   change: another order of the batches, other dropout masks. So a branch with a
   change, compared with the training it came from, measures the change *and* that

@@ -26,9 +26,25 @@ defmodule Tycho.Args do
     end
   end
 
+  # Options renamed before 0.1, so that every widget names the same thing alike.
+  @renamed %{
+    inputs: :features,
+    outputs: :classes,
+    max_samples: :samples,
+    sample: :samples,
+    samples: :inputs
+  }
+
   defp hint(key, known) do
     name = Atom.to_string(key)
+    renamed = @renamed[key]
 
+    if renamed in known,
+      do: "#{inspect(key)} (it is #{inspect(renamed)} now)",
+      else: closest(key, name, known)
+  end
+
+  defp closest(key, name, known) do
     case Enum.max_by(known, &String.jaro_distance(name, Atom.to_string(&1)), fn -> nil end) do
       nil ->
         inspect(key)

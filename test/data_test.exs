@@ -74,7 +74,7 @@ defmodule Tycho.DataTest do
     assert Enum.map(r.classes, & &1.train) == [358, 42]
     assert r.features |> hd() |> Map.fetch!(:histogram) |> Enum.sum() == 100
 
-    assert Data.check(x, y, sample: :all).sampled == 400
+    assert Data.check(x, y, samples: :all).sampled == 400
   end
 
   test "images: pixels as a whole, a mean image per class, outliers by distance" do

@@ -3,6 +3,10 @@ defmodule Tycho.Remote do
   A training on another machine, watched from here: its events arrive as if it ran in
   this notebook, so every widget rendered here draws it, and Pause / Stop go back.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   ## From a connected node
 
   The training runs in a distributed node, on the GPU box:

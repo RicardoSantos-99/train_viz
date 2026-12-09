@@ -44,7 +44,7 @@ do about it. The tabs below hold the details:
 script, or in a test that should fail when the data goes bad.
 
 Statistics, histograms, outliers and mean images come from a sample of the rows
-(`sample:`, a million values by default, about 1300 MNIST digits); NaN, duplicates,
+(`samples:`, a million values by default, about 1300 MNIST digits); NaN, duplicates,
 leakage and class counts always cover every row. On the binary backend all of MNIST,
 train and test, takes about two seconds. Duplicates are exact copies, byte for byte:
 near-duplicates (the same photo, resized) are not found.

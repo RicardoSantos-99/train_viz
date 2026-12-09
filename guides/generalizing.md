@@ -6,7 +6,7 @@ examples it does not train on.
 ## Validation
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 ```elixir

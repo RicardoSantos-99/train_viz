@@ -15,10 +15,9 @@ defmodule Tycho.Image do
   compare: a faint digit stays faint.
   """
 
-  @doc """
-  `{h, w, c, order}` for the examples of `x`, `order` being `:last` or `:first`; `image`
-  overrides the guess. Raises when the shape is not an image.
-  """
+  @doc false
+  # `{h, w, c, order}` for the examples of `x`, `order` being `:last` or `:first`; `image`
+  # overrides the guess. Raises when the shape is not an image.
   def layout(x, image \\ nil)
 
   def layout(x, nil) do
@@ -48,10 +47,9 @@ defmodule Tycho.Image do
   def layout(_x, true),
     do: raise(ArgumentError, "image: true is only valid where the layout is guessed")
 
-  @doc """
-  The examples of `x` as `%{w, h, c, data}`, `data` being one base64 string of
-  `h · w · c` bytes (row by row, channels last) per example.
-  """
+  @doc false
+  # The examples of `x` as `%{w, h, c, data}`, `data` being one base64 string of
+  # `h · w · c` bytes (row by row, channels last) per example.
   def encode(x, layout \\ nil) do
     {h, w, c, order} =
       if is_tuple(layout) and tuple_size(layout) == 4, do: layout, else: layout(x, layout)

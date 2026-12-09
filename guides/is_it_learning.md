@@ -5,7 +5,7 @@ The first question of every training. Four widgets answer it from different dist
 ## Curves
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 Every metric of the step events, by step: the loss and the training metrics. The loss
@@ -47,7 +47,7 @@ validation dashed when there is one, and a table with each run's last and best v
 ## The network as a graph
 
 ```elixir
-Tycho.Kino.Graph.new(model, samples: x, labels: y)
+Tycho.Kino.Graph.new(model, inputs: x, labels: y)
 ```
 
 Two views of the same network, redrawn every epoch.
@@ -82,7 +82,7 @@ Tycho.Kino.Decision.new(model, x, y, classes: ["no", "yes"])
 For two inputs (or two chosen with `axes:`, the others on sliders): the class the network
 picks at every point of the plane, stronger where it is sure, with the samples on top
 and the ones it gets wrong outlined. An epoch slider goes back in time. For a single
-perceptron, `Tycho.Kino.boundary/3` draws just its line.
+perceptron, `Tycho.Kino.Boundary` draws just its line.
 
 Notebooks: `milestone1_perceptron.livemd`, `network_as_graph.livemd`,
 `game_agent.livemd`, `compare_runs.livemd`.

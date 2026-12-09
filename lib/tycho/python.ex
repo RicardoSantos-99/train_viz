@@ -3,6 +3,10 @@ defmodule Tycho.Python do
   Trainings written in Python (PyTorch, Lightning, the Hugging Face Trainer), drawn by
   Tycho's widgets.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   The Python side is the `tycho` package in this library's `priv/python` (no
   dependencies; `pip install "git+https://github.com/RicardoSantos-99/tycho#subdirectory=priv/python"`
   elsewhere). Its `tycho.Run` emits the events of `Tycho.Axon.attach/2`: a start,

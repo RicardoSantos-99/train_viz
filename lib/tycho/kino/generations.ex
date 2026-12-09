@@ -4,6 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     The evolution of a population, generation by generation. Listens to the events of
     `Tycho.Genetic.generation/3`.
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         Tycho.Kino.Generations.new()
 
       * **fitness**: every individual is a dot in its generation's column; the blue band

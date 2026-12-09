@@ -29,7 +29,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Options:
       * `:samples` — how many rows of `x` are followed (default 1000), evenly spaced;
       * `:classes` — names for the classes, by index;
-      * `:features` (or `:inputs`) — names for the input columns (shown for the selected
+      * `:features` — names for the input columns (shown for the selected
         example);
       * `:image` — draw the examples as pictures: guessed when `x` is `{n, h, w}` or
         `{n, h, w, c}` (or channels first), `{h, w}` for flat rows, `false` for none (see
@@ -106,7 +106,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(samples classes features inputs image confident easy link run id)a,
+        ~w(samples classes features image confident easy link run id)a,
         "Tycho.Kino.Examples.new/4"
       )
 
@@ -125,7 +125,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         labels: labels,
         classes: classes(labels, Keyword.get(opts, :classes)),
         inputs: inputs(x),
-        features: features(x, Keyword.get(opts, :features, opts[:inputs])),
+        features: features(x, opts[:features]),
         images: Tycho.Image.option(x, opts[:image]),
         linked: link != nil
       }

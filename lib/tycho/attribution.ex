@@ -12,6 +12,10 @@ defmodule Tycho.Attribution do
   Which inputs pushed one prediction: an attribution per input value, for one example
   and one class.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
       explain = Tycho.Attribution.explainer(model)
       result = explain.(params, x[3..3], class: 7, method: :integrated)
       result.attribution   # the shape of the example: red where it pushed toward 7

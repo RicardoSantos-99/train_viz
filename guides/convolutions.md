@@ -37,7 +37,7 @@ few thousand MNIST digits takes seconds per epoch with EXLA and minutes without.
 
 ```elixir
 Mix.install([
-  {:tycho, path: "/path/to/tycho"},
+  {:tycho, github: "RicardoSantos-99/tycho"},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   {:fine, "~> 0.1.0", override: true},

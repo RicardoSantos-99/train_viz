@@ -2,6 +2,10 @@ defmodule Tycho.Search do
   @moduledoc """
   Hyperparameter search: sample configurations, train each one, keep the best.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
       space = %{
         lr: {:log, 1.0e-4, 0.3},
         units: {:log_int, 4, 64},

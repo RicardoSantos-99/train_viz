@@ -62,9 +62,9 @@ appear. In a healthy run it should stay green.
 
 ```elixir
 Kino.Layout.grid([
-  Tycho.Kino.Health.new(model: model, samples: x, run: :good, id: :health_good),
-  Tycho.Kino.Histograms.new(model, samples: x, run: :good, id: :hist_good),
-  Tycho.Kino.curves(run: :good, id: :curves_good)
+  Tycho.Kino.Health.new(model: model, inputs: x, run: :good, id: :health_good),
+  Tycho.Kino.Histograms.new(model, inputs: x, run: :good, id: :hist_good),
+  Tycho.Kino.Curves.new(run: :good, id: :curves_good)
 ])
 ```
 
@@ -85,9 +85,9 @@ started and what to try.
 
 ```elixir
 Kino.Layout.grid([
-  Tycho.Kino.Health.new(model: model, samples: x, run: :high, id: :health_high),
-  Tycho.Kino.Histograms.new(model, samples: x, run: :high, id: :hist_high),
-  Tycho.Kino.curves(run: :high, id: :curves_high)
+  Tycho.Kino.Health.new(model: model, inputs: x, run: :high, id: :health_high),
+  Tycho.Kino.Histograms.new(model, inputs: x, run: :high, id: :hist_high),
+  Tycho.Kino.Curves.new(run: :high, id: :curves_high)
 ])
 ```
 
@@ -105,7 +105,7 @@ running 20 epochs for nothing.
 ```elixir
 Tycho.Kino.Health.new(
   model: model,
-  samples: x,
+  inputs: x,
   run: :broken,
   id: :health_broken,
   halt_on: [:nan, :diverging, :exploding, :dead]

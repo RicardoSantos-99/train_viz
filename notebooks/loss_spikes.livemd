@@ -71,7 +71,7 @@ The widgets go before the training. `Tycho.Flight.collect/1` keeps the spikes fo
 cells after it.
 
 ```elixir
-Tycho.Kino.curves(run: "houses")
+Tycho.Kino.Curves.new(run: "houses")
 ```
 
 ```elixir
@@ -153,7 +153,7 @@ fixed =
     Nx.put_slice(y, [row, 0], Nx.divide(y[row..row], 10))
   end)
 
-Tycho.Kino.curves(run: "houses, fixed")
+Tycho.Kino.Curves.new(run: "houses, fixed")
 ```
 
 ```elixir

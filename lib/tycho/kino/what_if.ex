@@ -4,6 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     The experiments of `Tycho.WhatIf` on a fork, live: did the change help, or was it
     chance?
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         fork = Tycho.Fork.start(run: "base", build: build, data: train,
                                    attach: [model: model, loss: loss, validation: {x_val, y_val}])
 

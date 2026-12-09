@@ -102,9 +102,9 @@ defmodule Tycho.BrowserTest do
           run: "w"
         ),
       landscape:
-        K.Landscape.new(model, {x, y1}, loss: loss, resolution: 5, id: id.(:landscape), run: "w"),
+        K.Landscape.new(model, x, y1, loss: loss, resolution: 5, id: id.(:landscape), run: "w"),
       sharpness:
-        K.Sharpness.new(model, {x, y1}, loss: loss, directions: 2, id: id.(:sharpness), run: "w"),
+        K.Sharpness.new(model, x, y1, loss: loss, directions: 2, id: id.(:sharpness), run: "w"),
       samples:
         K.Samples.new(fn state -> Axon.predict(model, state, x[0..2]) end,
           id: id.(:samples),
@@ -192,7 +192,7 @@ defmodule Tycho.BrowserTest do
         ),
       data: K.Data.new(x, y, test: {x[0..29], y[0..29]}),
       graph_image:
-        K.Graph.new(img_model, samples: img_x, labels: img_y, id: id.(:graph_image), run: "g"),
+        K.Graph.new(img_model, inputs: img_x, labels: img_y, id: id.(:graph_image), run: "g"),
       graph_map: K.Graph.new(res_model, view: :map, id: id.(:graph_map), run: "res"),
       race: K.Race.new(:himmelblau, [sgd: 0.01, adam: 0.1], steps: 40),
       search: K.Search.new(id: id.(:search)),

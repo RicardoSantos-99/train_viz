@@ -4,6 +4,10 @@ defmodule Tycho.Manifold do
   2008) and UMAP (McInnes, Healy and Melville, 2018), written for the few hundred points
   `Tycho.Kino.Embeddings` projects, in plain Elixir, with no dependency.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   PCA keeps the large distances: how far apart the classes are. t-SNE and UMAP keep the
   neighborhoods: which points sit next to which. Clusters that PCA flattens into each
   other show up, but the distances between clusters and their sizes mean little.

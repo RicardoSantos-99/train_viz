@@ -3,6 +3,10 @@ defmodule Tycho.Selection do
   Links widgets that show the same data: an example picked in one is picked in the
   others.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   Click a point in `Tycho.Kino.Embeddings`, an example in a cell of
   `Tycho.Kino.Confusion` or a row of `Tycho.Kino.Examples`, and the other widgets
   built on the same `x` follow: the Examples widget opens that example, Confusion

@@ -57,9 +57,9 @@ chooses and which neurons it used for that.
 
 ```elixir
 Tycho.Kino.Graph.new(model,
-  inputs: inputs,
-  outputs: commands,
-  samples: x,
+  features: inputs,
+  classes: commands,
+  inputs: x,
   labels: class
 )
 ```
@@ -72,9 +72,9 @@ Here: distance horizontal, height vertical; move "speed" to see the maps change.
 ```elixir
 Tycho.Kino.Graph.new(model,
   id: :game_maps,
-  inputs: inputs,
-  outputs: commands,
-  samples: x,
+  features: inputs,
+  classes: commands,
+  inputs: x,
   labels: class,
   shape: :square,
   edges: :border,
@@ -90,7 +90,7 @@ inside the widget: move it and watch the "keep going" zone shrink when the runne
 
 ```elixir
 Tycho.Kino.Decision.new(model, x, y,
-  inputs: inputs,
+  features: inputs,
   classes: commands,
   axes: {0, 1}
 )
@@ -105,7 +105,7 @@ least: they usually sit right on the rule's boundary (distance close to
 
 ```elixir
 Tycho.Kino.Confusion.new(model, x, y,
-  inputs: inputs,
+  features: inputs,
   classes: commands
 )
 ```
@@ -134,7 +134,7 @@ variants
   graph =
     Tycho.Kino.Graph.new(
       model,
-      [id: {:compare, i}, inputs: inputs, outputs: commands, samples: x, labels: class] ++
+      [id: {:compare, i}, features: inputs, classes: commands, inputs: x, labels: class] ++
         style
     )
 
@@ -144,7 +144,7 @@ end)
 ```
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 ## Training

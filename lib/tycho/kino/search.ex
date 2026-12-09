@@ -4,6 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     A hyperparameter search, live: every trial of `Tycho.Search.run/3` as a point,
     in 3D, as parallel coordinates or as one slice per hyperparameter.
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         Tycho.Kino.Search.new()
 
     Render it before running the search. Each trial appears when it starts (hollow),

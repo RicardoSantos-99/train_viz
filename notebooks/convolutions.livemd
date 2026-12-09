@@ -78,7 +78,7 @@ Every widget only sees the trainings that happen after it is rendered, so they a
 first. The curves:
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 The filters and the feature maps, for twelve test digits:

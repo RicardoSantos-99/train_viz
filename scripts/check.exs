@@ -10,8 +10,8 @@ x = Nx.concatenate([a, b])
 y = Nx.concatenate([Nx.broadcast(0.0, {200, 1}), Nx.broadcast(1.0, {200, 1})])
 
 # Widgets must also work outside Livebook (they just do not render).
-_ = Tycho.Kino.curves()
-_ = Tycho.Kino.boundary(x, y)
+_ = Tycho.Kino.Curves.new()
+_ = Tycho.Kino.Boundary.new(x, y)
 
 data = Stream.zip(Nx.to_batched(x, 20, leftover: :discard), Nx.to_batched(y, 20, leftover: :discard))
 

@@ -6,13 +6,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     too big, layers that stopped changing. Each alert says when it started, what was seen
     and what to try. See `Tycho.Health` for the rules.
 
-        Tycho.Kino.Health.new(model: model, samples: x, halt_on: [:nan, :diverging])
+        Tycho.Kino.Health.new(model: model, inputs: x, halt_on: [:nan, :diverging])
 
     Gradient checks need `gradients:` in `Tycho.Axon.attach/2`; overfitting needs
-    `validation:`; dead neurons need `:model` and `:samples` here.
+    `validation:`; dead neurons need `:model` and `:inputs` here.
 
     Options:
-      * `:model`, `:samples` — to check dead ReLU neurons (dense chains);
+      * `:model`, `:inputs` — a model and an `{n, features}` tensor of inputs, to check
+        dead ReLU neurons (dense chains);
       * `:loss` — name of the loss measurement (default `"loss"`);
       * `:group` — how alerts name the layers of a large model: `:auto` (default: by
         block beyond 16 layers), `false` or a function (see `Tycho.Blocks`);
@@ -29,7 +30,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(model samples loss group halt_on run id)a,
+        ~w(model inputs loss group halt_on run id)a,
         "Tycho.Kino.Health.new/1"
       )
 
@@ -38,7 +39,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
-          health: Tycho.Health.new(Keyword.take(opts, [:model, :samples, :loss, :group])),
+          health: Tycho.Health.new(Keyword.take(opts, [:model, :inputs, :loss, :group])),
           halt_on: halt_on
         })
 

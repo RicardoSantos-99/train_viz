@@ -11,7 +11,7 @@ In a Livebook notebook:
 
 ```elixir
 Mix.install([
-  {:tycho, path: "/path/to/tycho"},
+  {:tycho, github: "RicardoSantos-99/tycho"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -42,7 +42,7 @@ Widgets only see the events that come after they are rendered, so they go in cel
 **before** the cell that trains:
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 ```elixir
@@ -84,8 +84,8 @@ curves:
 |> Tycho.Axon.attach(run: "adam 0.01", hyperparams: [lr: 0.01])
 ```
 
-Two widgets of the same kind on different runs (say `Kino.curves(run: "adam")` and
-`Kino.curves(run: "sgd")`) live side by side. Creating one again for the same run
+Two widgets of the same kind on different runs (say `Tycho.Kino.Curves.new(run: "adam")`
+and `Tycho.Kino.Curves.new(run: "sgd")`) live side by side. Creating one again for the same run
 replaces the earlier one, so re-evaluating a cell does not draw twice.
 
 ## Pausing and stopping
@@ -108,7 +108,10 @@ Every function checks its options: a misspelled one (`evry: 5`) raises with the
 closest known name, instead of being ignored. `x` and `y` can be tensors or lists of
 numbers, and must have as many rows. Labels are class indices (`{n}` or `{n, 1}`) or
 one-hot rows (`{n, classes}`). Names follow the same words everywhere: `:classes` for
-class names, `:features` for input names (`:inputs` and `:outputs` are accepted too).
+class names, `:features` for input names, `:samples` for how many rows of `x` to use,
+`:inputs` for a tensor of inputs (to compute activations on, say), `:run` and `:id`. Every
+widget is `Tycho.Kino.<Name>.new` (`Tycho.Kino` lists them), with the model first, then
+the data.
 
 The weights in the events are copied to `Nx.BinaryBackend`, so a listener never holds
 GPU memory. Convolutional networks are slow on the default backend: use EXLA

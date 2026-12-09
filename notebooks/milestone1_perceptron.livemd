@@ -35,11 +35,11 @@ data =
 These cells only *listen*. Run them before training and keep them on screen.
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 ```elixir
-Tycho.Kino.boundary(x, y)
+Tycho.Kino.Boundary.new(x, y)
 ```
 
 ## Training

@@ -3,7 +3,7 @@
 ## The learning-rate finder
 
 ```elixir
-Tycho.Kino.lr_finder()
+Tycho.Kino.LRFinder.new()
 ```
 
 ```elixir

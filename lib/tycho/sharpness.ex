@@ -3,6 +3,10 @@ defmodule Tycho.Sharpness do
   How sharp a minimum is: the loss when the weights are pushed away from it, in random
   directions, at growing distances.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
       profile = Tycho.Sharpness.profile(params, model: model, data: {x, y}, loss: :categorical_cross_entropy)
       profile.reach       # how far the weights can move before the loss rises by 0.1
 

@@ -21,12 +21,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `y` can be the class index (`{n}` or `{n, 1}`) or one-hot (`{n, classes}`).
 
     Options:
-      * `:features` (or `:inputs`) — input names (axis labels);
-      * `:classes` — class names (default: `:outputs`, or "0"/"1" in the binary case);
-      * `:outputs` — synonym of `:classes`, to reuse the graph's list;
+      * `:features` — input names (axis labels);
+      * `:classes` — class names (default "0"/"1" in the binary case);
       * `:axes` — `{i, j}`, the inputs on the horizontal and vertical axes (default `{0, 1}`);
       * `:resolution` — grid pixels per side (default 100, from 20 to 200);
-      * `:samples` (or `:max_samples`) — how many rows of `x` to draw (default 1500, evenly
+      * `:samples` — how many rows of `x` to draw (default 1500, evenly
         spaced);
       * `:run` — only listen to the training attached with this same `run:`;
       * `:id` — listener id (default `:tycho_decision`).
@@ -39,14 +38,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(classes outputs features inputs axes resolution samples max_samples run id)a,
+        ~w(classes features axes resolution samples run id)a,
         "Tycho.Kino.Decision.new/4"
       )
 
       topology = Tycho.Topology.from(model)
       n = topology.input.units
       id = Keyword.get(opts, :id, :tycho_decision)
-      samples = Keyword.get(opts, :samples, Keyword.get(opts, :max_samples, 1500))
+      samples = Keyword.get(opts, :samples, 1500)
       x = Tycho.Args.tensor!(x, "x")
       y = Tycho.Args.tensor!(y, "y")
       Tycho.Args.same_rows!(x, y)
@@ -70,8 +69,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           topology: topology,
-          inputs: Keyword.get(opts, :features, Keyword.get(opts, :inputs, [])),
-          classes: Keyword.get(opts, :classes, Keyword.get(opts, :outputs)),
+          inputs: Keyword.get(opts, :features, []),
+          classes: Keyword.get(opts, :classes),
           axes: [a, b],
           resolution: opts |> Keyword.get(:resolution, 100) |> max(20) |> min(200),
           samples: Nx.to_list(x),

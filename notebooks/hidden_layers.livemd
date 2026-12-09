@@ -63,7 +63,7 @@ Tycho.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
 ```
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 ## Training

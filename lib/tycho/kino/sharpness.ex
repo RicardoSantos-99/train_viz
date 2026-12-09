@@ -5,7 +5,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     pushed in random directions, at growing distances. See `Tycho.Sharpness` for what
     is computed.
 
-        Tycho.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
+        Tycho.Kino.Sharpness.new(model, x, y, loss: :categorical_cross_entropy)
 
         # then train one or more runs with Tycho.Axon.attach(run: "...")
 
@@ -43,8 +47,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @profile ~w(loss samples radii directions seed rise)a
 
-    def new(model, {x, y}, opts) do
-      Tycho.Args.options!(opts, @profile ++ ~w(runs run id)a, "Tycho.Kino.Sharpness.new/3")
+    def new(model, x, y, opts) do
+      Tycho.Args.options!(opts, @profile ++ ~w(runs run id)a, "Tycho.Kino.Sharpness.new/4")
       x = Tycho.Args.tensor!(x, "x")
       y = Tycho.Args.tensor!(y, "y")
       Tycho.Args.same_rows!(x, y)

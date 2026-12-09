@@ -7,7 +7,7 @@ defmodule Tycho.Kino.HistogramsTest do
 
   test "with a model and samples, receives epochs with gradients" do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :relu) |> Axon.dense(1)
-    w = Histograms.new(model, samples: Nx.iota({5, 2}, type: :f32), id: :test_hist)
+    w = Histograms.new(model, inputs: Nx.iota({5, 2}, type: :f32), id: :test_hist)
     params = %{"dense_0" => dense(2, 3), "dense_1" => dense(3, 1)}
     Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: params, gradients: params})
     assert Process.alive?(w.pid)
@@ -23,7 +23,7 @@ defmodule Tycho.Kino.HistogramsTest do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1)
 
     assert_raise ArgumentError, ~r/2 columns/, fn ->
-      Histograms.new(model, samples: Nx.iota({3, 3}), id: :t)
+      Histograms.new(model, inputs: Nx.iota({3, 3}), id: :t)
     end
   end
 
@@ -120,7 +120,7 @@ defmodule Tycho.Kino.HistogramsTest do
       |> Axon.flatten()
       |> Axon.dense(1)
 
-    w = Histograms.new(model, samples: Nx.iota({2, 4, 4, 1}), id: :test_hist_conv)
+    w = Histograms.new(model, inputs: Nx.iota({2, 4, 4, 1}), id: :test_hist_conv)
     assert Process.alive?(w.pid)
     Tycho.stop(:test_hist_conv)
   end

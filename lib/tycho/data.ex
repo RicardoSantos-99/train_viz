@@ -37,7 +37,7 @@ defmodule Tycho.Data do
   ## Options
 
     * `:test` — `{x_test, y_test}` or `x_test`, for the leakage, drift and test balance;
-    * `:features` (or `:inputs`) — names for the features of tabular data;
+    * `:features` — names for the features of tabular data;
     * `:classes` — names for the classes;
     * `:task` — `:classification` or `:regression`, when the guess from `y` is wrong (a
       target with few integer values, such as a rating from 1 to 5, looks like
@@ -64,7 +64,7 @@ defmodule Tycho.Data do
 
     Tycho.Args.options!(
       opts,
-      [:test, :features, :inputs, :classes, :image, :samples, :sample, :task],
+      [:test, :features, :classes, :image, :samples, :task],
       "Tycho.Data.check/3"
     )
 
@@ -107,8 +107,8 @@ defmodule Tycho.Data do
       opts
       |> Keyword.put(:test, test)
       |> Keyword.put(:task, task)
-      |> Keyword.put(:features, opts[:features] || opts[:inputs])
-      |> Keyword.put(:samples, Keyword.get(opts, :samples, opts[:sample]))
+      |> Keyword.put(:features, opts[:features])
+      |> Keyword.put(:samples, opts[:samples])
 
     {x, y, opts}
   end

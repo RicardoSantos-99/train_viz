@@ -6,7 +6,7 @@ if Code.ensure_loaded?(Axon) do
         loop |> Tycho.Axon.attach(every: 10)
 
     With a held-out set, every epoch also reports the validation loss and metrics, which
-    `Tycho.Kino.curves/1` draws against the training ones:
+    `Tycho.Kino.Curves` draws against the training ones:
 
         loop
         |> Tycho.Axon.attach(
@@ -36,7 +36,7 @@ if Code.ensure_loaded?(Axon) do
         `Axon.Metrics`, with default options.
       * `:gradients` — `{x, y}`: also emit, at the end of each epoch, the loss gradients
         on this fixed sample. Use a small one (a few hundred rows): it is computed every
-        epoch. (`[model:, loss:, sample:]` is also accepted.)
+        epoch.
       * `:timing` — measure where the time goes (default `true`; see below).
       * `:record` — record every run of the loop to disk (see `Tycho.Runs`): a folder
         (one file per run, named after `:run` and the time), a `.tycho` file, or
@@ -1107,8 +1107,8 @@ if Code.ensure_loaded?(Axon) do
         nil ->
           nil
 
-        legacy when is_list(legacy) ->
-          prepare_gradients(Keyword.merge(opts, legacy ++ [gradients: legacy[:sample]]))
+        other when not is_tuple(other) or tuple_size(other) != 2 ->
+          raise ArgumentError, "gradients: takes {x, y} tensors, got: #{inspect(other)}"
 
         {x, y} ->
           {model, loss} = model_and_loss!(opts, :gradients)

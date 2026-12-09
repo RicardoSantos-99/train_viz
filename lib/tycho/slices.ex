@@ -100,7 +100,7 @@ defmodule Tycho.Slices do
 
     flat = Nx.reshape(x, {n, :auto})
     columns = Nx.axis_size(flat, 1)
-    names = feature_names(opts[:features] || opts[:inputs], columns)
+    names = feature_names(opts[:features], columns)
     classes = opts[:classes] && Enum.map(opts[:classes], &to_string/1)
 
     ctx = %{
@@ -872,7 +872,7 @@ defmodule Tycho.Slices do
   `name`, `labels`, `counts` and `errors` (the mean error per group).
   """
   def find(predictions, y, x, opts \\ []) do
-    Tycho.Args.options!(opts, @setup_options ++ [:inputs], "Tycho.Slices.find/4")
+    Tycho.Args.options!(opts, @setup_options, "Tycho.Slices.find/4")
     setup = setup!(x, y, opts, "Tycho.Slices")
     errors = errors(setup.task, prediction_values(predictions, setup, opts), setup.truth)
     obs = errors |> observe(setup) |> Map.put(:epoch, nil)
@@ -921,7 +921,7 @@ defmodule Tycho.Slices do
   def track(model, x, y, opts \\ []) do
     Tycho.Args.options!(
       opts,
-      @setup_options ++ ~w(inputs samples id run)a,
+      @setup_options ++ ~w(samples id run)a,
       "Tycho.Slices.track/4"
     )
 

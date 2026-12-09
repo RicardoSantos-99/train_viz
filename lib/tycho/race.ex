@@ -14,6 +14,10 @@ defmodule Tycho.Race do
   reaches the minimum first, which gets stuck in a local minimum or at a saddle, which
   diverges.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
       race = Tycho.Race.run(:rosenbrock, [sgd: 1.0e-3, momentum: 1.0e-3, adam: 0.05])
       for r <- race.runs, do: {r.name, r.status, r.at}
 

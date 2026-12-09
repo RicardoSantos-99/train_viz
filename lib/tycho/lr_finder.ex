@@ -5,7 +5,7 @@ defmodule Tycho.LRFinder do
   look at the loss. Too small, nothing happens; too big, it explodes; the good rates are
   where the loss falls fastest.
 
-      Tycho.Kino.lr_finder()          # the chart, before running
+      Tycho.Kino.LRFinder.new()          # the chart, before running
       result = Tycho.LRFinder.run(model, data, loss: :binary_cross_entropy, optimizer: :adam)
       result.suggestion                  #=> 0.0123
 

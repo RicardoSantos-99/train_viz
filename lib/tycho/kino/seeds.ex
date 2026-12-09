@@ -4,6 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     A comparison over seeds (`Tycho.Seeds`), drawn: is the difference between two
     configurations real, or luck of the seed?
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         Tycho.Kino.Seeds.new()
         Tycho.Seeds.run(configs, fun, seeds: 20)
 

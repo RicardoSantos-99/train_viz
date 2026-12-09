@@ -2,6 +2,10 @@ defmodule Tycho.Genetic do
   @moduledoc """
   Emitter for genetic algorithms and neuroevolution.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   The algorithm is yours: selection, crossover and mutation live in your code. On every
   generation, call `generation/3` with the population's fitness:
 
@@ -16,7 +20,7 @@ defmodule Tycho.Genetic do
     * `type: :generation` — the fitness of every individual and the population's
       diversity, for `Tycho.Kino.Generations`;
     * `type: :step` (with `step` = generation) — `"best"`, `"mean"` and `"worst"`, for
-      `Tycho.Kino.curves/1` and `Tycho.Kino.Compare`;
+      `Tycho.Kino.Curves` and `Tycho.Kino.Compare`;
     * `type: :epoch` (with `epoch` = generation) — the weights of the best individual, for
       `Tycho.Kino.Graph`, `Decision`, `Confusion` and `Histograms`. Only when there is
       a `:topology` and a genome (`:best` or `:population`).

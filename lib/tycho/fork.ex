@@ -6,6 +6,10 @@ if Code.ensure_loaded?(Axon.Loop) do
     which train on side by side from there and are drawn live, as runs of their own.
     The ones that fall behind are stopped by hand or by a rule.
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         fork =
           Tycho.Fork.start(
             run: "base",

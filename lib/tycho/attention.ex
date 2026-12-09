@@ -3,6 +3,10 @@ defmodule Tycho.Attention do
   Attention weights in one shape, `{layers, heads, queries, keys}`, whatever produced
   them, and the *rollout* across layers.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
       # Bumblebee
       outputs = Axon.predict(model, params, inputs, global_layer_options: [output_attentions: true])
       Tycho.Attention.normalize(outputs, example: 1)       # the second row of the batch

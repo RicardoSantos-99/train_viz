@@ -83,7 +83,7 @@ defmodule Tycho.Kino.SharpnessTest do
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)
 
     widget =
-      Tycho.Kino.Sharpness.new(model, {x, y},
+      Tycho.Kino.Sharpness.new(model, x, y,
         loss: :binary_cross_entropy,
         directions: 4,
         id: :sharpness_test

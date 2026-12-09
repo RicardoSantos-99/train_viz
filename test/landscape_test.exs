@@ -243,7 +243,7 @@ defmodule Tycho.Kino.LandscapeTest do
     y = Nx.tensor([[1.0], [1.0], [0.0], [0.0]])
 
     widget =
-      Tycho.Kino.Landscape.new(model, {x, y},
+      Tycho.Kino.Landscape.new(model, x, y,
         loss: :binary_cross_entropy,
         resolution: 5,
         id: :landscape_test

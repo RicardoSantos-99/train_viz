@@ -4,6 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     The loss spikes of a training, as `Tycho.Flight` records them, and the examples
     that carried each.
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         loop
         |> Tycho.Axon.attach(run: "r", flight: true)
         |> Axon.Loop.run(Tycho.Flight.batches(train), Axon.ModelState.empty(), epochs: 10)

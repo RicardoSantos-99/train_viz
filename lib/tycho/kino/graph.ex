@@ -3,7 +3,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @moduledoc """
     The network, drawn two ways and updated every epoch.
 
-        Tycho.Kino.Graph.new(model, samples: x, labels: y)
+        Tycho.Kino.Graph.new(model, inputs: x, labels: y)
 
       * **Neurons** — for a chain of dense layers (an MLP), every unit of every layer and
         the connections between them. Small layers are circles; wide ones become grids of
@@ -30,13 +30,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Options:
       * `:view` — `:neurons` or `:map` to start with (default: neurons when the model is
         a chain of dense layers, map otherwise);
-      * `:inputs`, `:outputs` — names of the input and output units, for example
-        `inputs: ["obstacle distance", "speed"], outputs: ["jump", "duck"]` (or class
-        names). The output chosen by the network is highlighted: the largest one or, with
+      * `:features`, `:classes` — names of the input and output units, for example
+        `features: ["obstacle distance", "speed"], classes: ["jump", "duck"]`. The output chosen by the network is highlighted: the largest one or, with
         a sigmoid, every one above 0.5;
-      * `:samples` — an `{n, ...}` tensor to take inputs from (up to 1000 rows). Rows
+      * `:inputs` — an `{n, ...}` tensor of inputs to pick from (up to 1000 rows). Rows
         with more than one axis (`{n, 28, 28}`, `{n, 28, 28, 1}`) are images;
-      * `:labels` — the right answers for those samples (class indices with several
+      * `:labels` — the right answers for those inputs (class indices with several
         outputs), to find mistakes and show the answer next to the output;
       * `:image` — `{height, width}` or `{height, width, channels}`: draw a flat input as
         an image;
@@ -76,13 +75,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, opts) do
       Tycho.Args.options!(
         opts,
-        ~w(view inputs outputs samples labels image activations thickness edges shape heatmaps axes resolution range layers run id)a,
+        ~w(view features classes inputs labels image activations thickness edges shape heatmaps axes resolution range layers run id)a,
         "Tycho.Kino.Graph.new/2"
       )
 
       id = Keyword.get(opts, :id, :tycho_graph)
       {topology, map} = describe(model)
-      topology = topology && with_image(topology, opts[:image], opts[:samples])
+      topology = topology && with_image(topology, opts[:image], opts[:inputs])
       weights = topology && weights(topology)
       neurons? = model == nil or (topology != nil and weights <= @max_weights)
 
@@ -118,10 +117,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           view: view,
           neurons: neurons?,
           map: map,
-          inputs: Keyword.get(opts, :inputs, []),
-          outputs: Keyword.get(opts, :outputs, []),
+          inputs: Keyword.get(opts, :features, []),
+          outputs: Keyword.get(opts, :classes, []),
           topology: topology,
-          samples: samples(opts[:samples]),
+          samples: samples(opts[:inputs]),
           labels: labels(opts[:labels]),
           range: Tuple.to_list(Keyword.get(opts, :range, {-1.0, 1.0})),
           activations: activations(Keyword.get(opts, :activations, :plot)),

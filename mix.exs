@@ -62,42 +62,63 @@ defmodule Tycho.MixProject do
       extras: Enum.map(@guides, &"guides/#{&1}.md"),
       groups_for_extras: [Guides: ~r{guides/}],
       groups_for_modules: [
-        Widgets: [~r/^Tycho\.Kino/, Tycho.Selection],
-        Training: [
-          Tycho.Axon,
-          Tycho.Control,
-          Tycho.Checkpoint,
-          Tycho.Fork,
+        Core: [Tycho, Tycho.Axon, Tycho.Control, Tycho.Checkpoint, Tycho.Kino],
+        # Before Widgets: a module goes to the first group that names it.
+        Experimental: [
           Tycho.WhatIf,
-          Tycho.Genetic,
-          Tycho.Topology
-        ],
-        Analysis: [
-          Tycho.Attention,
-          Tycho.Attribution,
-          Tycho.Blocks,
-          Tycho.Calibration,
-          Tycho.Conv,
-          Tycho.Data,
-          Tycho.Diagnosis,
-          Tycho.Embeddings,
-          Tycho.Examples,
+          Tycho.Fork,
           Tycho.Flight,
-          Tycho.Health,
-          Tycho.Image,
-          Tycho.Landscape,
-          Tycho.LRFinder,
-          Tycho.Manifold,
-          Tycho.Performance,
-          Tycho.Race,
-          Tycho.Regression,
+          Tycho.Python,
+          Tycho.Remote,
           Tycho.Search,
           Tycho.Seeds,
+          Tycho.Race,
+          Tycho.Genetic,
+          Tycho.Landscape,
           Tycho.Sharpness,
+          Tycho.Manifold,
+          Tycho.Attention,
+          Tycho.Attribution,
+          Tycho.Selection,
+          Tycho.Kino.WhatIf,
+          Tycho.Kino.Fork,
+          Tycho.Kino.Flight,
+          Tycho.Kino.Seeds,
+          Tycho.Kino.Search,
+          Tycho.Kino.Attention,
+          Tycho.Kino.Attribution,
+          Tycho.Kino.Landscape,
+          Tycho.Kino.Sharpness,
+          Tycho.Kino.Race,
+          Tycho.Kino.Generations
+        ],
+        Widgets: [~r/^Tycho\.Kino\./],
+        Analysis: [
+          Tycho.Calibration,
+          Tycho.Data,
+          Tycho.Diagnosis,
+          Tycho.Examples,
+          Tycho.Health,
+          Tycho.LRFinder,
+          Tycho.Performance,
+          Tycho.Regression,
           Tycho.Slices
         ],
-        Runs: [Tycho.Run, Tycho.Runs, Tycho.Recorder, Tycho.Remote, Tycho.Python],
-        "Outside Livebook": [Tycho.Report, Tycho.Terminal]
+        "Runs and recordings": [
+          Tycho.Run,
+          Tycho.Runs,
+          Tycho.Recorder,
+          Tycho.Report,
+          Tycho.Terminal
+        ],
+        "Building blocks": [
+          Tycho.Architecture,
+          Tycho.Blocks,
+          Tycho.Conv,
+          Tycho.Embeddings,
+          Tycho.Image,
+          Tycho.Topology
+        ]
       ]
     ]
   end

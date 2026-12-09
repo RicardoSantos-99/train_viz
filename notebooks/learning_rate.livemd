@@ -49,7 +49,7 @@ needs many steps to be learned, so in 100 steps only the large rates seem to do
 anything.
 
 ```elixir
-Tycho.Kino.lr_finder(run: "adam")
+Tycho.Kino.LRFinder.new(run: "adam")
 ```
 
 ```elixir
@@ -103,7 +103,7 @@ reasonable.
 learning-rate schedule, to set other options:
 
 ```elixir
-Tycho.Kino.lr_finder(id: :sgd_finder, run: "sgd")
+Tycho.Kino.LRFinder.new(id: :sgd_finder, run: "sgd")
 ```
 
 ```elixir

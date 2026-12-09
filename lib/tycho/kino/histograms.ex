@@ -3,7 +3,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @moduledoc """
     Per-layer distributions, every epoch, TensorBoard style.
 
-        Tycho.Kino.Histograms.new(model, samples: x)
+        Tycho.Kino.Histograms.new(model, inputs: x)
 
     For each layer with a kernel (dense, convolution...):
 
@@ -16,8 +16,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         median) epoch by epoch;
       * **gradients** (if training emits them; see `Tycho.Axon.attach/2`, option
         `:gradients`): histogram and norm, with a warning when they vanish;
-      * **activations** (with `:samples`, for chains of dense layers): histogram of the
-        activations on the samples, with the count of **dead** neurons (ReLU always zero)
+      * **activations** (with `:inputs`, for chains of dense layers): histogram of the
+        activations on those inputs, with the count of **dead** neurons (ReLU always zero)
         and **saturated** ones (tanh or sigmoid stuck at the extremes on 95% of the samples).
 
     The statistics are computed on the server with Nx, outside the training process; the
@@ -25,7 +25,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     #{1024} values), so the widget works the same for 10 weights or 10 million.
 
     Options:
-      * `:samples` — an `{n, inputs}` tensor to compute the activations (up to 500 rows);
+      * `:inputs` — an `{n, features}` tensor to compute the activations on (up to 500
+        rows);
       * `:group` — `:auto` (default): beyond 16 layers, one panel per block of layers,
         their kernels summarized together (see `Tycho.Blocks`); `false` for one panel
         per layer, or a function from a layer name to its group;
@@ -50,7 +51,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(opts, []) when is_list(opts), do: new(nil, opts)
 
     def new(model, opts) do
-      Tycho.Args.options!(opts, ~w(samples group run id)a, "Tycho.Kino.Histograms.new/2")
+      Tycho.Args.options!(opts, ~w(inputs group run id)a, "Tycho.Kino.Histograms.new/2")
       id = Keyword.get(opts, :id, :tycho_histograms)
 
       topology =
@@ -60,14 +61,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         end
 
       samples =
-        case opts[:samples] do
+        case opts[:inputs] do
           nil ->
             nil
 
           x ->
             if topology && Nx.axis_size(x, 1) != topology.input.units do
               raise ArgumentError,
-                    ":samples must have #{topology.input.units} columns, got: #{inspect(Nx.shape(x))}"
+                    ":inputs must have #{topology.input.units} columns, got: #{inspect(Nx.shape(x))}"
             end
 
             Nx.slice_along_axis(x, 0, min(Nx.axis_size(x, 0), @max_samples))

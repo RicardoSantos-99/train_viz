@@ -5,6 +5,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     (colors and contour lines) or in 3D, with play and a step slider. See
     `Tycho.Race` for the functions, the optimizers and how a run is judged.
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         Tycho.Kino.Race.new(:rosenbrock, sgd: 1.0e-3, momentum: 1.0e-3, adam: 0.05)
 
     It is a playground: click the map to start everyone from another point, move an

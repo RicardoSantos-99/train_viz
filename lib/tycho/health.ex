@@ -29,8 +29,8 @@ defmodule Tycho.Health do
   @doc """
   A new state. Options:
     * `:loss` — name of the loss measurement (default `"loss"`);
-    * `:model` and `:samples` — a dense-chain model (or topology) and an `{n, inputs}`
-      tensor to check dead ReLU neurons every epoch;
+    * `:model` and `:inputs` — a dense-chain model (or topology) and an `{n, features}`
+      tensor of inputs to check dead ReLU neurons on every epoch;
     * `:group` — how alerts name many layers: `:auto` (default: by block beyond 16
       layers), `false` or a function, as in `Tycho.Blocks.group/3`.
   """
@@ -45,7 +45,7 @@ defmodule Tycho.Health do
       loss: to_string(Keyword.get(opts, :loss, "loss")),
       group: Keyword.get(opts, :group, :auto),
       topology: topology,
-      samples: topology && opts[:samples],
+      samples: topology && opts[:inputs],
       window: [],
       first: [],
       spikes: 0,

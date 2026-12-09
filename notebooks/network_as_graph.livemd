@@ -50,9 +50,9 @@ cutting the plane with straight lines and the next ones combining those cuts int
 
 ```elixir
 Tycho.Kino.Graph.new(model,
-  samples: x,
+  inputs: x,
   labels: y,
-  inputs: ["x1", "x2"],
+  features: ["x1", "x2"],
   shape: :square,
   heatmaps: true,
   edges: :border
@@ -63,11 +63,11 @@ The decision map shows the network's output at full size, with the samples on to
 Points with a black outline are the ones the network still gets wrong.
 
 ```elixir
-Tycho.Kino.Decision.new(model, x, y, inputs: ["x1", "x2"], classes: ["same sign: no", "same sign: yes"])
+Tycho.Kino.Decision.new(model, x, y, features: ["x1", "x2"], classes: ["same sign: no", "same sign: yes"])
 ```
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 The same widget has a second view, **Map**: one block per layer, with its output shape

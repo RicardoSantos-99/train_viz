@@ -6,7 +6,7 @@ go, what kind of minimum they end in, and what the layers do to the data.
 ## The loss landscape
 
 ```elixir
-Tycho.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
+Tycho.Kino.Landscape.new(model, x, y, loss: :binary_cross_entropy)
 ```
 
 Then train one or more runs, each with its own `run:`. A network has thousands of
@@ -29,7 +29,7 @@ does the same without Kino.
 ## Sharp or flat minimum
 
 ```elixir
-Tycho.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
+Tycho.Kino.Sharpness.new(model, x, y, loss: :categorical_cross_entropy)
 ```
 
 When each run ends, the widget pushes its final weights in random directions at growing

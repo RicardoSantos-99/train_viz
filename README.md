@@ -11,13 +11,21 @@ Training only **emits events** (`Tycho.emit/2`, through `:telemetry`) and widget
 **listen**. That way the same visualizer works for a hand-written perceptron, for an
 `Axon.Loop` and for genetic algorithms.
 
+In three lines, for an `Axon.Loop` in Livebook:
+
+```elixir
+Tycho.Kino.Curves.new()                    # a widget, in a cell before the training
+loop |> Tycho.Axon.attach(record: "runs/first.tycho") |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 10)
+Tycho.diagnose("runs/first.tycho")         # what went wrong, worst first
+```
+
 ## Quick start
 
-In Livebook, with `path:` pointing at a clone of this repository:
+In Livebook:
 
 ```elixir
 Mix.install([
-  {:tycho, path: "/path/to/tycho"},
+  {:tycho, github: "RicardoSantos-99/tycho"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -41,7 +49,7 @@ data = Stream.zip(Nx.to_batched(x, 50), Nx.to_batched(y, 50))
 Widgets go **before** the training: they only see the runs that start after them.
 
 ```elixir
-Tycho.Kino.curves()
+Tycho.Kino.Curves.new()
 ```
 
 ```elixir
@@ -83,7 +91,7 @@ Guide: [`guides/is_it_learning.md`](guides/is_it_learning.md).
 * `Tycho.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N
   steps. With `validation: {x, y}` it also evaluates a held-out set every epoch; the
   `validation_*` metrics go into the loop state too, so `Axon.Loop.early_stop/3` can use them.
-* `Tycho.Kino.curves/1`: live metric curves by step and, with validation, train ×
+* `Tycho.Kino.Curves`: live metric curves by step and, with validation, train ×
   validation by epoch with the best epoch marked (overfitting at a glance).
 * `Tycho.Kino.Progress`: epoch out of total, steps per second, elapsed and remaining
   time, latest metrics, and **Pause** / **Stop** buttons (`Tycho.Control`).
@@ -100,7 +108,7 @@ Guide: [`guides/is_it_learning.md`](guides/is_it_learning.md).
 * `Tycho.Kino.Decision`: a large decision map for any dense network: the class chosen
   at each point, a smooth boundary, samples with errors highlighted, a readout under the
   mouse.
-* `Tycho.Kino.boundary/3`: decision boundary of a linear classifier in 2D.
+* `Tycho.Kino.Boundary`: decision boundary of a linear classifier in 2D.
 
 ### Is it generalizing?
 
@@ -156,7 +164,7 @@ Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_opti
 [`guides/hyperparameters.md`](guides/hyperparameters.md),
 [`guides/is_the_difference_real.md`](guides/is_the_difference_real.md).
 
-* `Tycho.LRFinder.run/3` and `Tycho.Kino.lr_finder/1`: the learning-rate range
+* `Tycho.LRFinder.run/3` and `Tycho.Kino.LRFinder`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
   is smaller). Works with any Polaris optimizer.
@@ -482,6 +490,31 @@ download MNIST through `scidata`); the others run on Nx's default backend.
 
 The ExDoc guides (`mix docs`, in `guides/`) answer one question each, the same as the
 sections of *What it answers*; start with `guides/getting_started.md`.
+
+## Stability
+
+Tycho is at 0.1. What is meant to stay as it is, with a deprecation first if it has to
+change:
+
+* **the core**: `Tycho.emit/2` and `Tycho.listen/3`, `Tycho.Axon.attach/2`,
+  `Tycho.record/2` and `Tycho.replay/2`, `Tycho.Runs`, `Tycho.Control`,
+  `Tycho.Checkpoint`, `Tycho.diagnose/2`, `Tycho.Report` and `Tycho.Terminal`, and the
+  recording format (a newer Tycho reads older recordings);
+* **the widgets** (`Tycho.Kino` lists them), which all follow the same rules: built
+  with `Tycho.Kino.<Name>.new`, model then data (`model, x, y`) then options; `:run`
+  and `:id` everywhere; `:classes`, `:features`, `:samples` (a number of rows) and
+  `:inputs` (a tensor of inputs) mean the same thing in every widget;
+* **the analyses** (`Tycho.Calibration`, `Tycho.Examples`, `Tycho.Regression`,
+  `Tycho.Slices`, `Tycho.Data`, `Tycho.Health`...), with their `track/4`, `result/1`
+  and `stop/1`.
+
+**Experimental**, marked as such in their documentation, may still change in a 0.x
+version: what if (`Tycho.WhatIf`), forks, the flight recorder, the Python package and
+`Tycho.Python`, remote trainings, hyperparameter search, seeds, landscapes and
+sharpness, optimizer races, genetic algorithms, attention and attribution, t-SNE and
+UMAP, and linked selections. The building blocks behind the widgets
+(`Tycho.Topology`, `Tycho.Architecture`, `Tycho.Conv`, `Tycho.Embeddings`...) keep the
+shape their widgets need.
 
 ## Compatibility
 

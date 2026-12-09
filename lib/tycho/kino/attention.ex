@@ -4,6 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     The attention weights of a transformer for one input: every head of every layer as a
     small map, and any of them large, with the tokens on its axes.
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         # weights you already have, e.g. from Bumblebee
         inputs = Bumblebee.apply_tokenizer(tokenizer, ["the cat sat on the mat", "hello"])
         outputs = Axon.predict(model, params, inputs, global_layer_options: [output_attentions: true])

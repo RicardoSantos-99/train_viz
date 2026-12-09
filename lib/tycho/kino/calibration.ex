@@ -24,7 +24,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Its findings go to `Tycho.Diagnosis` too.
 
     Options: `:samples`, `:bins` (see `Tycho.Calibration`), and:
-      * `:classes` (or `:outputs`) — class names;
+      * `:classes` — class names;
       * `:class` — open on the probability of this class (an index) instead of the
         predicted class's confidence: `class: 1` for the usual diagram of a binary
         classifier;
@@ -44,7 +44,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(samples bins classes outputs class run id)a,
+        ~w(samples bins classes class run id)a,
         "Tycho.Kino.Calibration.new/4"
       )
 
@@ -55,7 +55,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         Calibration.prepare!(model, x, y, opts, "Tycho.Kino.Calibration")
 
       id = Keyword.get(opts, :id, :tycho_calibration)
-      names = Keyword.get(opts, :classes, opts[:outputs])
+      names = opts[:classes]
       class = opts[:class]
 
       unless class == nil or (is_integer(class) and class >= 0),

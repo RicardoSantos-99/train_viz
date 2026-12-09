@@ -4,6 +4,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Which inputs pushed a prediction, for an example you pick, epoch by epoch. See
     `Tycho.Attribution` for the methods.
 
+    > #### Experimental {: .warning}
+    >
+    > Its functions and options may still change in a 0.x version.
+
         Tycho.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
 
         # tabular inputs: name the columns
@@ -27,7 +31,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:examples` — how many rows of `x` can be picked (default 12, evenly spaced);
       * `:y` — their targets (one-hot or class indices), to show the true class;
       * `:classes` — names for the classes, by index;
-      * `:features` (or `:inputs`) — names for the inputs, when they are not images;
+      * `:features` — names for the inputs, when they are not images;
       * `:image` — how to draw an example (see `Tycho.Image`; guessed by default,
         `false` for bars);
       * `:baseline` — `:zeros` (default), a number, or a tensor of one example's shape;
@@ -52,7 +56,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(examples y classes features inputs image baseline steps output keep link run id)a,
+        ~w(examples y classes features image baseline steps output keep link run id)a,
         "Tycho.Kino.Attribution.new/3"
       )
 
@@ -73,7 +77,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         end
 
       width = x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
-      names = Keyword.get(opts, :features, opts[:inputs])
+      names = opts[:features]
       features = names && Enum.map(names, &to_string/1)
 
       if features && length(features) != width,

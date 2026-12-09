@@ -37,7 +37,7 @@ the image, which you can draw on:
 
 ```elixir
 topology = Tycho.Topology.new(784, [{64, :relu}, {10, :softmax}])
-Tycho.Kino.Graph.new(topology, image: {28, 28}, samples: images, labels: digits)
+Tycho.Kino.Graph.new(topology, image: {28, 28}, inputs: images, labels: digits)
 ```
 
 Both views of the graph work from a topology: the neurons, and the map with one block

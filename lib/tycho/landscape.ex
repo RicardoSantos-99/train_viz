@@ -2,6 +2,10 @@ defmodule Tycho.Landscape do
   @moduledoc """
   The loss landscape around a training, and the path the optimizer took on it.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   A network has thousands of weights, so its loss is a surface in thousands of
   dimensions. To look at it, take a plane through the weight space, the weights
   `origin + a·d₁ + b·d₂`, evaluate the loss over a grid of `(a, b)` and project each

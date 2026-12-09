@@ -302,6 +302,6 @@ Enum.map(report.findings, &{&1.level, &1.title})
 ```
 
 Statistics, histograms, outliers and mean images come from a sample of the rows (a
-million values' worth, `sample:` to change it); NaN, duplicates, leakage and class
+million values' worth, `samples:` to change it); NaN, duplicates, leakage and class
 counts from every row. Duplicates are exact copies, byte for byte: near-duplicates
 (the same photo resized) are not found.

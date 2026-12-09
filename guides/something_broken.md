@@ -6,7 +6,7 @@ die. Two widgets look for the signs.
 ## The health panel
 
 ```elixir
-Tycho.Kino.Health.new(model: model, samples: x, halt_on: [:nan, :diverging])
+Tycho.Kino.Health.new(model: model, inputs: x, halt_on: [:nan, :diverging])
 ```
 
 A list of problems as they appear, each with when it started, what was seen and what to
@@ -51,7 +51,7 @@ optimizers such as Adam rescale every step, so a layer can keep moving on a grad
 ## Histograms
 
 ```elixir
-Tycho.Kino.Histograms.new(model, samples: x)
+Tycho.Kino.Histograms.new(model, inputs: x)
 ```
 
 Per layer, TensorBoard style: the histogram of the weights at the epoch shown against

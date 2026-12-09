@@ -36,7 +36,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(by features inputs classes task discover min_size top output inverse samples run id)a,
+        ~w(by features classes task discover min_size top output inverse samples run id)a,
         "Tycho.Kino.Slices.new/4"
       )
 

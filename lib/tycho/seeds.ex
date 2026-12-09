@@ -3,6 +3,10 @@ defmodule Tycho.Seeds do
   Is the difference real, or luck of the seed? Trains each configuration over several
   seeds and compares them as distributions, not as single runs.
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
       result =
         Tycho.Seeds.run(
           [adam: Polaris.Optimizers.adam(learning_rate: 1.0e-3),

@@ -51,14 +51,14 @@ The curves now come in two parts:
   with the best validation value, and the label counts how many epochs it has not improved.
 
 ```elixir
-Tycho.Kino.curves(run: "big")
+Tycho.Kino.Curves.new(run: "big")
 ```
 
 The decision map shows the training points. Watch the boundary bend to catch the
 flipped points, which is exactly what it should *not* do.
 
 ```elixir
-Tycho.Kino.Decision.new(big, x_train, y_train, inputs: ["x1", "x2"], classes: ["outside", "inside"], run: "big")
+Tycho.Kino.Decision.new(big, x_train, y_train, features: ["x1", "x2"], classes: ["outside", "inside"], run: "big")
 ```
 
 ## Training
@@ -155,7 +155,7 @@ them. `early_stop` ends the training when `validation_loss` has not improved for
 `patience` epochs. It has to come **after** `Tycho.Axon.attach`.
 
 ```elixir
-Tycho.Kino.curves(id: :early_stop_curves, run: "early stop")
+Tycho.Kino.Curves.new(id: :early_stop_curves, run: "early stop")
 ```
 
 ```elixir

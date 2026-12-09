@@ -76,7 +76,7 @@ defmodule Tycho.HealthTest do
       }
     end
 
-    s = Health.new(model: topo, samples: Nx.tensor([[1.0], [2.0]]))
+    s = Health.new(model: topo, inputs: Nx.tensor([[1.0], [2.0]]))
 
     s =
       Health.observe(s, %{}, %{

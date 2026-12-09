@@ -2,6 +2,10 @@ defmodule Tycho.Flight do
   @moduledoc """
   A flight recorder for loss spikes: which examples made the loss jump?
 
+  > #### Experimental {: .warning}
+  >
+  > Its functions and options may still change in a 0.x version.
+
   The loss of a training goes up from one step to the next by a factor of five, then
   comes back down. The curve shows that it happened, not why. The recorder keeps, at
   every step, the batch about to be trained on and the state the step starts from

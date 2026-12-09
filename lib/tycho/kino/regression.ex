@@ -22,7 +22,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     (the default of `Tycho.Axon.attach/2`); a new run (`:start` event) starts over.
 
     Options: `:samples`, `:output`, `:inverse` (see `Tycho.Regression`), and:
-      * `:features` (or `:inputs`) — names for the input columns;
+      * `:features` — names for the input columns;
       * `:target` — a name for the target (default `"target"`);
       * `:link` — see `Tycho.Selection`: an example clicked here is picked in the
         other widgets on the same data, and one picked there is picked here;
@@ -42,7 +42,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(samples output inverse features inputs target link run id)a,
+        ~w(samples output inverse features target link run id)a,
         "Tycho.Kino.Regression.new/4"
       )
 
@@ -55,7 +55,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         indices: indices,
         targets: Enum.map(targets, &round_sig/1),
         target: to_string(Keyword.get(opts, :target, "target")),
-        features: features(xs, Keyword.get(opts, :features, opts[:inputs])),
+        features: features(xs, opts[:features]),
         inputs: inputs(xs),
         linked: link != nil
       }

@@ -21,6 +21,23 @@ defmodule Tycho.ArgsTest do
     assert_raise ArgumentError, ~r/must be a keyword list/, fn -> Args.options!(5, [], "f/1") end
   end
 
+  test "an option renamed before 0.1 says its new name" do
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
+    x = Nx.iota({4, 2}, type: :f32)
+    y = Nx.tensor([0, 1, 0, 1])
+
+    for {old, new, widget} <- [
+          {:inputs, :features, fn o -> Tycho.Kino.Decision.new(model, x, y, o) end},
+          {:outputs, :classes, fn o -> Tycho.Kino.Confusion.new(model, x, y, o) end},
+          {:max_samples, :samples, fn o -> Tycho.Kino.Confusion.new(model, x, y, o) end},
+          {:samples, :inputs, fn o -> Tycho.Kino.Histograms.new(model, o) end},
+          {:sample, :samples, fn o -> Tycho.Data.check(x, y, o) end}
+        ] do
+      error = assert_raise ArgumentError, fn -> widget.([{old, 1}]) end
+      assert error.message =~ "#{inspect(old)} (it is #{inspect(new)} now)"
+    end
+  end
+
   test "tensors from lists, and rows that must match" do
     assert Args.tensor!([[1, 2], [3, 4]], "x") |> Nx.shape() == {2, 2}
     assert_raise ArgumentError, ~r/x must be a tensor/, fn -> Args.tensor!(%{}, "x") end

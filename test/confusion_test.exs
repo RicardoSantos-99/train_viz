@@ -47,7 +47,7 @@ defmodule Tycho.Kino.ConfusionTest do
     model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(3, activation: :softmax)
     x = Nx.iota({6, 3}, type: :f32)
     y = Nx.equal(Nx.new_axis(Nx.tensor([0, 1, 2, 0, 1, 2]), 1), Nx.iota({1, 3}))
-    w = Confusion.new(model, x, y, id: :test_confusion_multi, max_samples: 4)
+    w = Confusion.new(model, x, y, id: :test_confusion_multi, samples: 4)
     assert Process.alive?(w.pid)
     Tycho.stop(:test_confusion_multi)
   end
