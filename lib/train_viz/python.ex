@@ -63,7 +63,8 @@ defmodule TrainViz.Python do
   @atoms ~w(start step epoch done change type run epochs iterations learning_rate
             hyperparams status completed halted failed value previous reason error
             checkpoint nan infinity neg_infinity examples index label p margin predicted
-            confidence)a
+            confidence forked_from what_if experiment role seed seeds variant treatment
+            placebo fork variants)a
 
   @doc false
   def atoms, do: @atoms

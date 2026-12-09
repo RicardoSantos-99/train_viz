@@ -155,13 +155,67 @@ in the data, so the widget names them as the dataset does. A recording keeps the
 `TrainViz.Examples.track/1` follows them without Kino. In Elixir, a loop that computes
 its own predictions sends the same with `TrainViz.Examples.emit/3`.
 
+## What if, against chance
+
+Would a lower learning rate from epoch 12 have helped? `run.what_if` answers as
+`TrainViz.WhatIf` does for an Axon training: the change in a few branches, and as many
+placebo branches without it, all from the same point, a treatment and the placebo of
+its seed seeded alike (the same batches in the same order, the same dropout), so that
+only the change differs between them; the placebos show how far chance alone goes.
+
+```python
+def epoch(run):                                   # one epoch, reported to `run`
+    for xb, yb in loader:
+        loss = loss_fn(model(xb), yb)
+        optimizer.zero_grad(); loss.backward(); optimizer.step()
+        if not run.step(loss=loss):
+            break
+    return {"validation_loss": evaluate(model)}
+
+for e in range(epochs):
+    run.epoch(**epoch(run))
+    if e == 11:
+        run.what_if({"learning_rate": 3e-4}, epoch,
+                    {"model": model, "optimizer": optimizer, "scheduler": scheduler},
+                    seeds=3, epochs=3)
+```
+
+```elixir
+TrainViz.Kino.WhatIf.new(run: "resnet")
+```
+
+* **The state.** Before each branch, the objects given (anything with `state_dict()`
+  and `load_state_dict()`) are put back as they were, and Python's, NumPy's and
+  PyTorch's random generators are seeded with the branch's seed: a DataLoader that
+  shuffles draws its order from PyTorch's generator, and dropout its masks. Afterwards
+  the objects and the generators are put back again: the training goes on as if the
+  experiment had not happened. `train_viz.State` does the keeping, and can be used
+  alone.
+* **The change.** A learning rate, or any other setting of the optimizer's
+  `param_groups` (`weight_decay`, `momentum`...), is set before the branch trains (a
+  scheduler's base rates follow a new learning rate); anything else is the epoch
+  function's to apply, from `run.change` (`{}` in a placebo).
+* **The cost.** The branches train in the same process, one after the other: 2 × seeds
+  × epochs epochs, while the training waits, and one more copy of the state in memory.
+* **On a GPU** some operations are not deterministic: a treatment and its placebo can
+  differ by more than the change. `torch.use_deterministic_algorithms(True)` makes
+  them pair exactly.
+
+The branches are runs of the recording (or of `pid=`), with where they came from:
+`TrainViz.WhatIf.recorded/2` reads the experiments of a recording afterwards, and the
+verdict of each goes to the diagnosis as a finding while a widget or
+`TrainViz.WhatIf.follow/1` follows them. `run.what_if` returns the pairs, the mean
+difference and the placebo's spread; the interval and the verdict are TrainViz's.
+
 ## What does not cross
 
 The weights stay in Python: the widgets that predict or look inside a model
 (Regression, Decision, Histograms, GradientFlow, Landscape) need an Axon model or a
 `TrainViz.Topology`. Sending tensors to Nx would cost a copy per epoch and Python's lock
-while it is made; it may come later. The examples cross as their predictions only (see
-above).
+while it is made; it may come later. The examples cross as their predictions only, and
+the experiments of `run.what_if` as their branches' metrics (see above).
 
 `notebooks/python.livemd` trains a PyTorch network on California housing, twice, drawn
-by the progress widget and the comparison, recorded, and stopped from the widget.
+by the progress widget and the comparison, recorded, and stopped from the widget; then
+asks whether a lower learning rate from epoch 6 helps, with three pairs of branches
+(unclear) and eight (it helped, by less than chance alone spreads them).

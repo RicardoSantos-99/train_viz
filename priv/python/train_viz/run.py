@@ -11,6 +11,7 @@ import sys
 import time
 
 from .etf import Atom, decode, encode, frame, read_frames
+from .state import State, random_state, seed_all, set_random_state
 
 __all__ = ["Run", "metric_name"]
 
@@ -55,8 +56,9 @@ class Run:
         tags=None,
         git=True,
         on_checkpoint=None,
+        _parent=None,
     ):
-        if path is None and pid is None:
+        if path is None and pid is None and _parent is None:
             raise ValueError(
                 "give path= (a recording to write) or pid= (TrainViz.Python.listen/1, in Livebook)"
             )
@@ -66,6 +68,8 @@ class Run:
         self.on_checkpoint = on_checkpoint
         self.status = "run"
         self.stopped = False
+        # In a branch of what_if: its change ({} in a placebo), its role and its seed.
+        self.change, self.role, self.seed = {}, None, None
         self.steps = 0
         self.current_epoch = 0
         self.optimizer = None
@@ -75,7 +79,15 @@ class Run:
         self._interval = []
         self._epoch_losses = []
         self._extra = {}
+        self._steps_per_epoch = None
+        self._ended_epoch = False
+        self._last_metrics = None
+        self._experiments = 0
+        self._forked_from = None
         self._sinks = []
+        if _parent is not None:
+            # A branch: its events go where the training's go.
+            self._sinks = [sink.branch(self.name) for sink in _parent._sinks]
         if path is not None:
             self._sinks.append(_File(path, note, tags, git))
         if pid is not None:
@@ -93,6 +105,7 @@ class Run:
         self.current_epoch = int(epoch)
         self.optimizer = optimizer
         self.schedulers = [s for s in _as_list(scheduler) if s is not None]
+        self._steps_per_epoch = int(steps_per_epoch) if steps_per_epoch else None
         self._started = time.monotonic()
         self._done = False
         self.status, self.stopped = "run", False
@@ -105,6 +118,8 @@ class Run:
         lr = self.learning_rate()
         if lr is not None:
             meta[_A("learning_rate")] = lr
+        if self._forked_from is not None:
+            meta[_A("forked_from")] = self._forked_from
         self._emit({}, meta)
         return self
 
@@ -153,6 +168,8 @@ class Run:
         self._emit(m, self._meta("epoch"))
         self.current_epoch += 1
         self._epoch_losses = []
+        self._ended_epoch = True
+        self._last_metrics = m
         return self.check()
 
     def examples(self, labels, probs=None, logits=None, index=None):
@@ -208,6 +225,113 @@ class Run:
         meta[_A("examples")] = {_A(k): v for k, v in ex.items()}
         self._emit({}, meta)
         return ex
+
+    def what_if(self, change, train, state, seeds=3, epochs=2):
+        """What if the training changed here? `change` (a dict: `{"learning_rate": 3e-4}`)
+        is tried in `seeds` branches, and as many placebo branches go on without it, all
+        from this point (the end of the last epoch), each trained `epochs` epochs. The
+        placebo branches show how far chance alone takes the training from here;
+        `TrainViz.WhatIf` and `TrainViz.Kino.WhatIf` say whether the change did better
+        than that.
+
+        `train(branch)` trains one epoch of a branch and returns its metrics, as given to
+        `epoch()`: the code of one epoch of the training, with `branch` as its run
+        (`branch.step(loss=...)` returns False once the branch is stopped).
+        `branch.change` is the branch's change (`{}` for a placebo, and for the training
+        itself) and `branch.seed` its seed. A learning rate, and any other setting of an
+        optimizer's `param_groups` (`weight_decay`, `momentum`...), is set in the
+        optimizers of `state` before `train` is called (a scheduler of `state` has its
+        base rates follow a new learning rate); anything else is `train`'s to apply.
+
+        `state` is what every branch starts from and what the training goes on from
+        afterwards: a dict of the objects to keep (`{"model": model, "optimizer":
+        optimizer, "scheduler": scheduler}`), or a `State` taken now. Before each branch
+        it is restored and the random generators are seeded with the branch's seed: a
+        treatment and the placebo of its seed see the same batches in the same order (a
+        DataLoader that shuffles draws its order from PyTorch's generator) and the same
+        dropout masks, so that only the change differs between them. Afterwards the
+        objects and the random generators are put back: the training goes on as if the
+        experiment had not happened.
+
+        The branches train here, one after the other: 2 × seeds × epochs epochs.
+
+        Returns `{"id", "label", "epoch", "epochs", "metric", "pairs": [{"seed",
+        "treatment", "placebo"}], "diff", "spread"}`: the metric (the validation loss, or
+        the loss) of each pair at the last epoch, the mean difference (treatment minus
+        placebo), and how far apart the placebo branches ended. The interval and the
+        verdict are TrainViz's.
+        """
+        if not self._ended_epoch:
+            raise RuntimeError("what_if comes after run.epoch(): the branches start from "
+                               "the end of an epoch")
+        if not callable(train):
+            raise TypeError("train: a function that trains one epoch of a branch")
+        change = {("learning_rate" if k == "lr" else str(k)): v for k, v in dict(change).items()}
+        if not change:
+            raise ValueError("what_if needs a change, such as {\"learning_rate\": 3e-4}")
+        seeds = _seeds(seeds)
+        epochs = int(epochs)
+        if epochs < 1:
+            raise ValueError("epochs: 1 at least")
+        if isinstance(state, dict):
+            state = State(**state)
+        elif not isinstance(state, State):
+            raise TypeError("state: a dict of the objects to keep, or a train_viz.State")
+
+        generators = random_state()
+        optimizers = [o for o in state.objects.values() if hasattr(o, "param_groups")]
+        schedulers = [o for o in state.objects.values() if hasattr(o, "base_lrs")]
+        self._experiments += 1
+        eid = self._experiments
+        label = _change_label(change)
+        at = self.current_epoch - 1
+        plan = {_A("experiment"): eid, _A("change"): label, _A("epochs"): epochs,
+                _A("seeds"): seeds, _A("variant"): _plain(change)}
+        names = [_branch_name(self.name, eid, label if role == "treatment" else "placebo", seed)
+                 for seed in seeds for role in ("treatment", "placebo")]
+        extra = {_A("change"): _A("fork"), _A("variants"): names}
+        self._change(extra)
+
+        histories = {}
+        try:
+            # Pair by pair: the verdict sharpens as the pairs end.
+            for seed in seeds:
+                for role in ("treatment", "placebo"):
+                    variant = change if role == "treatment" else {}
+                    state.restore(random=False)
+                    seed_all(seed)
+                    _set_variant(variant, optimizers, schedulers)
+                    what = label if role == "treatment" else "placebo"
+                    branch = Run(_branch_name(self.name, eid, what, seed),
+                                 hyperparams=dict(self.hyperparams, **_plain(variant)),
+                                 every=self.every, _parent=self)
+                    branch.change, branch.role, branch.seed = dict(variant), role, seed
+                    branch.steps = self.steps
+                    branch._forked_from = {
+                        _A("run"): self.name,
+                        _A("epoch"): at,
+                        _A("what_if"): dict(plan, **{_A("role"): _A(role), _A("seed"): seed}),
+                    }
+                    branch.start(epochs=epochs, steps_per_epoch=self._steps_per_epoch,
+                                 optimizer=optimizers[0] if optimizers else None,
+                                 scheduler=schedulers, epoch=at + 1)
+                    history = []
+                    try:
+                        for _ in range(epochs):
+                            metrics = train(branch)
+                            go = branch.epoch(**(metrics or {}))
+                            history.append(branch._last_metrics)
+                            if not go:
+                                break
+                    except BaseException as error:
+                        branch.done("halted" if isinstance(error, KeyboardInterrupt) else "failed")
+                        raise
+                    branch.done()
+                    histories[(role, seed)] = history
+        finally:
+            state.restore(random=False)
+            set_random_state(generators)
+        return _what_if_result(eid, label, at, epochs, seeds, histories)
 
     def done(self, status=None):
         """The end of the training: `"completed"`, `"halted"` (the default once stopped)
@@ -401,6 +525,38 @@ class _File:
             self.file.close()
             self.file = None
 
+    def branch(self, run):
+        return _BranchFile(self, run)
+
+
+class _BranchFile(_File):
+    """A branch's events, in the recording of the training it branched from: one session
+    holds the training and its branches, as TrainViz's own recorder writes them. Its
+    requests come from the same control file, by its own name."""
+
+    def __init__(self, parent, run):
+        self.parent = parent
+        self.path = parent.path
+        self.control = parent.control
+        self.file = None
+        self.offset = 0
+        self.polled = 0.0
+        self.run = run
+        self.seen = set()
+
+    def start(self, run):
+        self.run = run.name
+        try:
+            self.offset = os.path.getsize(self.control)
+        except OSError:
+            self.offset = 0
+
+    def emit(self, event):
+        self.parent.emit(event)
+
+    def close(self):
+        pass
+
 
 class _Box:
     """What Elixir writes into while the training runs (TrainViz.Python pushes the
@@ -447,6 +603,9 @@ class _Pythonx:
 
     def close(self):
         pass
+
+    def branch(self, run):
+        return _Pythonx(self.pid, run)
 
 
 # Helpers
@@ -520,6 +679,77 @@ def _reason(r):
     if isinstance(r, (bytes, bytearray)):
         return bytes(r).decode("utf-8", "replace")
     return r if isinstance(r, str) else str(r)
+
+
+def _seeds(seeds):
+    if isinstance(seeds, int) and not isinstance(seeds, bool):
+        if seeds < 2:
+            raise ValueError("seeds: 2 pairs at least (3 for a verdict), got: %d" % seeds)
+        return list(range(1, seeds + 1))
+    seeds = [int(s) for s in seeds]
+    if len(seeds) < 2 or len(set(seeds)) != len(seeds):
+        raise ValueError("seeds: a number of pairs, or 2 distinct seeds at least")
+    return seeds
+
+
+def _change_label(change):
+    """As TrainViz.Fork names a change: `learning_rate=0.0003, weight_decay=0.01`."""
+    return ", ".join("%s=%s" % (k, _plain({k: v})[k]) for k, v in sorted(change.items()))
+
+
+def _branch_name(run, experiment, what, seed):
+    return "%s \u203a what if %d: %s \u00b7 seed %d" % (run, experiment, what, seed)
+
+
+def _set_variant(variant, optimizers, schedulers):
+    """The settings of the optimizers' param_groups that the change names."""
+    for k, v in variant.items():
+        for opt in optimizers:
+            groups = opt.param_groups
+            if k == "learning_rate":
+                if not groups[0]["lr"]:
+                    for g in groups:
+                        g["lr"] = float(v)
+                    continue
+                ratio = float(v) / groups[0]["lr"]
+                # The other groups keep their proportion to the first, as for a change of
+                # the learning rate while it trains; a scheduler's base rates follow.
+                for g in groups:
+                    g["lr"] = g["lr"] * ratio
+                for s in schedulers:
+                    if getattr(s, "optimizer", opt) is opt:
+                        s.base_lrs = [b * ratio for b in s.base_lrs]
+            elif k in groups[0]:
+                for g in groups:
+                    g[k] = v
+
+
+def _what_if_result(eid, label, at, epochs, seeds, histories):
+    def last(role, seed, metric):
+        h = histories.get((role, seed)) or []
+        if len(h) < epochs:
+            return None
+        return _number(h[-1].get(metric))
+
+    metric = "loss"
+    if any("validation_loss" in m for h in histories.values() for m in h):
+        metric = "validation_loss"
+    pairs = []
+    for seed in seeds:
+        t, p = last("treatment", seed, metric), last("placebo", seed, metric)
+        if t is not None and p is not None and math.isfinite(t) and math.isfinite(p):
+            pairs.append({"seed": seed, "treatment": t, "placebo": p})
+    placebo = [x["placebo"] for x in pairs]
+    return {
+        "id": eid,
+        "label": label,
+        "epoch": at,
+        "epochs": epochs,
+        "metric": metric,
+        "pairs": pairs,
+        "diff": _mean([x["treatment"] - x["placebo"] for x in pairs]) if pairs else None,
+        "spread": max(placebo) - min(placebo) if placebo else None,
+    }
 
 
 def _rows(x):

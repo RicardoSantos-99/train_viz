@@ -19,8 +19,9 @@ defmodule TrainViz.BrowserTest do
   setup :configure_livebook_bridge
 
   # Widgets whose text depends on more than the events: the clock, a process still
-  # answering, the files on disk.
-  @own_pace []
+  # answering, the files on disk; the race plays its steps as an animation, so two
+  # copies of it can be caught a step apart.
+  @own_pace [:race]
 
   test "every widget draws, from its first payload and events, and from its last", %{
     tmp_dir: dir
@@ -164,6 +165,8 @@ defmodule TrainViz.BrowserTest do
         K.Flight.new(run: "fl", model: fl_model, loss: :mean_squared_error, id: id.(:flight)),
       # The examples of a training whose predictions come with its events (from Python).
       examples_events: K.Examples.new(run: "ev", classes: classes, id: id.(:examples_events)),
+      # The experiments a training runs itself (Run.what_if in Python), from their events.
+      what_if_events: K.WhatIf.new(run: "pyw", id: id.(:what_if_events)),
       regression:
         K.Regression.new(reg_model, x, reg_y,
           features: ["a", "b"],
@@ -272,6 +275,8 @@ defmodule TrainViz.BrowserTest do
       Axon.ModelState.empty(),
       epochs: 2
     )
+
+    what_if_events()
 
     for epoch <- 0..3 do
       {probs, _} = Nx.Random.uniform(Nx.Random.key(epoch), shape: {40, 3})
@@ -548,5 +553,53 @@ defmodule TrainViz.BrowserTest do
       Code.ensure_loaded?(:json) -> json |> :json.decode(:ok, %{null: nil}) |> elem(0)
       Code.ensure_loaded?(JSON) -> apply(JSON, :decode!, [json])
     end
+  end
+
+  # A training that branched after epoch 1, as the Python package sends it: three pairs
+  # of branches, the treatment lower by about 0.05, the placebo spread by chance.
+  defp what_if_events do
+    emit = fn m, meta -> TrainViz.emit(m, meta) end
+    emit.(%{}, %{type: :start, run: "pyw", epochs: 5, learning_rate: 0.01, hyperparams: %{}})
+
+    for e <- 0..1,
+        do: emit.(%{"validation_loss" => 0.5 - 0.1 * e}, %{type: :epoch, run: "pyw", epoch: e})
+
+    for seed <- 1..3,
+        {role, {label, shift}} <- [
+          treatment: {"learning_rate=0.05", -0.05},
+          placebo: {"placebo", 0.0}
+        ] do
+      name = TrainViz.WhatIf.Follower.branch_name("pyw", 1, label, seed)
+
+      what_if = %{
+        experiment: 1,
+        role: role,
+        seed: seed,
+        seeds: [1, 2, 3],
+        change: "learning_rate=0.05",
+        variant: %{"learning_rate" => 0.05},
+        epochs: 2
+      }
+
+      emit.(%{}, %{
+        type: :start,
+        run: name,
+        epochs: 4,
+        learning_rate: if(role == :treatment, do: 0.05, else: 0.01),
+        forked_from: %{run: "pyw", epoch: 1, what_if: what_if}
+      })
+
+      for e <- 2..3 do
+        v = 0.3 - 0.04 * (e - 2) + shift + 0.004 * seed
+        emit.(%{"validation_loss" => v}, %{type: :epoch, run: name, epoch: e})
+      end
+
+      emit.(%{}, %{type: :done, run: name, status: :completed})
+    end
+
+    for e <- 2..4,
+        do: emit.(%{"validation_loss" => 0.32 - 0.03 * e}, %{type: :epoch, run: "pyw", epoch: e})
+
+    emit.(%{}, %{type: :done, run: "pyw", status: :completed})
   end
 end

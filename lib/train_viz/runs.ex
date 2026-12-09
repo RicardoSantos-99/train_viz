@@ -305,9 +305,11 @@ defmodule TrainViz.Runs do
     end)
   end
 
-  defp files(paths) when is_list(paths), do: Enum.flat_map(paths, &files/1) |> Enum.uniq()
+  @doc false
+  # The recordings named by paths: files, folders (their .tvr files) or wildcards.
+  def files(paths) when is_list(paths), do: Enum.flat_map(paths, &files/1) |> Enum.uniq()
 
-  defp files(path) do
+  def files(path) do
     cond do
       File.dir?(path) -> path |> Path.join("**/*.tvr") |> Path.wildcard() |> Enum.sort()
       File.regular?(path) -> [path]

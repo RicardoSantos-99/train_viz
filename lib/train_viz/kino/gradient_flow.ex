@@ -57,7 +57,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       order =
         case model do
           nil -> nil
-          %{__struct__: Axon} -> model |> Topology.named_nodes() |> Enum.map(& &1.name)
+          %{__struct__: Axon} -> axon_order(model)
           %{layers: layers} -> Enum.map(layers, & &1.name)
         end
 
@@ -82,6 +82,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       widget
+    end
+
+    if Code.ensure_loaded?(Axon) do
+      defp axon_order(model), do: model |> Topology.named_nodes() |> Enum.map(& &1.name)
+    else
+      defp axon_order(_model), do: nil
     end
 
     @impl true

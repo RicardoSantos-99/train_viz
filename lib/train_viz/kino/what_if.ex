@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
+if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule TrainViz.Kino.WhatIf do
     @moduledoc """
     The experiments of `TrainViz.WhatIf` on a fork, live: did the change help, or was it
@@ -24,6 +24,13 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
     the widgets linked to the same data (`TrainViz.Selection`). **Continue with it**
     forks the base with the change, as `TrainViz.Kino.Fork` shows.
 
+    `new(run: "base")` follows instead the experiments that a training runs itself, from
+    the events of their branches: a training in Python that calls `run.what_if` (see
+    `guides/from_python.md`), or a recording replayed. The same view, without the
+    buttons that ask (the training asks its own) and without the examples (it keeps no
+    weights); options `:run` (required), `:metric`, `:id`. A process of
+    `TrainViz.WhatIf.follow/1` can be given in place of a fork, too.
+
     Options:
       * `:changes` — the changes offered (keyword lists or maps); experiments asked from
         code (`TrainViz.WhatIf.ask/3`) are shown too;
@@ -41,56 +48,135 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
     @poll 500
 
-    def new(fork, opts \\ []) when is_pid(fork) do
-      TrainViz.Args.options!(
-        opts,
-        ~w(changes model examples classes metric epochs seeds link)a,
-        "TrainViz.Kino.WhatIf.new/2"
-      )
+    def new(source, opts \\ [])
 
-      changes = Enum.map(Keyword.get(opts, :changes, []), &TrainViz.Fork.variant!/1)
+    def new(opts, []) when is_list(opts) do
+      TrainViz.Args.options!(opts, ~w(run metric id)a, "TrainViz.Kino.WhatIf.new/1")
+      run = opts[:run] || raise ArgumentError, "TrainViz.Kino.WhatIf.new/1 needs run:"
 
-      for c <- changes,
-          Map.drop(c, [:name, :seed]) == %{},
-          do: raise(ArgumentError, "TrainViz.Kino.WhatIf.new/2: changes: an empty change")
+      # Started by the widget's own process, and linked to it: gone with it.
+      follow = [run: run, id: Keyword.get(opts, :id, {__MODULE__, to_string(run)})]
+      followed({:follow, follow}, Keyword.take(opts, [:metric]))
+    end
 
-      epochs = TrainViz.Fork.epochs!(Keyword.get(opts, :epochs, 2))
+    def new(source, opts) when is_pid(source) do
+      if TrainViz.WhatIf.Follower.follower?(source),
+        do: followed(source, opts),
+        else: forked(source, opts)
+    end
 
-      seeds =
-        case Keyword.get(opts, :seeds, 3) do
-          n when is_integer(n) and n >= 2 ->
-            n
-
-          other ->
-            raise ArgumentError,
-                  "seeds: must be a number of pairs (2 or more), got: #{inspect(other)}"
-        end
-
-      {x, y} =
-        case Keyword.get(opts, :examples) do
-          nil -> {nil, nil}
-          {x, y} -> {x, y}
-          other -> raise ArgumentError, "examples: must be {x, y}, got: #{inspect(other)}"
-        end
-
-      if x != nil and opts[:model] == nil,
-        do: raise(ArgumentError, "TrainViz.Kino.WhatIf.new/2: examples: needs model:")
+    defp followed(follower, opts) do
+      TrainViz.Args.options!(opts, [:metric], "TrainViz.Kino.WhatIf.new/2 (a followed run)")
 
       Kino.JS.Live.new(__MODULE__, %{
-        fork: fork,
-        changes: changes,
-        model: opts[:model],
-        x: x,
-        y: y,
-        classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
+        fork: follower,
+        source: "events",
+        changes: [],
+        labels: [],
+        model: nil,
+        x: nil,
+        y: nil,
+        classes: nil,
         metric: opts[:metric] && to_string(opts[:metric]),
-        epochs: epochs,
-        seeds: seeds,
-        link: x && TrainViz.Selection.link(x, opts)
+        epochs: 2,
+        seeds: 3,
+        link: nil
       })
     end
 
+    if Code.ensure_loaded?(Axon.Loop) do
+      defp forked(fork, opts) do
+        TrainViz.Args.options!(
+          opts,
+          ~w(changes model examples classes metric epochs seeds link)a,
+          "TrainViz.Kino.WhatIf.new/2"
+        )
+
+        changes = Enum.map(Keyword.get(opts, :changes, []), &TrainViz.Fork.variant!/1)
+
+        for c <- changes,
+            Map.drop(c, [:name, :seed]) == %{},
+            do: raise(ArgumentError, "TrainViz.Kino.WhatIf.new/2: changes: an empty change")
+
+        epochs = TrainViz.Fork.epochs!(Keyword.get(opts, :epochs, 2))
+
+        seeds =
+          case Keyword.get(opts, :seeds, 3) do
+            n when is_integer(n) and n >= 2 ->
+              n
+
+            other ->
+              raise ArgumentError,
+                    "seeds: must be a number of pairs (2 or more), got: #{inspect(other)}"
+          end
+
+        {x, y} =
+          case Keyword.get(opts, :examples) do
+            nil -> {nil, nil}
+            {x, y} -> {x, y}
+            other -> raise ArgumentError, "examples: must be {x, y}, got: #{inspect(other)}"
+          end
+
+        if x != nil and opts[:model] == nil,
+          do: raise(ArgumentError, "TrainViz.Kino.WhatIf.new/2: examples: needs model:")
+
+        Kino.JS.Live.new(__MODULE__, %{
+          fork: fork,
+          source: "fork",
+          changes: changes,
+          labels: Enum.map(changes, &TrainViz.Fork.change_label/1),
+          model: opts[:model],
+          x: x,
+          y: y,
+          classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
+          metric: opts[:metric] && to_string(opts[:metric]),
+          epochs: epochs,
+          seeds: seeds,
+          link: x && TrainViz.Selection.link(x, opts)
+        })
+      end
+
+      defp ask(fork, change, epochs, seeds),
+        do: safely(fn -> WhatIf.ask(fork, change, epochs: epochs, seeds: seeds) end)
+
+      # A click that arrives after the fork process is gone, or for a branch that has
+      # ended in between, does nothing.
+      defp safely(fun) do
+        fun.()
+      rescue
+        ArgumentError -> :ok
+      catch
+        :exit, _ -> :ok
+      end
+
+      defp continue(fork, id) do
+        safely(fn ->
+          case Enum.find(TrainViz.Fork.experiments(fork), &(&1.id == id)) do
+            nil -> :ok
+            e -> TrainViz.Fork.fork(fork, [e.change], from: e.from)
+          end
+        end)
+      end
+    else
+      defp forked(_fork, _opts),
+        do:
+          raise(
+            ArgumentError,
+            "TrainViz.Kino.WhatIf.new/2: a TrainViz.Fork needs Axon; without it, " <>
+              "new(run: name) follows the experiments a training runs itself"
+          )
+
+      defp ask(_fork, _change, _epochs, _seeds), do: :ok
+      defp continue(_fork, _id), do: :ok
+    end
+
     @impl true
+    def init(%{fork: {:follow, follow}} = opts, ctx) do
+      follower = TrainViz.WhatIf.follow(follow)
+      Process.link(follower)
+      init(%{opts | fork: follower}, ctx)
+    end
+
     def init(opts, ctx) do
       Process.send_after(self(), :poll, @poll)
       state = %{last: nil, examples: %{}, computing: nil, results: %{}}
@@ -149,36 +235,20 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
           :ok
 
         change ->
-          safely(fn -> WhatIf.ask(ctx.assigns.fork, change, epochs: epochs, seeds: seeds) end)
+          ask(ctx.assigns.fork, change, epochs, seeds)
       end
 
       {:noreply, ctx}
     end
 
     def handle_event("continue", %{"id" => id}, ctx) do
-      safely(fn ->
-        case Enum.find(TrainViz.Fork.experiments(ctx.assigns.fork), &(&1.id == id)) do
-          nil -> :ok
-          e -> TrainViz.Fork.fork(ctx.assigns.fork, [e.change], from: e.from)
-        end
-      end)
-
+      if ctx.assigns.source == "fork", do: continue(ctx.assigns.fork, id)
       {:noreply, ctx}
     end
 
     def handle_event("select", %{"row" => row}, ctx) do
       TrainViz.Selection.publish(ctx.assigns.link, row)
       {:noreply, ctx}
-    end
-
-    # A click that arrives after the fork process is gone, or for a branch that has
-    # ended in between, does nothing.
-    defp safely(fun) do
-      fun.()
-    rescue
-      ArgumentError -> :ok
-    catch
-      :exit, _ -> :ok
     end
 
     # The examples of an experiment that ended, computed once, away from the widget.
@@ -225,17 +295,17 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
       data =
         safely_call(fn ->
-          branches = TrainViz.Fork.branches(fork)
-          {branches, TrainViz.Fork.experiments(fork)}
+          {GenServer.call(fork, :branches), GenServer.call(fork, :experiments)}
         end)
 
       case data do
         nil ->
           payload = %{
             alive: false,
+            source: a.source,
             base: nil,
             experiments: [],
-            changes: labels(a.changes),
+            changes: a.labels,
             defaults: defaults(a),
             examples: a.x != nil
           }
@@ -253,8 +323,9 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
           payload = %{
             alive: true,
+            source: a.source,
             base: %{name: base.name, status: to_string(base.status), epoch: base.epoch},
-            changes: labels(a.changes),
+            changes: a.labels,
             defaults: defaults(a),
             examples: a.x != nil,
             experiments:
@@ -267,7 +338,6 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
       end
     end
 
-    defp labels(changes), do: Enum.map(changes, &TrainViz.Fork.change_label/1)
     defp defaults(a), do: %{epochs: a.epochs, seeds: a.seeds}
 
     defp encode(r, examples, computing) do

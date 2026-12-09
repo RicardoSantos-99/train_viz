@@ -50,6 +50,8 @@ defmodule TrainViz.WhatIfTest do
 
     e = WhatIf.ask(fork, [learning_rate: 0.002], at: 1, epochs: 2, seeds: 3)
     assert e.id == 1 and e.label == "learning_rate=0.002"
+    # The same experiment, followed from the events of its branches.
+    follower = WhatIf.follow(run: "w", id: :what_if_test_follower)
 
     assert e.treatment == [
              "w › what if 1: learning_rate=0.002 · seed 1",
@@ -67,6 +69,11 @@ defmodule TrainViz.WhatIfTest do
 
     r = WhatIf.await(fork, 1, 120_000)
     assert r.status == :done and r.epoch == 1 and r.reached == 3
+
+    followed = WhatIf.await(follower, 1, 5_000)
+    keys = [:verdict, :diff, :interval, :spread, :n, :reached, :curve, :text, :warnings, :change]
+    assert Map.take(followed, keys) == Map.take(r, keys)
+    WhatIf.stop(follower)
     assert r.metric == "validation_loss"
     assert Enum.map(r.curve, & &1.epoch) == [2, 3]
     assert %{min: lo, max: hi, n: 3} = List.last(r.curve).placebo

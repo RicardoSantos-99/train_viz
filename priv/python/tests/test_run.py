@@ -6,14 +6,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import doctest
 import math
+import random
 import struct
 import tempfile
 import threading
 import time
 import unittest
 
-from train_viz import Atom, Run, metric_name
-from train_viz import etf, run as run_module
+from train_viz import Atom, Run, State, metric_name
+from train_viz import etf, run as run_module, state as state_module
 from train_viz.etf import decode, encode, frame, read_frames
 
 A = Atom
@@ -22,6 +23,7 @@ A = Atom
 def load_tests(loader, tests, ignore):
     tests.addTests(doctest.DocTestSuite(etf))
     tests.addTests(doctest.DocTestSuite(run_module))
+    tests.addTests(doctest.DocTestSuite(state_module))
     return tests
 
 
@@ -33,6 +35,50 @@ class Optimizer:
 class Scheduler:
     def __init__(self):
         self.base_lrs = [0.1, 1.0]
+
+
+# A line fitted by SGD, in plain Python: what the branches of what_if need of a model and
+# an optimizer (state_dict, load_state_dict, param_groups).
+DATA = [(x / 50, 3 * x / 50 + 1 + random.Random(x).gauss(0, 0.3)) for x in range(-100, 100)]
+VALIDATION = [(x / 10, 3 * x / 10 + 1) for x in range(-10, 10)]
+
+
+class Line:
+    def __init__(self):
+        self.w, self.b = 0.0, 0.0
+
+    def state_dict(self):
+        return {"w": self.w, "b": self.b}
+
+    def load_state_dict(self, d):
+        self.w, self.b = d["w"], d["b"]
+
+    def loss(self, data):
+        return sum((self.w * x + self.b - y) ** 2 for x, y in data) / len(data)
+
+
+class Sgd:
+    def __init__(self, lr):
+        self.param_groups = [{"lr": lr}]
+
+    def state_dict(self):
+        return {"param_groups": [dict(g) for g in self.param_groups]}
+
+    def load_state_dict(self, d):
+        self.param_groups = [dict(g) for g in d["param_groups"]]
+
+
+def fit_epoch(model, opt, run):
+    order = list(DATA)
+    random.shuffle(order)
+    for i in range(0, len(order), 20):
+        batch = order[i:i + 20]
+        gw = sum(2 * (model.w * x + model.b - y) * x for x, y in batch) / len(batch)
+        gb = sum(2 * (model.w * x + model.b - y) for x, y in batch) / len(batch)
+        lr = opt.param_groups[0]["lr"]
+        model.w, model.b = model.w - lr * gw, model.b - lr * gb
+        if not run.step(loss=model.loss(batch)):
+            break
 
 
 def events(path):
@@ -105,6 +151,100 @@ class RunTest(unittest.TestCase):
             run.examples([2], probs=[[0.5, 0.5]])
         with self.assertRaisesRegex(ValueError, "index"):
             run.examples([0], probs=[[0.5, 0.5]], index=[1, 2])
+
+    def test_what_if(self):
+        def training(path, what_if=None):
+            model, opt = Line(), Sgd(0.01)
+            run = Run("base", path=path, git=False)
+            run.start(epochs=4, steps_per_epoch=10, optimizer=opt)
+
+            def epoch(r):
+                fit_epoch(model, opt, r)
+                return {"validation_loss": model.loss(VALIDATION)}
+
+            out, result = [], None
+            for e in range(4):
+                m = epoch(run)
+                out.append(m["validation_loss"])
+                run.epoch(**m)
+                if what_if is not None and e == 1:
+                    result = run.what_if(what_if, epoch, {"model": model, "optimizer": opt},
+                                         seeds=3, epochs=2)
+            run.done()
+            return out, result
+
+        # The training itself has no change: the same epoch function serves both.
+        base = Run("x", path=self.path + ".x")
+        self.assertEqual((base.change, base.role, base.seed), ({}, None, None))
+        random.seed(0)
+        plain, _ = training(self.path + ".a")
+        random.seed(0)
+        with_it, r = training(self.path, {"lr": 0.05})
+        # The training goes on as if the experiment had not happened.
+        self.assertEqual(plain, with_it)
+        self.assertEqual((r["id"], r["label"], r["epoch"], r["epochs"], r["metric"]),
+                         (1, "learning_rate=0.05", 1, 2, "validation_loss"))
+        self.assertEqual([p["seed"] for p in r["pairs"]], [1, 2, 3])
+        self.assertLess(r["diff"], 0)
+        self.assertGreater(r["spread"], 0)
+
+        evs = events(self.path)
+        self.assertEqual(sum(1 for e in evs if e[0] == "train_viz_recording"), 1)
+        starts = [m for (_, _, m) in evs[1:] if m["type"] == "start"]
+        self.assertEqual(len(starts), 7)
+        b = starts[1]
+        self.assertEqual(b["run"], "base \u203a what if 1: learning_rate=0.05 \u00b7 seed 1")
+        self.assertEqual((b["epoch"], b["epochs"], b["learning_rate"]), (2, 4, 0.05))
+        self.assertEqual(b["hyperparams"]["learning_rate"], 0.05)
+        w = b["forked_from"]["what_if"]
+        self.assertEqual((b["forked_from"]["run"], b["forked_from"]["epoch"]), ("base", 1))
+        self.assertEqual((w["experiment"], w["role"], w["seed"], w["seeds"], w["epochs"]),
+                         (1, "treatment", 1, [1, 2, 3], 2))
+        self.assertEqual(w["variant"], {"learning_rate": 0.05})
+        self.assertEqual(starts[2]["run"], "base \u203a what if 1: placebo \u00b7 seed 1")
+        fork = [m for (_, _, m) in evs[1:] if m["type"] == "change"][0]
+        self.assertEqual((fork["change"], len(fork["variants"])), ("fork", 6))
+
+        # A change that changes nothing: each treatment ends where its placebo does.
+        random.seed(0)
+        _, same = training(self.path + ".b", {"learning_rate": 0.01})
+        self.assertTrue(all(p["treatment"] == p["placebo"] for p in same["pairs"]))
+
+        run = Run("early", path=self.path + ".c", git=False)
+        run.start()
+        state = {"model": Line()}
+        with self.assertRaisesRegex(RuntimeError, "after run.epoch"):
+            run.what_if({"lr": 1}, lambda b: {}, state)
+        run.epoch(loss=1.0)
+        with self.assertRaisesRegex(ValueError, "needs a change"):
+            run.what_if({}, lambda b: {}, state)
+        with self.assertRaisesRegex(ValueError, "seeds"):
+            run.what_if({"lr": 1}, lambda b: {}, state, seeds=1)
+        with self.assertRaisesRegex(TypeError, "state_dict"):
+            run.what_if({"lr": 1}, lambda b: {}, {"model": object()})
+        with self.assertRaisesRegex(TypeError, "train"):
+            run.what_if({"lr": 1}, None, state)
+        run.done()
+
+    def test_a_branch_that_fails_leaves_the_training_as_it_was(self):
+        model, opt = Line(), Sgd(0.01)
+        run = Run("base", path=self.path, git=False)
+        run.start(optimizer=opt)
+        fit_epoch(model, opt, run)
+        run.epoch(loss=1.0)
+        before = (model.w, model.b, random.getstate())
+
+        def boom(branch):
+            fit_epoch(model, opt, branch)
+            raise ZeroDivisionError("in the branch")
+
+        with self.assertRaises(ZeroDivisionError):
+            run.what_if({"lr": 0.5}, boom, State(model=model, optimizer=opt))
+        self.assertEqual((model.w, model.b, random.getstate()), before)
+        self.assertEqual(opt.param_groups[0]["lr"], 0.01)
+        run.done()
+        dones = [m for (_, _, m) in events(self.path)[1:] if m["type"] == "done"]
+        self.assertEqual([d["status"] for d in dones], ["failed", "completed"])
 
     def test_events_as_attach_emits_them(self):
         opt = Optimizer(0.01)

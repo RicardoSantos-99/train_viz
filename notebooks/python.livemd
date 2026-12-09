@@ -24,6 +24,8 @@ dependencies = [
 
 Most neural networks are trained in Python. Can TrainViz's widgets draw a training
 written in PyTorch, and pause it, stop it or change its learning rate while it runs?
+And can it ask, as for an Axon training, whether a change would have helped or whether
+that was chance?
 
 Here the training is in Python cells (Livebook runs them with Pythonx, in the same
 operating system process as Elixir). The `train_viz` Python package, in this library's
@@ -141,12 +143,99 @@ sgd = train("sgd", lambda p: torch.optim.SGD(p, lr=1e-2, momentum=0.9))
 f"validation loss {torch.nn.functional.mse_loss(sgd(xv), yv).item():.3f}"
 ```
 
+## What if, against chance
+
+Would a lower learning rate from the middle of the training have helped? One branch with
+the change, compared with the training, mixes the change with chance: another order of
+the batches alone gives another curve. `run.what_if` tries the change in a few branches,
+and as many placebo branches go on without it, all from the same point; a treatment and
+the placebo of its seed are seeded alike (the same batches in the same order, the same
+dropout), so that only the change differs between them, and the placebos show how far
+chance alone goes. The verdict is TrainViz's, as for an Axon training
+(`notebooks/what_if.livemd`):
+
+```elixir
+TrainViz.Kino.WhatIf.new(run: "adam, asked")
+```
+
+For the branches to train too, an epoch of the training is a function of the run it
+reports to; `run.what_if` gets it, and what to keep and put back between branches (the
+model and the optimizer). The training goes on afterwards from where it was, as if the
+experiment had not happened, so the same question can be asked twice from the same
+point: with three pairs of branches, then with eight.
+
+```python
+def net():
+    return torch.nn.Sequential(
+        torch.nn.Linear(13, 64), torch.nn.ReLU(),
+        torch.nn.Linear(64, 64), torch.nn.ReLU(),
+        torch.nn.Linear(64, 1),
+    )
+
+
+torch.manual_seed(0)
+model = net()
+optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+
+
+def epoch(run, batch=32):
+    order = torch.randperm(len(x))
+    for i in range(0, len(x) - batch + 1, batch):
+        idx = order[i:i + batch]
+        loss = torch.nn.functional.mse_loss(model(x[idx]), y[idx])
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        if not run.step(loss=loss):
+            break
+    with torch.no_grad():
+        return {"validation_loss": torch.nn.functional.mse_loss(model(xv), yv)}
+
+
+run = train_viz.Run("adam, asked", pid=tv, hyperparams={"optimizer": "Adam"})
+run.start(epochs=12, steps_per_epoch=len(x) // 32, optimizer=optimizer)
+change = {"learning_rate": 3e-4}
+state = {"model": model, "optimizer": optimizer}
+for e in range(12):
+    if not run.epoch(**epoch(run)):
+        break
+    if e == 5:
+        three = run.what_if(change, epoch, state, seeds=3, epochs=3)
+        eight = run.what_if(change, epoch, state, seeds=8, epochs=3)
+run.done()
+[(len(r["pairs"]), round(r["diff"], 4), round(r["spread"], 4)) for r in (three, eight)]
+```
+
+With three pairs, the lower rate lowered the validation loss in all three, by 0.0062
+on average after 3 epochs, and still the verdict is *unclear*: the interval, -0.018 to
+0.006, holds 0. Three pairs that agree happen by chance one time in four, and the
+placebo branches ended within 0.0094 of each other, more than the effect.
+
+With eight pairs, from the same point (its first three pairs are the same branches as
+before, to the last digit: the state and the random generators were put back between
+the two experiments), the change did better in 7 of 8 pairs, by 0.0062, with an
+interval of -0.0169 to -0.0021: it *helped*. The placebos now spread over 0.027 (eight
+seeds find more of chance than three), and the effect is less than a quarter of that:
+only the pairing, each treatment against the placebo that saw its batches, tells it
+from chance. The verdict carries a warning: a lower learning rate almost always looks
+better over a few epochs (short-horizon bias), and three epochs measure that, not where
+the training ends.
+
+The branches trained here, in Python, one after the other, while the training waited:
+66 epochs of branches for the 12 of the training, 24 seconds on a laptop's CPU.
+
 ## Afterwards
 
-Both runs are in the recording, as any run:
+The runs are in the recording, as any run, and the branches with where they came from:
 
 ```elixir
 TrainViz.Kino.Runs.new(dir)
+```
+
+The experiments are read again from it, with the same verdicts:
+
+```elixir
+for r <- TrainViz.WhatIf.recorded(dir), do: {r.n, r.verdict, r.interval}
 ```
 
 ## Elsewhere

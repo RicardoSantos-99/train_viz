@@ -543,7 +543,16 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     defp what_if_meta(state, id, meta) do
       e = Enum.find(state.experiments, &(&1.id == id))
-      %{experiment: id, role: meta.role, seed: meta.seed, change: e.label, epochs: e.epochs}
+
+      %{
+        experiment: id,
+        role: meta.role,
+        seed: meta.seed,
+        seeds: e.seeds,
+        change: e.label,
+        variant: e.change,
+        epochs: e.epochs
+      }
     end
 
     defp put_branch(state, b) do

@@ -126,13 +126,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp runner(fun) when is_function(fun, 2), do: fn params, x -> fun.(params, x) end
 
-    defp runner(%{__struct__: Axon} = model) do
-      # Bumblebee models only output their attention weights when asked; other models
-      # ignore the option.
-      {_init, predict} =
-        Axon.build(model, mode: :inference, global_layer_options: [output_attentions: true])
+    if Code.ensure_loaded?(Axon) do
+      defp runner(%{__struct__: Axon} = model) do
+        # Bumblebee models only output their attention weights when asked; other models
+        # ignore the option.
+        {_init, predict} =
+          Axon.build(model, mode: :inference, global_layer_options: [output_attentions: true])
 
-      fn params, x -> predict.(Predict.model_state(params), x) end
+        fn params, x -> predict.(Predict.model_state(params), x) end
+      end
     end
 
     defp runner(other),

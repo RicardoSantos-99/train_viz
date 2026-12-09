@@ -192,7 +192,9 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
   draws how far chance alone takes the training from that point; the verdict is the
   mean difference within the pairs with its interval, compared with that spread, with a
   warning for short horizons; and the examples it moved the same way in every pair,
-  counted against the pairs with their roles swapped (what chance alone moves).
+  counted against the pairs with their roles swapped (what chance alone moves). A
+  training in Python asks its own (`run.what_if`); `new(run: name)` follows them, and
+  `TrainViz.WhatIf.recorded/2` reads them from a recording.
 * Live changes (`TrainViz.Control.change/2`): the learning rate of a running Axon
   training, read from and written to the optimizer's state, with a slider in
   `TrainViz.Kino.Progress`; a checkpoint now. Each change is an event of the run.
@@ -308,6 +310,10 @@ Guide: [`guides/from_python.md`](guides/from_python.md).
   numbers per example of a fixed sample (the probability of its label, its margin, the
   class predicted and its probability), and `TrainViz.Kino.Examples.new/1` sorts them
   as it does for Axon models: probably mislabeled, never learned, forgotten, easy.
+* What if, against chance: `run.what_if(change, epoch, state)` tries a change in a few
+  branches against as many placebo branches from the same point, seeded in pairs (same
+  batches, same dropout), and puts the training back as it was afterwards;
+  `TrainViz.Kino.WhatIf.new(run: name)` gives the verdict as for an Axon training.
 * The weights stay in Python.
 
 ### Beyond Axon, across runs, outside Livebook
@@ -450,7 +456,9 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   written.
 * `notebooks/python.livemd`: a PyTorch network on California housing, in Python cells,
   drawn by the progress widget and the comparison: paused, its learning rate halved and
-  stopped from the widget, then a second run with SGD, both recorded.
+  stopped from the widget, then a second run with SGD, both recorded; and a what-if
+  from Python, a lower learning rate against placebo branches, with three pairs and
+  with eight from the same point.
 * `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
   map, confusion matrix and a comparison of play styles.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients

@@ -20,6 +20,7 @@ for Lightning and the Hugging Face Trainer.
 
 from .etf import Atom
 from .run import Run, metric_name
+from .state import State, seed_all
 
-__all__ = ["Run", "Atom", "metric_name"]
+__all__ = ["Run", "State", "Atom", "metric_name", "seed_all"]
 __version__ = "0.1.0"

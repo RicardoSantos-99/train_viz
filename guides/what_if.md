@@ -171,6 +171,11 @@ and its branches are runs of their own: with `record:` in `:attach`, each has a 
 whose `forked_from` says which experiment, role and seed it was. **Continue with it**,
 in the widget, forks the base with the change to train on to the end.
 
+A training in PyTorch asks the same question itself, with `run.what_if` (see
+`guides/from_python.md`): its branches train in Python, one after the other, and send
+the same events. `TrainViz.Kino.WhatIf.new(run: name)` follows them and gives the same
+verdict, as does `TrainViz.WhatIf.recorded/2` from a recording.
+
 ## Breakpoints
 
 ```elixir

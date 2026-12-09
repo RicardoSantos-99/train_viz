@@ -159,6 +159,114 @@ defmodule TrainViz.PythonTest do
     TrainViz.stop(:python_examples_widget)
   end
 
+  # A line fitted by SGD in plain Python; after epoch 1, what if the learning rate had
+  # been 5 times higher? Three pairs of branches, 2 epochs each.
+  @what_if """
+  import sys, random
+  sys.path.insert(0, sys.argv[1])
+  import train_viz
+
+  random.seed(0)
+  data = [(x / 50, 3 * x / 50 + 1 + random.gauss(0, 0.3)) for x in range(-100, 100)]
+  validation = [(x / 10, 3 * x / 10 + 1) for x in range(-10, 10)]
+
+  class Line:
+      w, b = 0.0, 0.0
+      def state_dict(self): return {"w": self.w, "b": self.b}
+      def load_state_dict(self, d): self.w, self.b = d["w"], d["b"]
+      def loss(self, rows): return sum((self.w * x + self.b - y) ** 2 for x, y in rows) / len(rows)
+
+  class Sgd:
+      def __init__(self, lr): self.param_groups = [{"lr": lr}]
+      def state_dict(self): return {"param_groups": [dict(g) for g in self.param_groups]}
+      def load_state_dict(self, d): self.param_groups = [dict(g) for g in d["param_groups"]]
+
+  model, opt = Line(), Sgd(0.01)
+
+  def epoch(run):
+      order = list(data)
+      random.shuffle(order)
+      for i in range(0, len(order), 20):
+          batch = order[i:i + 20]
+          gw = sum(2 * (model.w * x + model.b - y) * x for x, y in batch) / len(batch)
+          gb = sum(2 * (model.w * x + model.b - y) for x, y in batch) / len(batch)
+          lr = opt.param_groups[0]["lr"]
+          model.w, model.b = model.w - lr * gw, model.b - lr * gb
+          if not run.step(loss=model.loss(batch)):
+              break
+      return {"validation_loss": model.loss(validation)}
+
+  run = train_viz.Run("pywi", path=sys.argv[2], every=5, git=False)
+  run.start(epochs=4, steps_per_epoch=10, optimizer=opt)
+  for e in range(4):
+      run.epoch(**epoch(run))
+      if e == 1:
+          r = run.what_if({"learning_rate": 0.05}, epoch, {"model": model, "optimizer": opt})
+          print(r["diff"])
+  run.done()
+  """
+
+  test "what if, from Python: followed live, and read from its recording", %{tmp_dir: dir} do
+    path = Path.join(dir, "wi.tvr")
+    script = Path.join(dir, "what_if.py")
+    File.write!(script, @what_if)
+
+    follower = TrainViz.WhatIf.follow(run: "pywi", id: :python_what_if)
+    widget = TrainViz.Kino.WhatIf.new(run: "pywi", id: :python_what_if_widget)
+    tail = Remote.tail(path, poll: 30, id: :python_what_if_tail, from: :start)
+
+    assert {out, 0} = python([script, Python.path(), path])
+    diff = out |> String.trim() |> String.to_float()
+
+    assert_receive {:event, _, %{type: :findings, source: "what_if", run: "pywi"} = found},
+                   10_000
+
+    assert [%{id: "what_if_1", level: "good"}] = found.findings
+
+    r = TrainViz.WhatIf.await(follower, 1, 5_000)
+    assert r.status == :done and r.verdict == :helped and r.n == 3
+    assert r.label == "learning_rate=0.05" and r.epoch == 1 and r.reached == 3
+    assert r.metric == "validation_loss" and r.spread > 0
+    assert_in_delta r.diff, diff, 1.0e-9
+    assert r.text =~ "lowered the validation loss"
+    # A higher learning rate: no short-horizon warning, only the horizon's.
+    assert [horizon] = r.warnings
+    assert horizon =~ "not at the end of the training"
+    assert [%{status: :done}] = TrainViz.WhatIf.experiments(follower)
+
+    # The widget, without the buttons that ask.
+    Process.sleep(700)
+    assert %{source: "events", changes: [], experiments: [e]} = connect(widget)
+    assert e.verdict == "helped" and length(e.pairs) == 3
+
+    # Afterwards, from the recording; the training and its six branches, one session.
+    assert [recorded] = TrainViz.WhatIf.recorded(path)
+
+    assert Map.take(recorded, [:verdict, :diff, :interval]) ==
+             Map.take(r, [:verdict, :diff, :interval])
+
+    assert [] = TrainViz.WhatIf.recorded(path, run: "other")
+
+    runs = TrainViz.Runs.list(path)
+    assert length(runs) == 7 and length(Enum.uniq_by(runs, & &1.session)) == 1
+    assert [base] = Enum.filter(runs, &(&1.name == "pywi"))
+    assert base.status == :completed and base.epochs == 4
+    assert Enum.count(runs, &match?(%{forked_from: %{run: "pywi", epoch: 1}}, &1)) == 6
+
+    assert_raise ArgumentError, ~r/asked where it trains/, fn ->
+      TrainViz.WhatIf.ask(follower, learning_rate: 1.0)
+    end
+
+    assert_raise ArgumentError, ~r/needs the weights/, fn ->
+      TrainViz.WhatIf.examples(follower, 1, nil, nil, nil)
+    end
+
+    Remote.stop(tail)
+    TrainViz.WhatIf.stop(follower)
+    TrainViz.stop({TrainViz.Kino.WhatIf, "pywi"})
+    TrainViz.stop(:python_what_if_widget)
+  end
+
   test "the listener emits what Python sends, and forgets a run once done" do
     pid = Python.listen(id: :python_listen, path: false)
 
