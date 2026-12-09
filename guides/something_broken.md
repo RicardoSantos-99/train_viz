@@ -109,6 +109,10 @@ that come back at the same batch of every epoch are in the data. With data that 
 shuffled, example `r` of batch `b` is row `b * batch_size + r`; the widget also shows the
 first input values of each example.
 
+Leave `donate_state?: true` (Axon 0.9) out of `Axon.Loop.run/4` here: with EXLA, each step
+then writes over the weights it started from. The spikes are still found, but they cannot
+be taken apart.
+
 A spike is a finding of the diagnosis (`"loss_spike"`, source `flight`), so
 
 ```elixir

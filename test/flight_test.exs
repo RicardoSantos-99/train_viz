@@ -20,6 +20,29 @@ defmodule Tycho.FlightTest do
     |> Axon.dense(1)
   end
 
+  defmodule DonatedBackend do
+    # A tensor whose buffer the compiler has taken, as EXLA's after a donated step.
+    defstruct []
+    def backend_copy(_, _, _), do: raise("Buffer has been deleted or donated.")
+  end
+
+  test "weights donated to the step: the spike says so instead of stopping the training" do
+    gone = %{Nx.tensor([1.0]) | data: %DonatedBackend{}}
+    step_state = %{model_state: %{"dense_0" => %{"kernel" => gone}}}
+
+    assert {:error, error} = Tycho.Axon.weights_before(step_state)
+    assert error =~ "donate_state?: true"
+
+    spike = %{step: 31, epoch: 0, loss: 9.0, median: 1.0, ratio: 9.0, window: []}
+    spike = Map.put(spike, :flight, %{index: 30, error: error})
+    assert Flight.explained?(spike)
+
+    assert %{examples: nil, batch: 30, text: text} =
+             Flight.explain(spike, model(), :mean_squared_error)
+
+    assert text =~ "donate_state?: true"
+  end
+
   test "a spike keeps its batch, and the outlier carries the step's gradient" do
     {_x, _y, train} = data()
     model = model()

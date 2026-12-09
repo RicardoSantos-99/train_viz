@@ -1041,9 +1041,15 @@ if Code.ensure_loaded?(Axon) do
       recorded =
         if kept? do
           {index, batch} = f.batch || {nil, nil}
-          batch = batch && Tycho.Checkpoint.copy(batch)
-          before = f.before && Tycho.Checkpoint.copy(model_state(f.before))
-          %{batch: batch, index: index, model_state: before}
+
+          case weights_before(f.before) do
+            {:ok, before} ->
+              batch = batch && Tycho.Checkpoint.copy(batch)
+              %{batch: batch, index: index, model_state: before}
+
+            {:error, error} ->
+              %{index: index, error: error}
+          end
         end
 
       meta = %{
@@ -1088,6 +1094,21 @@ if Code.ensure_loaded?(Axon) do
       )
 
       %{f | kept: f.kept + if(kept?, do: 1, else: 0), last: step, steps: steps}
+    end
+
+    @doc false
+    # The weights the step started from, read after it. With `donate_state?: true` (Axon
+    # 0.9) a compiler such as EXLA has written the new ones over them, and reading raises:
+    # the spike then says so, and the training goes on.
+    def weights_before(nil), do: {:ok, nil}
+
+    def weights_before(step_state) do
+      {:ok, Tycho.Checkpoint.copy(model_state(step_state))}
+    rescue
+      e in RuntimeError ->
+        {:error,
+         "the weights it started from are gone, as Axon.Loop.run/4 does with " <>
+           "donate_state?: true; run without it to see the examples (#{e.message})"}
     end
 
     defp median([]), do: 0.0

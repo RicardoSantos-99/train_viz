@@ -32,6 +32,10 @@ defmodule Tycho.Flight do
   The batch is only known when the data goes through `batches/1`, which tells the
   training process which batch it is about to train on.
 
+  With `donate_state?: true` (an option of `Axon.Loop.run/4` from Axon 0.9 on) and a
+  compiler that honors it, such as EXLA, each step writes over the weights it started
+  from. Spikes are still found, but not taken apart: `explain/4` says why.
+
   A training in Python (PyTorch) finds its spikes the same way and takes them apart
   itself (`flight=` in `run.start()`: see `guides/from_python.md`); its spikes carry
   the shares already, and `explain/2` reads them, without Axon. `spikes/1`,
@@ -86,8 +90,8 @@ defmodule Tycho.Flight do
   The spikes collected by `collect/1` (a pid), or those of a recording (a path), in
   order: maps with `:run`, `:epoch`, `:step`, `:loss`, `:median`, `:ratio`,
   `:window` (the losses of the steps before) and `:flight` (`%{batch, index,
-  model_state}` for Axon, `%{index, explained}` or `%{index, error}` from Python, or
-  `nil` beyond the first `keep`).
+  model_state}` for Axon, `%{index, explained}` from Python, `%{index, error}` when the
+  step could not be taken apart, or `nil` beyond the first `keep`).
   """
   def spikes(pid) when is_pid(pid), do: Agent.get(pid, & &1)
 
