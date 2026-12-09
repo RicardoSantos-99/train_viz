@@ -15,7 +15,8 @@ defmodule Tycho.MixProject do
       name: "Tycho",
       source_url: @source_url,
       package: package(),
-      docs: docs()
+      docs: docs(),
+      aliases: [docs: ["docs", &plain_titles/1]]
     ]
   end
 
@@ -27,6 +28,16 @@ defmodule Tycho.MixProject do
       files: ~w(lib priv/python/tycho/*.py priv/python/pyproject.toml .formatter.exs mix.exs
                 README.md LICENSE)
     ]
+  end
+
+  # ExDoc writes every page title as "Page (em dash) Project", with no option for it: this
+  # leaves a plain hyphen. `mix hex.publish` builds the docs with this alias too.
+  defp plain_titles(_args) do
+    for path <- Path.wildcard("doc/*.html") do
+      html = File.read!(path)
+      plain = Regex.replace(~r{<title>.*?</title>}s, html, &String.replace(&1, "\u2014", "-"))
+      if plain != html, do: File.write!(path, plain)
+    end
   end
 
   def application, do: [extra_applications: [:logger]]
