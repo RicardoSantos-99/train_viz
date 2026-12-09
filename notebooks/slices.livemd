@@ -33,7 +33,15 @@ household, race and sex. Rows with a missing value (`?`) are left out. The censu
 sampling weight and the country are left out too.
 
 ```elixir
-base = "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/"
+# The server can be slow: the zip is a tenth of the size of the files, and the wait is long.
+zip =
+  Req.get!("https://archive.ics.uci.edu/static/public/2/adult.zip",
+    decode_body: false,
+    receive_timeout: 120_000
+  ).body
+
+{:ok, files} = :zip.unzip(zip, [:memory])
+files = Map.new(files, fn {name, text} -> {to_string(name), text} end)
 
 parse = fn text ->
   for line <- String.split(text, "\n", trim: true),
@@ -61,8 +69,8 @@ parse = fn text ->
   end
 end
 
-train = parse.(Req.get!(base <> "adult.data").body)
-test = parse.(Req.get!(base <> "adult.test").body)
+train = parse.(files["adult.data"])
+test = parse.(files["adult.test"])
 {length(train), length(test)}
 ```
 
