@@ -84,7 +84,9 @@ if Code.ensure_loaded?(Kino.VegaLite) do
             _ ->
               :ok
           end
-        end, replaced: fn -> Tycho.Kino.Curves.replaced(table) end)
+        end,
+        replaced: fn -> Tycho.Kino.Curves.replaced(table) end
+      )
 
       Kino.Layout.grid(Enum.map(metrics, &charts[&1]) ++ [table])
     end
