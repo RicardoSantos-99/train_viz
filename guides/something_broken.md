@@ -76,6 +76,39 @@ TrainViz.Kino.Histograms.new(group: &(&1 |> String.split(".") |> Enum.take(2) |>
 
 The grouping is in `TrainViz.Blocks`.
 
+## Loss spikes: which examples?
+
+```elixir
+|> TrainViz.Axon.attach(run: "r", flight: true)
+|> Axon.Loop.run(TrainViz.Flight.batches(train), Axon.ModelState.empty(), epochs: 10)
+```
+
+```elixir
+TrainViz.Kino.Flight.new(run: "r", model: model, loss: :mean_squared_error)
+```
+
+Health tells that the loss spiked; the flight recorder tells why. It measures the loss
+of every step, and when one is 4 times the median of the 50 before it (`factor:`,
+`window:`), it keeps the batch of that step and the weights it started from (the first
+5 spikes: `keep:`). `TrainViz.Flight.batches/1` is what lets it see the batch: it passes
+the data through unchanged, telling the training process which batch comes next.
+
+The widget then takes the step apart. The gradient of a step is the sum of its
+examples' gradients; each example's share is how much of that sum goes its way. One
+example with most of it is a mislabeled point or a wrong target; shares spread over the
+whole batch point at the step itself (a learning rate too high, an unlucky mix). Spikes
+that come back at the same batch of every epoch are in the data. With data that is not
+shuffled, example `r` of batch `b` is row `b * batch_size + r`; the widget also shows the
+first input values of each example.
+
+A spike is a finding of the diagnosis (`"loss_spike"`, source `flight`), so
+
+```elixir
+TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "r")
+```
+
+pauses the training right after the step, with the weights it left.
+
 ## Everything in one place
 
 Health is one analysis among several that find problems: the timing
@@ -90,5 +123,6 @@ and `TrainViz.diagnose("runs/adam.tvr")` reads the same from a recording. See
 `guides/for_whom_does_it_fail.md`.
 
 Notebooks: `diagnostics.livemd` (a healthy training, a learning rate that is too high,
-and a broken run stopped automatically) and `gradient_flow.livemd` (the same ten-layer
-network with sigmoids and with ReLUs).
+and a broken run stopped automatically), `gradient_flow.livemd` (the same ten-layer
+network with sigmoids and with ReLUs) and `loss_spikes.livemd` (three prices typed with
+an extra zero, found by the spikes they cause).

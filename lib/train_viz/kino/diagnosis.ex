@@ -54,20 +54,23 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       TrainViz.listen(
         id,
         fn measurements, meta ->
-          case meta[:type] do
-            # With actions, the training waits for the decision on its epoch (see
-            # Breakpoints in TrainViz.Diagnosis.act/2).
-            :epoch when on != %{} ->
+          type = meta[:type]
+          # With actions, the training waits for the decision on its epoch, and on the
+          # findings it reports itself (see Breakpoints in TrainViz.Diagnosis.act/2).
+          wait? = on != %{} and (type == :epoch or (type == :findings and meta[:wait] == true))
+
+          cond do
+            wait? ->
               try do
                 Kino.JS.Live.call(widget, {:event, measurements, meta}, 5_000)
               catch
                 :exit, _ -> :ok
               end
 
-            type when type in [:start, :step, :epoch, :findings] ->
+            type in [:start, :step, :epoch, :findings] ->
               Kino.JS.Live.cast(widget, {:event, measurements, meta})
 
-            _ ->
+            true ->
               :ok
           end
         end,

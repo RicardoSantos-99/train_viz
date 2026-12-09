@@ -48,6 +48,11 @@ if Code.ensure_loaded?(Axon) do
         validation loss, or the loss), by another metric (`best: "validation_accuracy"`)
         and/or every few epochs (`every: 10`), as `:checkpoint` events that a recording
         keeps. See `TrainViz.Checkpoint`.
+      * `:flight` — the flight recorder for loss spikes: `true`, or
+        `[factor: 4.0, window: 50, keep: 5]`. A step whose loss is `factor` times the
+        median of the `window` steps before it is a `:spike` event and a finding; the
+        first `keep` keep their batch and the weights before the step. See
+        `TrainViz.Flight`.
 
     The validation metrics also go into the loop state, as `Axon.Loop.validate/4` does,
     so `Axon.Loop.early_stop("validation_loss")` or `Axon.Loop.reduce_lr_on_plateau/3`
@@ -150,6 +155,7 @@ if Code.ensure_loaded?(Axon) do
           :timing,
           :record,
           :checkpoint,
+          :flight,
           :forked_from
         ],
         "TrainViz.Axon.attach/2"
@@ -167,6 +173,12 @@ if Code.ensure_loaded?(Axon) do
       # The timing handlers come before the others of this adapter, so that the time
       # of a step does not include what they do.
       loop = if timing?, do: timing(loop, counter), else: loop
+
+      loop =
+        case prepare_flight(Keyword.get(opts, :flight)) do
+          nil -> loop
+          flight -> flight(loop, flight, counter, run)
+        end
 
       loop =
         Axon.Loop.handle_event(
@@ -899,6 +911,197 @@ if Code.ensure_loaded?(Axon) do
     defp number(n), do: n
 
     ## Gradients
+
+    ## The flight recorder (see TrainViz.Flight)
+
+    defp prepare_flight(nil), do: nil
+    defp prepare_flight(false), do: nil
+    defp prepare_flight(true), do: prepare_flight([])
+
+    defp prepare_flight(opts) when is_list(opts) do
+      TrainViz.Args.options!(opts, ~w(factor window keep)a, "flight:")
+
+      flight = %{
+        factor: opts[:factor] || 4.0,
+        window: opts[:window] || 50,
+        keep: opts[:keep] || 5
+      }
+
+      unless is_number(flight.factor) and flight.factor > 1,
+        do:
+          raise(
+            ArgumentError,
+            "flight: factor: must be a number above 1, got: #{inspect(flight.factor)}"
+          )
+
+      for k <- [:window, :keep],
+          v = flight[k],
+          not (is_integer(v) and v > 0),
+          do: raise(ArgumentError, "flight: #{k}: must be a positive integer, got: #{inspect(v)}")
+
+      flight
+    end
+
+    defp prepare_flight(other),
+      do:
+        raise(
+          ArgumentError,
+          "flight: expects true or [factor: x, window: n, keep: n], got: #{inspect(other)}"
+        )
+
+    # Before each step: the state it starts from and its batch (references, no copy).
+    # After it: the loss of that step alone, from Axon's running mean; when it is
+    # `factor` times the median of the last `window` steps, a spike, kept (copied) with
+    # the batch and the state before the step, the first `keep` times.
+    defp flight(loop, flight, counter, {name, _} = run) do
+      key = {__MODULE__, counter, :flight}
+
+      loop
+      |> Axon.Loop.handle_event(:started, fn state ->
+        # Axon's step counter and running mean as the training starts (0 for a new one,
+        # the checkpoint's for a resumed one): the first step's loss is measured from them.
+        {_, prev} = step_loss(state.step_state, nil)
+        # A batch left by an earlier training in this process (a Livebook cell's) is not
+        # this one's.
+        Process.delete({TrainViz.Flight, :batch})
+
+        Process.put(key, %{
+          losses: [],
+          prev: prev,
+          kept: 0,
+          last: nil,
+          steps: [],
+          before: nil,
+          batch: nil
+        })
+
+        {:continue, state}
+      end)
+      |> Axon.Loop.handle_event(:iteration_started, fn state ->
+        f = Process.get(key)
+
+        Process.put(key, %{
+          f
+          | before: state.step_state,
+            batch: Process.get({TrainViz.Flight, :batch})
+        })
+
+        {:continue, state}
+      end)
+      |> Axon.Loop.handle_event(:iteration_completed, fn state ->
+        f = Process.get(key)
+        {loss, prev} = step_loss(state.step_state, f.prev)
+        f = %{f | prev: prev}
+        # The steps done so far, as step events count them.
+        step = with {i, _} <- prev, do: i
+
+        f =
+          if is_number(loss) do
+            median = median(f.losses)
+
+            spike? =
+              length(f.losses) >= 20 and median > 0 and loss > flight.factor * median and
+                (f.last == nil or step - f.last > 3)
+
+            f = if spike?, do: spike(f, state, flight, loss, median, step, name, run), else: f
+            %{f | losses: Enum.take([loss | f.losses], flight.window)}
+          else
+            f
+          end
+
+        Process.put(key, %{f | before: nil, batch: nil})
+        Process.delete({TrainViz.Flight, :batch})
+        {:continue, state}
+      end)
+    end
+
+    defp step_loss(%{i: i, loss: loss}, prev) do
+      i = Nx.to_number(i)
+
+      case Nx.to_number(loss) do
+        l when is_number(l) ->
+          total = l * i
+
+          case prev do
+            {i0, t0} when i > i0 -> {(total - t0) / (i - i0), {i, total}}
+            _ -> {nil, {i, total}}
+          end
+
+        _ ->
+          {nil, nil}
+      end
+    end
+
+    defp step_loss(_, _), do: {nil, nil}
+
+    defp spike(f, state, flight, loss, median, step, name, {_, hyper}) do
+      kept? = f.kept < flight.keep
+      steps = f.steps ++ [step]
+
+      recorded =
+        if kept? do
+          {index, batch} = f.batch || {nil, nil}
+          batch = batch && TrainViz.Checkpoint.copy(batch)
+          before = f.before && TrainViz.Checkpoint.copy(model_state(f.before))
+          %{batch: batch, index: index, model_state: before}
+        end
+
+      meta = %{
+        type: :spike,
+        run: name,
+        hyperparams: hyper,
+        epoch: state.epoch,
+        step: step,
+        median: median,
+        ratio: loss / median,
+        window: Enum.reverse(f.losses),
+        flight: recorded
+      }
+
+      TrainViz.emit(%{"loss" => loss}, meta)
+
+      TrainViz.Diagnosis.report(
+        :flight,
+        [
+          %{
+            id: "loss_spike",
+            level: "warning",
+            title:
+              if(steps == [step],
+                do: "Loss spike at step #{step}",
+                else: "#{length(steps)} loss spikes, the last at step #{step}"
+              ),
+            detail:
+              "The loss of step #{step} was #{Float.round(loss / median, 1)}× the median of " <>
+                "the #{length(f.losses)} steps before it" <>
+                if(steps == [step],
+                  do: ".",
+                  else: "; spikes at steps #{Enum.join(Enum.take(steps, -8), ", ")}."
+                ),
+            hint:
+              "TrainViz.Kino.Flight shows which examples of its batch carry the step's gradient."
+          }
+        ],
+        run: name,
+        epoch: state.epoch,
+        # on: %{"loss_spike" => :break} pauses right after the step, not a few later.
+        wait: true
+      )
+
+      %{f | kept: f.kept + if(kept?, do: 1, else: 0), last: step, steps: steps}
+    end
+
+    defp median([]), do: 0.0
+
+    defp median(xs) do
+      sorted = Enum.sort(xs)
+      n = length(sorted)
+      mid = div(n, 2)
+
+      if rem(n, 2) == 1,
+        do: Enum.at(sorted, mid),
+        else: (Enum.at(sorted, mid - 1) + Enum.at(sorted, mid)) / 2
+    end
 
     defp prepare_gradients(opts) do
       case Keyword.get(opts, :gradients) do

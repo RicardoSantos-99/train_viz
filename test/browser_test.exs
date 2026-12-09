@@ -150,7 +150,18 @@ defmodule TrainViz.BrowserTest do
     reg_model =
       Axon.input("x", shape: {nil, 2}) |> Axon.dense(8, activation: :tanh) |> Axon.dense(1)
 
+    # A target 40 times too large in the data: a loss spike, every epoch.
+    {fx, fkey} = Nx.Random.normal(Nx.Random.key(1), shape: {640, 2})
+    {noise, _} = Nx.Random.normal(fkey, 0.0, 0.05, shape: {640, 1})
+    fy = fx |> Nx.dot(Nx.tensor([[2.0], [-1.0]])) |> Nx.add(noise)
+    fy = Nx.put_slice(fy, [485, 0], Nx.multiply(fy[485..485], 40))
+
+    fl_model =
+      Axon.input("x", shape: {nil, 2}) |> Axon.dense(8, activation: :tanh) |> Axon.dense(1)
+
     others = [
+      flight:
+        K.Flight.new(run: "fl", model: fl_model, loss: :mean_squared_error, id: id.(:flight)),
       regression:
         K.Regression.new(reg_model, x, reg_y,
           features: ["a", "b"],
@@ -246,6 +257,18 @@ defmodule TrainViz.BrowserTest do
       ),
       Axon.ModelState.empty(),
       epochs: 3
+    )
+
+    fl_model
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.01),
+      log: 0,
+      seed: 0
+    )
+    |> TrainViz.Axon.attach(run: "fl", flight: [keep: 1])
+    |> Axon.Loop.run(
+      TrainViz.Flight.batches(Stream.zip(Nx.to_batched(fx, 16), Nx.to_batched(fy, 16))),
+      Axon.ModelState.empty(),
+      epochs: 2
     )
 
     TrainViz.Search.run(

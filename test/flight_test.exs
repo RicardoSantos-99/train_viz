@@ -1,0 +1,301 @@
+defmodule TrainViz.FlightTest do
+  use ExUnit.Case, async: false
+
+  alias TrainViz.Flight
+
+  # y = 2·x₀ − x₁ + noise, and one target in the data 40 times too large: row 5 of
+  # batch 30 (of 40 batches of 16).
+  def data do
+    {x, key} = Nx.Random.normal(Nx.Random.key(1), shape: {640, 2})
+    {noise, _} = Nx.Random.normal(key, 0.0, 0.05, shape: {640, 1})
+    y = x |> Nx.dot(Nx.tensor([[2.0], [-1.0]])) |> Nx.add(noise)
+    outlier = 30 * 16 + 5
+    y = Nx.put_slice(y, [outlier, 0], Nx.multiply(y[outlier..outlier], 40))
+    {x, y, Stream.zip(Nx.to_batched(x, 16), Nx.to_batched(y, 16))}
+  end
+
+  def model do
+    Axon.input("x", shape: {nil, 2})
+    |> Axon.dense(8, activation: :tanh)
+    |> Axon.dense(1)
+  end
+
+  test "a spike keeps its batch, and the outlier carries the step's gradient" do
+    {_x, _y, train} = data()
+    model = model()
+    collector = Flight.collect(run: "flight", id: :flight_test)
+    me = self()
+
+    TrainViz.listen(:flight_findings, fn _m, meta ->
+      if meta[:type] == :findings and meta[:source] == "flight", do: send(me, {:finding, meta})
+    end)
+
+    model
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.01),
+      log: 0,
+      seed: 0
+    )
+    |> TrainViz.Axon.attach(run: "flight", flight: [keep: 2])
+    |> Axon.Loop.run(Flight.batches(train), Axon.ModelState.empty(), epochs: 3)
+
+    spikes = Flight.spikes(collector)
+    # The batch with the outlier, every epoch: step 31 of 40 in each.
+    assert [%{step: 31, epoch: 0} | _] = spikes
+    assert Enum.all?(spikes, &(rem(&1.step, 40) == 31))
+    [first, second | rest] = spikes
+    assert first.ratio > 4 and first.loss > 4 * first.median
+    assert length(first.window) == 30
+    assert %{batch: {%Nx.Tensor{}, %Nx.Tensor{}}, model_state: %Axon.ModelState{}} = first.flight
+    assert second.flight != nil
+    # Beyond keep: no batch, no weights.
+    assert Enum.all?(rest, &(&1.flight == nil))
+
+    assert_receive {:finding, %{findings: [%{id: "loss_spike", title: "Loss spike at step 31"}]}}
+
+    r = Flight.explain(first, model, :mean_squared_error)
+    assert r.n == 16 and length(r.examples) == 16
+    assert [%{row: 5, share: share} | _] = r.examples
+    assert share > 0.6
+    assert r.carry.k == 1
+    # Batch 30 of the epoch (from 0): row 30 * 16 + 5 of the data, which is not shuffled.
+    assert r.batch == 30
+    assert [a, b] = hd(r.examples).input
+    {x, y, _} = data()
+    assert_in_delta a, Nx.to_number(x[485][0]), 1.0e-6
+    assert_in_delta b, Nx.to_number(x[485][1]), 1.0e-6
+    assert_in_delta hd(r.examples).target, Nx.to_number(y[485][0]), 1.0e-4
+    assert_in_delta Enum.sum(Enum.map(r.examples, & &1.share)), 1.0, 1.0e-3
+    assert %{target: target, prediction: prediction} = hd(r.examples)
+    assert is_float(target) and is_float(prediction) and abs(target) > 10
+    assert [%{name: _, norm: _} | _] = r.layers
+    assert r.text =~ "At step 31 (epoch 0) the loss of the batch was"
+    assert r.text =~ "1 of its 16 examples carries"
+    assert r.text =~ "row 5 alone"
+
+    # Beyond keep, it says why there is nothing to take apart.
+    assert %{examples: nil, text: text} =
+             Flight.explain(List.last(spikes), model, :mean_squared_error)
+
+    assert text =~ "keep"
+
+    # The same with a loss given as a function, and a limit.
+    mse = fn y, p -> Nx.mean(Nx.pow(Nx.subtract(y, p), 2)) end
+    f = Flight.explain(first, model, mse, limit: 3)
+    assert [%{row: 5} | _] = f.examples
+    assert length(f.examples) == 3
+
+    TrainViz.stop(:flight_test)
+    TrainViz.stop(:flight_findings)
+  end
+
+  test "without batches/1 the spike is found, but not its batch; a recording keeps them",
+       %{} do
+    {_x, _y, train} = data()
+    dir = Path.join(System.tmp_dir!(), "train_viz_flight_test")
+    File.rm_rf!(dir)
+    path = Path.join(dir, "f.tvr")
+    # A batch left by an earlier training in this process is not this training's.
+    {x, y, _} = data()
+    Process.put({TrainViz.Flight, :batch}, {7, {x[0..1], y[0..1]}})
+
+    model()
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.01),
+      log: 0,
+      seed: 0
+    )
+    |> TrainViz.Axon.attach(run: "flight2", flight: true, record: path)
+    |> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 1)
+
+    assert [%{step: 31, flight: %{batch: nil, model_state: %Axon.ModelState{}}} = s] =
+             Flight.spikes(path)
+
+    assert Flight.explain(s, model(), :mean_squared_error).text =~ "TrainViz.Flight.batches/1"
+    assert Process.get({TrainViz.Flight, :batch}) == nil
+
+    assert_raise ArgumentError, ~r/limit:/, fn ->
+      Flight.explain(s, model(), :mean_squared_error, limit: 0)
+    end
+
+    File.rm_rf!(dir)
+  end
+
+  test "a breakpoint on a spike pauses the training right after its step" do
+    {_x, _y, train} = data()
+    TrainViz.Control.reset("fb")
+    me = self()
+
+    TrainViz.listen(:flight_break, fn _m, meta ->
+      case meta do
+        %{type: :step, run: "fb"} -> send(me, {:step, meta.step})
+        %{type: :change, change: :break, run: "fb"} -> send(me, {:break, meta})
+        %{type: :checkpoint, run: "fb"} -> send(me, {:checkpoint, meta.reason})
+        _ -> :ok
+      end
+    end)
+
+    TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "fb", id: :flight_act)
+
+    training =
+      Task.async(fn ->
+        model()
+        |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.01),
+          log: 0,
+          seed: 0
+        )
+        |> TrainViz.Axon.attach(run: "fb", flight: true, every: 1)
+        |> Axon.Loop.run(Flight.batches(train), Axon.ModelState.empty(), epochs: 2)
+      end)
+
+    assert_receive {:break, %{finding: "loss_spike", title: "Loss spike at step 31"}}, 30_000
+    assert_receive {:checkpoint, "loss_spike"}, 5_000
+    Process.sleep(300)
+    assert TrainViz.Control.status("fb") == :pause
+    assert Enum.max(steps([])) == 31
+
+    # The second spike (step 71) does not break again: an action is taken once a run.
+    TrainViz.Control.request("fb", :resume)
+    Task.await(training, 60_000)
+    assert Enum.max(steps([])) == 80
+    refute_received {:break, _}
+
+    TrainViz.stop(:flight_break)
+    TrainViz.stop(:flight_act)
+    TrainViz.Control.reset("fb")
+  end
+
+  defp steps(acc) do
+    receive do
+      {:step, s} -> steps([s | acc])
+    after
+      0 -> acc
+    end
+  end
+
+  test "the options it refuses" do
+    loop =
+      Axon.Loop.trainer(model(), :mean_squared_error, :adam, log: 0)
+
+    assert_raise ArgumentError, ~r/factor/, fn ->
+      TrainViz.Axon.attach(loop, flight: [factor: 0.5])
+    end
+
+    assert_raise ArgumentError, ~r/keep/, fn -> TrainViz.Axon.attach(loop, flight: [keep: 0]) end
+
+    assert_raise ArgumentError, ~r/flight: expects/, fn ->
+      TrainViz.Axon.attach(loop, flight: 3)
+    end
+  end
+end
+
+defmodule TrainViz.Kino.FlightTest do
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  alias TrainViz.FlightTest, as: F
+
+  setup :configure_livebook_bridge
+
+  defp train(attach, data) do
+    F.model()
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.01),
+      log: 0,
+      seed: 0
+    )
+    |> TrainViz.Axon.attach(attach)
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 2)
+  end
+
+  test "the widget follows the spikes and takes each apart" do
+    {_x, _y, train} = F.data()
+
+    widget =
+      TrainViz.Kino.Flight.new(
+        run: "kf",
+        model: F.model(),
+        loss: :mean_squared_error,
+        id: :kino_flight_test
+      )
+
+    assert %{spikes: [], live: true, model: true, run: "kf"} = connect(widget)
+    train([run: "kf", flight: [keep: 1]], TrainViz.Flight.batches(train))
+
+    assert_broadcast_event(
+      widget,
+      "update",
+      %{spikes: [_, %{explain: %{state: "none"}} | _]},
+      10_000
+    )
+
+    [first, second | _] = connect(widget).spikes
+
+    assert %{step: 31, epoch: 0, batch: 30, kept: true, explain: %{state: "done", n: 16} = x} =
+             first
+
+    assert [%{row: 5} | _] = x.examples
+    assert x.carry.k == 1 and length(first.window) == 30
+    assert %{step: 71, kept: false, explain: %{text: text}} = second
+    assert text =~ "keep"
+
+    TrainViz.stop(:kino_flight_test)
+  end
+
+  test "the spikes of a recording, and the options it refuses" do
+    {_x, _y, train} = F.data()
+    dir = Path.join(System.tmp_dir!(), "train_viz_kino_flight_test")
+    File.rm_rf!(dir)
+    path = Path.join(dir, "k.tvr")
+    train([run: "kr", flight: true, record: path], TrainViz.Flight.batches(train))
+
+    widget =
+      TrainViz.Kino.Flight.new(recording: path, model: F.model(), loss: :mean_squared_error)
+
+    assert %{live: false, spikes: [_, _]} = connect(widget)
+
+    assert_broadcast_event(
+      widget,
+      "update",
+      %{spikes: [%{explain: %{state: "done"}}, %{explain: %{state: "done"}}]},
+      10_000
+    )
+
+    # Only the spikes of the run asked; none without model, nothing taken apart.
+    assert %{spikes: []} = connect(TrainViz.Kino.Flight.new(recording: path, run: "other"))
+
+    assert %{spikes: [%{explain: nil}, _], model: false} =
+             connect(TrainViz.Kino.Flight.new(recording: path))
+
+    assert_raise ArgumentError, ~r/go together/, fn ->
+      TrainViz.Kino.Flight.new(model: F.model())
+    end
+
+    assert_raise ArgumentError, ~r/recording:/, fn -> TrainViz.Kino.Flight.new(recording: 3) end
+    File.rm_rf!(dir)
+  end
+
+  test "targets given as class indices are shown by their names" do
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :softmax)
+    {init, _} = Axon.build(model)
+    state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
+    x = Nx.tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [-1.0, 0.5]])
+    y = Nx.tensor([[0], [1], [2], [1]])
+
+    spike = %{
+      step: 7,
+      epoch: 0,
+      loss: 3.0,
+      median: 0.5,
+      ratio: 6.0,
+      flight: %{batch: {x, y}, model_state: state}
+    }
+
+    loss = fn y, p ->
+      Axon.Losses.categorical_cross_entropy(y, p, sparse: true, reduction: :mean)
+    end
+
+    r = TrainViz.Flight.explain(spike, model, loss, classes: [:a, :b, :c])
+    assert Enum.all?(r.examples, &(&1.target in ~w(a b c) and &1.prediction in ~w(a b c)))
+    assert Enum.find(r.examples, &(&1.row == 2)).target == "c"
+    assert_in_delta Enum.sum(Enum.map(r.examples, & &1.share)), 1.0, 1.0e-3
+  end
+end

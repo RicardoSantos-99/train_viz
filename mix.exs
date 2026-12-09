@@ -61,6 +61,7 @@ defmodule TrainViz.MixProject do
           TrainViz.Diagnosis,
           TrainViz.Embeddings,
           TrainViz.Examples,
+          TrainViz.Flight,
           TrainViz.Health,
           TrainViz.Image,
           TrainViz.Landscape,

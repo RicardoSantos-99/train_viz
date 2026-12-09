@@ -128,6 +128,11 @@ Guide: [`guides/something_broken.md`](guides/something_broken.md).
 * `TrainViz.Kino.GradientFlow`: the gradient of every layer, epoch by epoch, as a
   heatmap on a log scale, and the relative weight update per layer: vanishing,
   exploding and dead gradients show where and since when.
+* `TrainViz.Kino.Flight`: a flight recorder for loss spikes (`flight: true` in the
+  adapter). A step whose loss jumps keeps its batch and the weights before it, and the
+  widget takes it apart: each example's share of the step's gradient (one long bar:
+  one example carried the spike), its loss, target and prediction, and the layers the
+  step went to. A spike is also a finding, so `:break` can pause right after it.
 
 ### Is it fast enough?
 
@@ -197,7 +202,8 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
 * Findings that act (`TrainViz.Diagnosis.act/2`, or `on:` in `TrainViz.Kino.Diagnosis`):
   keep a checkpoint, lower the learning rate or stop when a finding appears.
   **Breakpoints**: `:break` stops the training at the end of the epoch where the
-  finding appears, with a checkpoint, and says why; forks and what-ifs asked while it
+  finding appears (right after the step, for a loss spike), with a checkpoint, and says
+  why; forks and what-ifs asked while it
   waits (`{:what_if, fork, change}` asks one as the finding appears) start from that
   state.
 
@@ -426,6 +432,9 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   against its placebo branches, with the examples each change moved, and what one
   branch against the training would have said instead. Then the same training with a
   breakpoint: it stops at the plateau and tests a lower learning rate from there.
+* `notebooks/loss_spikes.livemd`: house prices with three typed with an extra zero; the
+  loss spikes at the same batches every epoch, the flight recorder names the example
+  that carried each, and fixing the three rows more than halves the held-out error.
 
 ### Beyond Axon, across machines, from Python
 

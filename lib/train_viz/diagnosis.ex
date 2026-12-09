@@ -226,11 +226,13 @@ defmodule TrainViz.Diagnosis do
   @doc """
   Reports `findings` (maps with `:id`, `:level`, `:title`, `:detail`, and optionally
   `:hint`) from `source` (an atom or a string), as a `:findings` event. Options: `:run`,
-  `:epoch` (as of which epoch), and `:key`, which tells apart two reporters of the same
-  source (two calibration widgets on different sets): each replaces only its own.
+  `:epoch` (as of which epoch), `:key`, which tells apart two reporters of the same
+  source (two calibration widgets on different sets): each replaces only its own, and
+  `:wait` (`true`: for findings reported from the training process, the training waits
+  for the actions of `act/2` on them, as it does at the end of an epoch).
   """
   def report(source, findings, opts \\ []) do
-    TrainViz.Args.options!(opts, ~w(run epoch key)a, "TrainViz.Diagnosis.report/3")
+    TrainViz.Args.options!(opts, ~w(run epoch key wait)a, "TrainViz.Diagnosis.report/3")
 
     TrainViz.emit(%{}, %{
       type: :findings,
@@ -238,7 +240,8 @@ defmodule TrainViz.Diagnosis do
       key: opts[:key],
       findings: Enum.map(findings, &plain/1),
       run: opts[:run],
-      epoch: opts[:epoch]
+      epoch: opts[:epoch],
+      wait: opts[:wait] == true
     })
   end
 
@@ -272,6 +275,11 @@ defmodule TrainViz.Diagnosis do
   `TrainViz.Control.request(run, :resume)`) goes on. The training waits 5 seconds at
   most for a decision: a function given as an action should be quick, or hand its work
   to another process.
+
+  Findings that the training reports itself, as it goes, are decided the same way: a
+  `"loss_spike"` of `TrainViz.Flight` (`flight: true` in `TrainViz.Axon.attach/2`)
+  with `:break` pauses the training right after the step whose loss jumped, with the
+  weights it left. (A `:what_if` asked there starts at the end of that epoch.)
 
   `{:what_if, fork, change}` asks `TrainViz.WhatIf.ask/3` on `fork` (a
   `TrainViz.Fork` process following the run), from the run of the finding, at the end
@@ -308,6 +316,7 @@ defmodule TrainViz.Diagnosis do
         case meta[:type] do
           # The training waits for the decision on its epoch (see Breakpoints).
           :epoch -> decide(pid, m, meta)
+          :findings when meta.wait == true -> decide(pid, m, meta)
           type when type in [:start, :step, :findings] -> send(pid, {:event, m, meta})
           _ -> :ok
         end

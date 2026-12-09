@@ -1,0 +1,206 @@
+# Loss spikes: which examples made the loss jump?
+
+```elixir
+Mix.install([
+  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+```
+
+## The question
+
+A training's loss falls, then jumps for one step and comes back down. Once is bad luck;
+the same jump every epoch is a message. The curve shows that it happened, not why: by
+the time anyone looks, the batch of that step is gone, and so are the weights it
+started from.
+
+`flight: true` in `TrainViz.Axon.attach/2` is a flight recorder. At every step it holds
+on to the batch about to be trained on and the state the step starts from (references,
+not copies); when the loss of a step is four times the median of the fifty steps before
+it, it keeps them. `TrainViz.Flight.explain/4` then takes that step apart, example by
+example: the gradient of a step is the sum of its examples' gradients, and each
+example's **share** is how much of that sum goes its way.
+
+## Data
+
+House prices, in hundreds of thousands, from four features already standardized: the
+area, the rooms, the age and the distance to the center. 1,600 houses to train on, 400
+held out. Three prices in the training data were typed with an extra zero: 62.5 for
+6.25 and so on. The code below plants them (rows 211, 977 and 1430); the training does
+not know where they are, and neither, for the rest of this notebook, do we. The median
+house costs 4.6; the largest price in the training data is now 76.8.
+
+```elixir
+key = Nx.Random.key(7)
+{features, key} = Nx.Random.normal(key, shape: {2000, 4})
+{noise, _} = Nx.Random.normal(key, 0.0, 0.15, shape: {2000, 1})
+weights = Nx.tensor([[0.9], [0.35], [-0.25], [-0.5]])
+area_far = Nx.multiply(features[[.., 0..0]], features[[.., 3..3]])
+
+price =
+  features
+  |> Nx.dot(weights)
+  |> Nx.add(Nx.multiply(0.2, area_far))
+  |> Nx.add(noise)
+  |> Nx.multiply(1.2)
+  |> Nx.add(4.5)
+
+{x, y} = {features[0..1599], price[0..1599]}
+{x_val, y_val} = {features[1600..-1//1], price[1600..-1//1]}
+
+typed =
+  Enum.reduce([211, 977, 1430], y, fn row, y ->
+    Nx.put_slice(y, [row, 0], Nx.multiply(y[row..row], 10))
+  end)
+
+batch_size = 32
+train = Stream.zip(Nx.to_batched(x, batch_size), Nx.to_batched(typed, batch_size))
+
+model =
+  Axon.input("house", shape: {nil, 4})
+  |> Axon.dense(16, activation: :relu)
+  |> Axon.dense(1)
+
+{Nx.to_number(Nx.median(y)), Nx.to_number(Nx.reduce_max(typed))}
+```
+
+## Training with the recorder
+
+The widgets go before the training. `TrainViz.Flight.collect/1` keeps the spikes for the
+cells after it.
+
+```elixir
+TrainViz.Kino.curves(run: "houses")
+```
+
+```elixir
+TrainViz.Kino.Flight.new(run: "houses", model: model, loss: :mean_squared_error)
+```
+
+```elixir
+spikes = TrainViz.Flight.collect(run: "houses")
+
+model
+|> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.005),
+  log: 0,
+  seed: 0
+)
+|> TrainViz.Axon.attach(
+  run: "houses",
+  flight: [keep: 8],
+  model: model,
+  loss: :mean_squared_error,
+  validation: {x_val, y_val}
+)
+|> Axon.Loop.run(TrainViz.Flight.batches(train), Axon.ModelState.empty(), epochs: 8)
+
+length(TrainViz.Flight.spikes(spikes))
+```
+
+`TrainViz.Flight.batches/1` passes the batches through unchanged; it tells the training
+process which batch it is about to train on, so that the recorder can keep it.
+
+## Reading it
+
+Twenty spikes, and they come back: always at the same steps of an epoch (its batches 6
+and 30 from the first epochs, 44 from the fourth), and growing, from a jump of 11 times
+the median to 400 times. A learning rate too high would spike anywhere; spikes that
+return to the same batches point at what is in them.
+
+The widget takes each kept spike apart, and each comes down to one example: one row of
+the batch carries between half and all of the step's gradient. At batches 6 and 30 that
+row has a loss in the thousands, where the median house of its batch has about 10 at most.
+Those steps pull the whole network toward a wrong price. The spikes at batch 44 are smaller (4 to 10 times the median) and
+start late: they only stand out once the model prices the other houses well.
+
+## Back to the data
+
+The data is not shuffled, so row `r` of batch `b` of an epoch is row `b * 32 + r` of the
+data. The examples that carried the spikes the recorder kept (the first eight, as
+`flight: [keep: 8]` asked):
+
+```elixir
+rows =
+  for s <- TrainViz.Flight.spikes(spikes), s.flight do
+    r = TrainViz.Flight.explain(s, model, :mean_squared_error)
+    top = hd(r.examples)
+
+    %{
+      step: s.step,
+      jump: Float.round(s.ratio, 1),
+      carried_by: r.batch * batch_size + top.row,
+      share: Float.round(top.share, 2),
+      price: Float.round(top.target, 1),
+      predicted: Float.round(top.prediction, 1)
+    }
+  end
+
+Kino.DataTable.new(rows)
+```
+
+Three rows. Rows 977 and 211 are priced at 76.8 and 62.5, where the model, trained on
+the other houses, predicts 9 and 7: an extra zero. Row 1430 is the one a glance at the
+data would miss: 11.6 is not absurd (the most expensive house is otherwise 8.6), but the
+model predicts 2.4 for it, and it carries half of its step. All three were typed with
+an extra zero.
+
+## The fix
+
+```elixir
+fixed =
+  Enum.reduce([211, 977, 1430], typed, fn row, y ->
+    Nx.put_slice(y, [row, 0], Nx.divide(y[row..row], 10))
+  end)
+
+TrainViz.Kino.curves(run: "houses, fixed")
+```
+
+```elixir
+fixed_spikes = TrainViz.Flight.collect(run: "houses, fixed")
+
+model
+|> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.005),
+  log: 0,
+  seed: 0
+)
+|> TrainViz.Axon.attach(
+  run: "houses, fixed",
+  flight: true,
+  model: model,
+  loss: :mean_squared_error,
+  validation: {x_val, y_val}
+)
+|> Axon.Loop.run(
+  TrainViz.Flight.batches(Stream.zip(Nx.to_batched(x, 32), Nx.to_batched(fixed, 32))),
+  Axon.ModelState.empty(),
+  epochs: 8
+)
+
+length(TrainViz.Flight.spikes(fixed_spikes))
+```
+
+No spike, and the held-out loss after eight epochs is 0.13 instead of 0.30: three
+houses out of 1,600 had more than doubled the model's error on houses it had never
+seen.
+
+## Stopping at the spike
+
+The recorder reports each spike as a finding of the diagnosis (`"loss_spike"`), so a
+breakpoint can stop the training right after the step, with the weights it left:
+
+<!-- livebook:{"force_markdown":true} -->
+
+```elixir
+TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "houses")
+```
+
+The training then waits, paused, until Resume in `TrainViz.Kino.Progress` (or
+`TrainViz.Control.request("houses", :resume)`). See `guides/what_if.md`, Breakpoints.
+
+## Costs
+
+The recorder reads the loss at every step (a sync with the device under EXLA) and
+copies a batch and the weights only for the first `keep` spikes (5; `flight: [keep: n]`).
+`explain/4` computes one gradient per example of the batch: a moment for a batch of 32,
+longer for big models and batches.
