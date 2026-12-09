@@ -6,12 +6,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
         TrainViz.Kino.Conv.new(model, x_test, y: y_test, classes: ~w(0 1 2 3 4 5 6 7 8 9))
 
-    * **Filters**: one small picture per filter (red positive weights, blue negative), a
+    * **Filters**: one small picture per filter (blue positive weights, red negative), a
       row per convolution. The slider goes back through the epochs; *change since
       start* shows what training added to the random initial filters. Click a filter to
       see it larger, with the size of its weights over the epochs.
     * **Feature maps**: pick an example among a few rows of `x`; each spatial layer
-      shows one map per channel, bright where that channel's filter found its pattern,
+      shows one map per channel, dark blue where that channel's filter found its pattern,
       with the model's prediction for the example at that epoch. A clicked filter is
       outlined in the maps it produces.
 

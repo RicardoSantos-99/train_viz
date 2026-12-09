@@ -10,7 +10,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         TrainViz.Kino.Attribution.new(model, x, y: y, features: ["age", "income", ...])
 
     Pick an example and a method (integrated gradients by default). Images get a map
-    over the picture, red where the input pushed toward the class and blue where it
+    over the picture, blue where the input pushed toward the class and red where it
     pushed away; other inputs get one bar per feature, largest first. The prediction is
     shown beside it; pick another class to see what would have pushed toward that one.
     The slider goes back through the epochs: early on the map is noise, then it settles

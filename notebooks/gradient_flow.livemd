@@ -118,8 +118,8 @@ train.(relu_model, :relu)
 ## Reading the widgets
 
 **The sigmoid network.** The rows are the layers, the input side at the top, and each
-column an epoch. The bottom row (`output`) is bright: around 10⁻² there. Going up, every
-layer is darker than the one below, and `dense_1`, the first, ends near 10⁻⁷: about
+column an epoch. The bottom row (`output`) is dark: around 10⁻² there. Going up, every
+layer is paler than the one below, and `dense_1`, the first, ends near 10⁻⁷: about
 five orders of magnitude less than the output. Hover a cell for its value. The loss
 curve is flat at 0.693, which is ln 2: the network says 50% for every point and never
 gets better than a coin. The health widget names the layers whose gradient is over
@@ -142,8 +142,8 @@ changes by less than 10⁻⁷ of its size per epoch, and is in effect frozen.
 
 **The ReLU network.** The same ten layers, and the rows have about the same color from
 top to bottom: a ReLU passes the gradient through unchanged where it is active, so
-depth does not shrink it. The columns tell the story of the training instead: dim at
-the start, brightest while the loss is falling fastest (epochs 3 to 6), then fading as
+depth does not shrink it. The columns tell the story of the training instead: pale at
+the start, darkest while the loss is falling fastest (epochs 3 to 6), then fading as
 the loss approaches zero and there is little error left to send back. The network
 separates the spirals.
 

@@ -28,7 +28,7 @@ defmodule TrainViz.Conv do
   slice weighs one of the previous layer's maps.
 
   **Feature maps.** The output of a spatial layer for one example: one `h × w` map per
-  channel, bright where that channel's filter found its pattern. A convolution followed
+  channel, high where that channel's filter found its pattern. A convolution followed
   only by an activation is shown after the activation, as in `TrainViz.Embeddings`.
   """
 

@@ -115,10 +115,16 @@ defmodule TrainViz.Diagnosis do
           []
       end
 
+    # Two reporters of the same source (two calibration widgets, say) may find the same
+    # thing: it is listed once.
     reported =
-      for {_, e} <- state.reported, {f, i} <- Enum.with_index(e.findings) do
-        normalize(e.source, f, e.epoch, 1000 + e.order * 100 + i)
-      end
+      for(
+        {_, e} <- state.reported,
+        {f, i} <- Enum.with_index(e.findings),
+        do: normalize(e.source, f, e.epoch, 1000 + e.order * 100 + i)
+      )
+      |> Enum.sort_by(& &1.order)
+      |> Enum.uniq_by(&{&1.source, &1.id, &1.title, &1.detail})
 
     (health ++ perf ++ reported)
     |> Enum.sort_by(&{@levels[&1.level] || 2, not &1.active, &1.order})

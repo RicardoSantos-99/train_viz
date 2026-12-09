@@ -99,7 +99,7 @@ space = %{
 ## The widget
 
 Render it before the search starts. Each trial appears as a hollow point when it starts
-and fills in when it ends, colored by its rank: bright for the best, dark for the worst.
+and fills in when it ends, colored by its rank: dark blue for the best, pale for the worst.
 
 ```elixir
 TrainViz.Kino.Search.new()
@@ -136,9 +136,9 @@ result |> TrainViz.Search.rows() |> Kino.DataTable.new(name: "Trials")
 
 ## What to look for
 
-**3D**: the bright points gather at one end of the `lr` axis: the high learning rates,
+**3D**: the dark points gather at one end of the `lr` axis: the high learning rates,
 from about 0.03 to 0.3. Along `units` and `decay` they spread over the whole range. Turn
-the cube (drag) until `lr` is horizontal: the bright points form a band, not a ball. That
+the cube (drag) until `lr` is horizontal: the dark points form a band, not a ball. That
 shape is the answer: in this range, the learning rate decides, and the other two barely
 matter.
 
@@ -150,7 +150,7 @@ the better, or the smaller), and it misses interactions; the pictures do not.
 about 1.0 (lr 0.0001: barely moves in 30 epochs) to below 0.1. Against `units` and
 `decay` it is a cloud with no direction.
 
-**Parallel coordinates**: one line per trial. The bright lines all cross the `lr` axis
+**Parallel coordinates**: one line per trial. The dark lines all cross the `lr` axis
 near the top and the other axes anywhere. With more hyperparameters, this is the view
 that still works when 3D cannot show them all.
 

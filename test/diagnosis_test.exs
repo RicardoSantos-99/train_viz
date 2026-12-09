@@ -68,6 +68,25 @@ defmodule TrainViz.DiagnosisTest do
     assert Diagnosis.summary(state).headline == "Nothing serious found (1 note)."
   end
 
+  test "the same finding from two reporters of a source is listed once" do
+    finding = %{id: "underconfident", level: "info", title: "Underconfident", detail: "same"}
+
+    state =
+      Diagnosis.new()
+      |> Diagnosis.observe(%{}, reported("calibration", [finding], key: :overall, epoch: 2))
+      |> Diagnosis.observe(%{}, reported("calibration", [finding], key: :by_class, epoch: 2))
+
+    assert [%{id: "underconfident"}] = Diagnosis.findings(state)
+    assert Diagnosis.summary(state).counts["info"] == 1
+
+    other = %{finding | detail: "for class 1"}
+
+    state =
+      Diagnosis.observe(state, %{}, reported("calibration", [other], key: :by_class, epoch: 2))
+
+    assert length(Diagnosis.findings(state)) == 2
+  end
+
   test "a recorded run keeps what was reported during it", %{tmp_dir: dir} do
     path = Path.join(dir, "d.tvr")
     TrainViz.record(path, run: "rec")

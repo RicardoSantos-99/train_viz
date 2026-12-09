@@ -111,8 +111,8 @@ TrainViz.Kino.Embeddings.new(model, x_test, y_test,
 )
 ```
 
-And which pixels pushed each prediction (pick a digit; red pushed toward the class,
-blue away from it):
+And which pixels pushed each prediction (pick a digit; blue pushed toward the class,
+red away from it):
 
 ```elixir
 TrainViz.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
@@ -142,13 +142,13 @@ model
 ## Reading the widgets
 
 **The filters.** Each square of the first row is a filter of the first convolution:
-red where it wants bright pixels, blue where it wants dark ones. Drag the slider to
-*start*: random noise. By the end they have structure. A red band beside a blue band is
-an edge detector (bright on one side, dark on the other); a red band across the middle
-is a stroke detector; a mostly red filter answers to any bright stroke, a little more to
+blue where it wants bright pixels, red where it wants dark ones. Drag the slider to
+*start*: random noise. By the end they have structure. A blue band beside a red band is
+an edge detector (bright on one side, dark on the other); a blue band across the middle
+is a stroke detector; a mostly blue filter answers to any bright stroke, a little more to
 some directions than others. With eight 3×3 filters and digits drawn in thick white
 strokes they rarely look as clean as textbook pictures, and each run gives a different
-set. Choose *change since start* to see only what training added: mostly red, since
+set. Choose *change since start* to see only what training added: mostly blue, since
 what matters in MNIST is where the white strokes are.
 
 The second convolution's filters are harder to read: each has one small square per map
@@ -158,8 +158,8 @@ from the start. The change is fastest in the first epochs, then slows down.
 
 **The feature maps.** Pick a digit. The first row of maps (`relu_0`) is the digit seen
 through each of the first eight filters. They still look like the digit, each lit in
-its own way: an edge detector brighter along one side of the strokes, a stroke detector
-along the strokes of its direction, and dark where the filter finds nothing. After
+its own way: an edge detector darker along one side of the strokes, a stroke detector
+along the strokes of its direction, and pale where the filter finds nothing. After
 pooling (`max_pool_0`) the maps are half the size, keeping the strongest response of
 each 2×2 block. The second convolution's maps (`relu_1`) look less and less like the
 digit: each says where a combination of first-layer patterns was found. The bars at the
@@ -208,8 +208,8 @@ classifier gains only a few points from `input` to `max_pool_1`. What the convol
 buy is not separability on these samples but features that hold for new digits.
 
 **Why this prediction.** Pick a digit: the map beside it says which pixels pushed the
-network toward its answer, red toward and blue away. With *Integrated gradients* (the
-default) the red follows the strokes, with blue patches where a piece of stroke argues
+network toward its answer, blue toward and red away. With *Integrated gradients* (the
+default) the blue follows the strokes, with red patches where a piece of stroke argues
 for another digit. The note under the map checks the method's promise: the
 attributions add up to how much the class score grew from a black image to this one
 (20.01 against 19.92 for our first 3; the small gap is the 32-step approximation).
@@ -219,8 +219,8 @@ changed a little. It is noisy and covers the black background too, which integra
 gradients cannot do: they measure each pixel against the black baseline, so a pixel
 that is black in the image gets nothing, however much it matters. A 3 that would read
 as an 8 if its left side were closed shows that limit: click the 8 bar to explain
-class 8, and the integrated gradients only mark the strokes that are there (red on
-the curves an 8 shares, blue on the loose ends). For what is missing, look at the
+class 8, and the integrated gradients only mark the strokes that are there (blue on
+the curves an 8 shares, red on the loose ends). For what is missing, look at the
 gradient view, which covers the whole image.
 
 Drag the slider to *start*: the untrained network gives about 10% to every digit and

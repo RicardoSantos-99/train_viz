@@ -42,7 +42,7 @@ the same epoch, so bad configurations cost a fraction of a training.
 
 The widget draws every trial as a point as it trains: in 3D with one hyperparameter per
 axis (log ranges on log axes), as parallel coordinates for more than three, or as one
-slice per hyperparameter. The best trials are bright, the worst dark, pruned ones fade:
+slice per hyperparameter. The best trials are dark blue, the worst pale, pruned ones fade:
 the good region shows up as a cluster. Click a trial for its configuration and curve;
 under the chart, how much each hyperparameter seems to matter.
 

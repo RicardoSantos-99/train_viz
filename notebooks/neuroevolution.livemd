@@ -102,7 +102,7 @@ How to read the evolution panel:
 
 * each gray dot is an individual, in its generation's column;
 * the blue band goes from the 1st to the 3rd quartile of the population; the lines are
-  the **best** (green), the **mean** (blue) and the **worst** (red);
+  the **best** (green), the **mean** (blue) and the **worst** (orange);
 * on the right, the histogram of the generation under the mouse;
 * at the bottom, the **diversity**: how much the genes still vary in the population. When
   it drops a lot, the population has become near copies of a single individual and stops

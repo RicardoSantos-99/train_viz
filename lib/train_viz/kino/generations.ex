@@ -8,7 +8,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       * **fitness**: every individual is a dot in its generation's column; the blue band
         goes from the first to the third quartile; the lines are the best (green), the
-        mean (blue) and the worst (red); the dashed line is the record so far;
+        mean (blue) and the worst (orange); the dashed line is the record so far;
       * **distribution**: on the right, the histogram of the generation under the mouse
         (or of the last one), on the same fitness axis;
       * **diversity**: the mean standard deviation of the genes. When it drops near zero

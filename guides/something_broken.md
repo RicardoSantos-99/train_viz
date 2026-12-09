@@ -37,9 +37,9 @@ TrainViz.Kino.GradientFlow.new(model)
 
 One row per layer, the input side at the top, one column per epoch, colored by the
 size of the gradient on a log scale. It needs `gradients:` in the adapter. Vanishing
-gradients are rows that go dark toward the input; exploding ones, rows that get
-brighter epoch after epoch, then crossed cells when the values stop being finite; dead
-networks, columns that turn black. Health raises the alert; this shows where and since
+gradients are rows that fade toward the input; exploding ones, rows that get
+darker epoch after epoch, then crossed cells when the values stop being finite; dead
+networks, columns that go blank. Health raises the alert; this shows where and since
 when. Health counts a layer as vanishing when its gradient is practically zero or over
 10,000 times below the layer that gets the most.
 

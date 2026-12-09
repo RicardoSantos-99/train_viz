@@ -78,7 +78,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       health = TrainViz.Health.observe(ctx.assigns.health, measurements, meta)
       ctx = assign(ctx, health: health) |> maybe_halt(meta)
 
-      if health.alerts != before or rem(health.checks, 25) == 0 do
+      # Steps can come by the thousand: the count is sent every 25 of them, and always
+      # at the first event, at the end of an epoch and at the end.
+      if health.alerts != before or health.checks == 1 or rem(health.checks, 25) == 0 or
+           Map.get(meta, :type) in [:epoch, :done] do
         broadcast_event(ctx, "state", view(ctx.assigns))
       end
 

@@ -12,9 +12,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         |> TrainViz.Axon.attach(model: model, loss: :categorical_cross_entropy, gradients: {x_sample, y_sample})
         |> Axon.Loop.run(...)
 
-    Vanishing gradients show as rows that fade to black toward the input: the first
-    layers get almost nothing and stop learning. Exploding ones as rows that burn
-    brighter epoch after epoch, then turn into crossed cells when the values stop being
+    The color goes from pale (small) to dark blue (large). Vanishing gradients show as
+    rows that fade toward the input: the first layers get almost nothing and stop
+    learning. Exploding ones as rows that get darker epoch after epoch, then turn into crossed cells when the values stop being
     finite. `TrainViz.Health` raises the alert; this shows where and when.
 
     Two measures:

@@ -5,7 +5,7 @@ TrainViz.Kino.Conv.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to_str
 ```
 
 **Filters.** One small picture per filter of every convolution (Axon's kernels are
-`{height, width, in, out}`): red where the filter wants bright input, blue where it
+`{height, width, in, out}`): blue where the filter wants bright input, red where it
 wants dark. In the first layer the input channels are the image's, so a filter reads as
 the pattern it responds to: an edge, a stroke, a blob. In deeper layers each filter has
 one small square per input channel: how much it weighs each map of the layer before. A
@@ -14,7 +14,7 @@ added to the random initial filters. Click a filter to see it larger, with the s
 its weights and its distance from the start over the epochs.
 
 **Feature maps.** Pick one of a few examples of `x` (`examples:`, 12 by default): each
-spatial layer shows one map per channel, bright where that channel's filter found its
+spatial layer shows one map per channel, dark blue where that channel's filter found its
 pattern, at the epoch of the slider, with the network's prediction for the example.
 A convolution followed by an activation is shown after the activation. Clicking a filter
 outlines the maps it makes, and clicking a map, its filter. `TrainViz.Conv` is the

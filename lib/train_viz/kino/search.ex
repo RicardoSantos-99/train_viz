@@ -8,13 +8,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Render it before running the search. Each trial appears when it starts (hollow),
     moves as its epochs come in and fills in when it ends, colored by its rank: the best
-    trials bright, the worst dark. Pruned trials fade, the best one gets a ring. The
-    good region of the space shows up as a cluster of bright points.
+    trials dark blue, the worst pale. Pruned trials fade, the best one gets a ring. The
+    good region of the space shows up as a cluster of dark points.
 
       * **3D**: one hyperparameter per axis, chosen from the selectors (the metric can be
         an axis too). Log ranges get a log axis, choices one position each.
       * **Parallel coordinates**: one vertical axis per hyperparameter and one line per
-        trial, for more than three hyperparameters; the bright lines show which ranges
+        trial, for more than three hyperparameters; the dark lines show which ranges
         the good trials share.
       * **Slices**: the metric against each hyperparameter, side by side.
 
