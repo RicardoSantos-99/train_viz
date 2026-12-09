@@ -115,7 +115,13 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     defp epoch_chart(metric) do
       x = [field: "epoch", type: :quantitative, title: "epoch", axis: [tick_min_step: 1]]
 
-      Vl.new(width: 600, height: 220, title: "#{metric}: train vs validation")
+      # The label of the best epoch goes over the plot, at its right end, whatever the epoch:
+      # next to the rule it would run into the legend when the best epoch is a late one.
+      Vl.new(
+        width: 600,
+        height: 220,
+        title: [text: "#{metric}: train vs validation", anchor: "start"]
+      )
       |> Vl.layers([
         Vl.new()
         |> Vl.data(name: "curves")
@@ -138,8 +144,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         |> Vl.encode(:x, x),
         Vl.new()
         |> Vl.data(name: "best")
-        |> Vl.mark(:text, align: :left, dx: 4, y: 8, color: "#555")
-        |> Vl.encode(:x, x)
+        |> Vl.mark(:text, align: :right, x: 600, y: -8, color: "#555")
         |> Vl.encode_field(:text, "label")
       ])
       |> Kino.VegaLite.new()
