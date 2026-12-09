@@ -47,6 +47,11 @@ defmodule TrainViz.Remote do
   with the same name over there. A run renamed with `:as` is controlled by its new name
   here.
 
+  A training in Python waits, at the end of an epoch or after a loss spike, until
+  TrainViz has decided on it (`TrainViz.Diagnosis` breakpoints): `tail/2` answers each
+  such event in the control file, once the handlers here have acted on it, after the
+  requests they made. See `guides/from_python.md`.
+
   ## What crosses the network
 
   Metrics are small. Weights are not: an epoch event carries every parameter of the
@@ -289,6 +294,7 @@ defmodule TrainViz.Remote do
     {events, started} = events(frames, state.started)
     events = events |> Enum.filter(&wanted?(state.run, &1)) |> Enum.map(&keep(&1, state.params))
     state = emit(%{state | offset: offset, started: started}, events)
+    decided(state, path, events)
     # A backlog is read at once; then every `poll` milliseconds.
     Process.send_after(self(), :poll, if(length(frames) == @batch, do: 0, else: state.poll))
     {:noreply, state}
@@ -389,6 +395,38 @@ defmodule TrainViz.Remote do
       TrainViz.emit(measurements, meta)
       %{state | events: state.events + 1, seen: MapSet.put(state.seen, original)}
     end)
+  end
+
+  # A training in Python waits for the decisions on the events it numbers (`decide`:
+  # the end of an epoch, a loss spike), which the handlers made while they were
+  # emitted: the requests they made meanwhile go to the control file first, then the
+  # last event decided of each run. Nothing is written for recordings that do not ask.
+  defp decided(state, path, events) do
+    last =
+      for {_m, %{decide: n, run: run}} when is_integer(n) <- events, reduce: %{} do
+        acc -> Map.update(acc, run, n, &max(&1, n))
+      end
+
+    if last != %{} do
+      flush_controls(state)
+
+      for {run, n} <- last do
+        TrainViz.Recorder.append_control(path, run, {:decided, n})
+      end
+    end
+  rescue
+    # A recording that cannot be written next to (read-only): the training does not wait.
+    _ -> :ok
+  end
+
+  defp flush_controls(state) do
+    receive do
+      {:control, run, action} ->
+        for remote <- targets(state, run), do: control(state.source, remote, action)
+        flush_controls(state)
+    after
+      0 -> :ok
+    end
   end
 
   defp local_name(%{as: nil}, run), do: run

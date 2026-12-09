@@ -651,6 +651,12 @@ class _File:
         self.polled = float("-inf")  # never: the first poll reads at once
         self.run = None
         self.seen = set()
+        self._requests()
+
+    def _requests(self):
+        # The requests read and not yet taken by the run; the last event a follower
+        # (TrainViz.Remote.tail) has decided on, None until one answers.
+        self.status, self.changes, self.decided = None, [], None
 
     def start(self, run):
         self.run = run.name
@@ -685,15 +691,31 @@ class _File:
             self.file.flush()
 
     def await_decision(self, n):
-        """Through a file, TrainViz's requests come at the next steps."""
+        """Waits until the follower of the recording (TrainViz.Remote.tail) has decided
+        on event `n` (the end of an epoch, a loss spike): it answers in the control
+        file, after the requests it made meanwhile. Only once a follower has answered,
+        and no more once it does not."""
+        if self.decided is None or self.decided < n:
+            self._read()  # an answer may have come since the last poll
+        deadline = time.monotonic() + _DECISION_WAIT
+        while self.decided is not None and self.decided < n:
+            if time.monotonic() > deadline:
+                self.decided = None
+                return
+            time.sleep(0.02)
+            self._read()
 
     def poll(self, force):
         now = time.monotonic()
-        if not force and now - self.polled < _CONTROL_POLL:
-            return None, []
-        self.polled = now
+        if force or now - self.polled >= _CONTROL_POLL:
+            self.polled = now
+            self._read()
+        status, changes = self.status, self.changes
+        self.status, self.changes = None, []
+        return status, changes
+
+    def _read(self):
         frames, self.offset = read_frames(self.control, self.offset)
-        status, changes = None, []
         for data in frames:
             try:
                 term = decode(data)
@@ -704,12 +726,14 @@ class _File:
                 continue
             action = term[2]
             if action in ("pause", "resume", "stop"):
-                status = "run" if action == "resume" else str(action)
+                self.status = "run" if action == "resume" else str(action)
             elif isinstance(action, tuple) and len(action) == 3 and action[0] == "change":
                 if action[1] not in self.seen:
                     self.seen.add(action[1])
-                    changes.append(action[2])
-        return status, changes
+                    self.changes.append(action[2])
+            elif (isinstance(action, tuple) and len(action) == 2 and action[0] == "decided"
+                  and isinstance(action[1], int)):
+                self.decided = max(self.decided or 0, action[1])
 
     def close(self):
         if self.file is not None:
@@ -734,6 +758,7 @@ class _BranchFile(_File):
         self.polled = float("-inf")  # never: the first poll reads at once
         self.run = run
         self.seen = set()
+        self._requests()
 
     def start(self, run):
         self.run = run.name

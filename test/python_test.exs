@@ -380,7 +380,7 @@ defmodule TrainViz.PythonTest do
   end
 
   # A training whose loss jumps at step 30, with the flight recorder: it prints the step
-  # it was paused at (a step that waited).
+  # it was paused at (the step that took longest).
   @spikes """
   import sys, time
   sys.path.insert(0, sys.argv[1])
@@ -388,18 +388,17 @@ defmodule TrainViz.PythonTest do
 
   run = train_viz.Run("pyspike", path=sys.argv[2], git=False)
   run.start(epochs=2, steps_per_epoch=40, flight=True)
-  paused_at = None
+  took = {}
   for epoch in range(2):
       for step in range(40):
           i = epoch * 40 + step + 1
           began = time.monotonic()
           run.step(loss=9.0 if i == 30 else 1.0 + (i % 3) / 10)
-          if paused_at is None and time.monotonic() - began > 0.3:
-              paused_at = i
+          took[i] = time.monotonic() - began
           time.sleep(0.01)
       run.epoch()
   run.done()
-  print(paused_at)
+  print(max(took, key=took.get))
   """
 
   test "a loss spike in Python: its finding breaks the training, its recording keeps it",
@@ -423,8 +422,9 @@ defmodule TrainViz.PythonTest do
     Process.sleep(500)
     Control.request("pyspike", :resume)
     assert {:ok, {out, 0}} = Task.yield(training, 30_000)
-    # Through a file, the pause comes a few steps after the spike.
-    assert String.to_integer(String.trim(out)) in 30..40
+    # Through a recording too, the training waits for the decision: it pauses right
+    # after the step that jumped.
+    assert String.trim(out) == "30"
     Remote.stop(tail)
     TrainViz.stop(:python_spike_act)
     Control.reset("pyspike")

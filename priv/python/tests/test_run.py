@@ -462,6 +462,40 @@ class RunTest(unittest.TestCase):
         self.assertEqual(spikes[1]["flight"]["error"],
                          "ValueError: batch: 1 indices for 2 rows")
 
+    def test_through_a_recording_it_waits_for_its_follower(self):
+        run = Run("fw", path=self.path, git=False)
+        run.start(epochs=3, steps_per_epoch=1)
+        began = time.monotonic()
+        run.step(loss=1.0)
+        self.assertTrue(run.epoch())  # no follower has answered: no wait
+        self.assertLess(time.monotonic() - began, 0.1)
+
+        # A follower (TrainViz.Remote.tail) answers: the start and epoch 0 decided.
+        control(self.path, "fw", (A("decided"), 2))
+        run.step(loss=1.0)
+
+        def decide():
+            control(self.path, "fw", A("stop"))  # the decision's request, then the answer
+            control(self.path, "fw", (A("decided"), 3))
+
+        threading.Timer(0.15, decide).start()
+        began = time.monotonic()
+        self.assertFalse(run.epoch())  # it waited for the answer, and saw the stop
+        self.assertGreater(time.monotonic() - began, 0.1)
+
+        wait, run_module._DECISION_WAIT = run_module._DECISION_WAIT, 0.1
+        try:
+            run = Run("fw2", path=self.path + "2", git=False)
+            run.start(epochs=2)
+            control(self.path + "2", "fw2", (A("decided"), 1))
+            run.step(loss=1.0)
+            run._poll(force=True)
+            run.epoch()  # no answer: it stops waiting, for good
+            self.assertIsNone(run._sinks[0].decided)
+        finally:
+            run_module._DECISION_WAIT = wait
+        run.done()
+
     def test_events_as_attach_emits_them(self):
         opt = Optimizer(0.01)
         run = Run("py", path=self.path, every=2, hyperparams={"lr": 0.01, "obj": object()},

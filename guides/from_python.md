@@ -78,7 +78,11 @@ Python run:
 `TrainViz.Python` writes these into the Python run while it trains (Python takes them
 at its next step, or at the end of the epoch). In a training that holds Python's lock
 for long (one huge step), they wait for it. Through a recording (`path=` alone, below),
-nothing waits for a decision: the requests arrive at the next steps.
+the training waits for its follower in the same way: `TrainViz.Remote.tail/2` answers
+each decision in the control file, after the requests it made, so a breakpoint is as
+exact as through Pythonx; the wait is a poll of the tail (250 ms by default). A
+training that no follower answers does not wait, and one whose follower goes away
+waits 10 seconds once, then no more.
 
 ## Lightning and the Hugging Face Trainer
 
@@ -131,7 +135,8 @@ TrainViz.Remote.tail("/shared/runs/big.tvr")
 ```
 
 Pause, Stop and the learning rate go back through `/shared/runs/big.tvr.control`,
-which the Python run reads every quarter of a second. Afterwards the recording is a run
+which the Python run reads every quarter of a second; so do the decisions the training
+waits for at the end of an epoch (breakpoints, above). Afterwards the recording is a run
 like any other: `TrainViz.Kino.Runs`, `TrainViz.Report.write/3`, `TrainViz.diagnose/2`.
 Both `path=` and `pid=` can be given.
 
@@ -292,8 +297,9 @@ TrainViz.Diagnosis.act(
 ```
 
 Paused, a training still answers: the experiments asked while it waits at the end of
-an epoch train there. Through a recording (`path=` alone), the requests arrive at the
-next steps, so they run at the end of the next epoch.
+an epoch train there. Through a recording (`path=` alone) followed by
+`TrainViz.Remote.tail/2`, the same: a breakpoint's experiment starts at the end of the
+epoch that showed the finding.
 
 ## What does not cross
 
