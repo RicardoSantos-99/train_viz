@@ -84,11 +84,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           link: link
         })
 
+      relay = Tycho.Kino.Relay.start(widget)
+
       Tycho.listen(
         id,
         fn
           _measurements, %{type: :epoch, params: params} = meta ->
-            Kino.JS.Live.cast(widget, {:params, Map.get(meta, :epoch), params})
+            Tycho.Kino.Relay.cast(relay, {:params, Map.get(meta, :epoch), params}, :epoch)
 
           _, _ ->
             :ok

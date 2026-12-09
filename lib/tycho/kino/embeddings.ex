@@ -118,13 +118,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           link: link
         })
 
+      relay = Tycho.Kino.Relay.start(widget)
+
       Tycho.listen(
         id,
         fn _measurements, meta ->
           case meta do
             %{type: type, params: params} when type in [:start, :epoch] ->
               epoch = if type == :start, do: nil, else: Map.get(meta, :epoch)
-              Kino.JS.Live.cast(widget, {type, epoch, params})
+              Tycho.Kino.Relay.cast(relay, {type, epoch, params}, if(type == :epoch, do: :epoch))
 
             _ ->
               :ok

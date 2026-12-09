@@ -81,15 +81,21 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           keep: opts[:keep]
         })
 
+      relay = Tycho.Kino.Relay.start(widget)
+
       Tycho.listen(
         id,
         fn _measurements, meta ->
           case meta do
             %{type: type, params: params} when type in [:start, :epoch] and params != %{} ->
-              Kino.JS.Live.cast(widget, {type, Map.get(meta, :epoch), params})
+              Tycho.Kino.Relay.cast(
+                relay,
+                {type, Map.get(meta, :epoch), params},
+                if(type == :epoch, do: :epoch)
+              )
 
             %{type: :start} ->
-              Kino.JS.Live.cast(widget, {:start, nil, nil})
+              Tycho.Kino.Relay.cast(relay, {:start, nil, nil})
 
             _ ->
               :ok

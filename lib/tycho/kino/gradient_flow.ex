@@ -21,7 +21,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * **gradient** — `‖∂loss/∂W‖` of each layer's kernel, on the fixed sample the
         adapter's `gradients:` option gives (without it, this view stays empty);
       * **update** — `‖W_now − W_before‖ / ‖W_now‖`, how much each layer's weights changed
-        in the epoch, relative to their size: what the optimizer did with the gradients.
+        in the epoch, relative to their size: what the optimizer did with the gradients
+        (divided by the epochs in between when the widget skipped some to keep up).
         Always available. A layer far below the others has stopped learning; one far
         above is being thrown around.
 
@@ -64,15 +65,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       widget =
         Kino.JS.Live.new(__MODULE__, %{order: order, group: Keyword.get(opts, :group, :auto)})
 
+      relay = Tycho.Kino.Relay.start(widget)
+
       Tycho.listen(
         id,
         fn _measurements, meta ->
           case meta do
             %{type: type} when type in [:start, :epoch] ->
-              Kino.JS.Live.cast(
-                widget,
+              message =
                 {type, Map.get(meta, :epoch), Map.get(meta, :params), Map.get(meta, :gradients)}
-              )
+
+              Tycho.Kino.Relay.cast(relay, message, if(type == :epoch, do: :epoch))
 
             _ ->
               :ok
@@ -107,7 +110,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def handle_cast({:start, _epoch, params, _gradients}, ctx) do
-      ctx = assign(ctx, rows: nil, columns: [], previous: params && kernels(ctx, params))
+      ctx =
+        assign(ctx,
+          rows: nil,
+          columns: [],
+          previous: params && kernels(ctx, params),
+          previous_epoch: nil
+        )
+
       broadcast_event(ctx, "reset", view(ctx))
       {:noreply, ctx}
     end
@@ -122,6 +132,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       else
         rows = ctx.assigns.rows || Blocks.group(names, ctx.assigns.group)
         previous = ctx.assigns.previous && Map.new(ctx.assigns.previous)
+        gap = Tycho.Kino.Relay.gap(epoch, ctx.assigns[:previous_epoch])
         current_map = current && Map.new(current)
         grads_map = grads && Map.new(grads)
 
@@ -131,13 +142,22 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             grads_map && Enum.map(rows, fn {_, members} -> combined(members, grads_map) end),
           update:
             previous && current_map &&
-              Enum.map(rows, fn {_, members} -> update_ratio(members, current_map, previous) end)
+              Enum.map(rows, fn {_, members} ->
+                update_ratio(members, current_map, previous, gap)
+              end)
         }
 
         columns = Tycho.History.push(ctx.assigns.columns, column, @max_epochs)
         # A new run's first epoch, or the history was thinned: the client starts over.
         first = ctx.assigns.rows == nil or length(columns) <= length(ctx.assigns.columns)
-        ctx = assign(ctx, rows: rows, columns: columns, previous: current || ctx.assigns.previous)
+
+        ctx =
+          assign(ctx,
+            rows: rows,
+            columns: columns,
+            previous: current || ctx.assigns.previous,
+            previous_epoch: if(current, do: epoch, else: ctx.assigns[:previous_epoch])
+          )
 
         if first,
           do: broadcast_event(ctx, "reset", view(ctx)),
@@ -166,7 +186,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       |> sum_squares()
     end
 
-    defp update_ratio(members, current, previous) do
+    defp update_ratio(members, current, previous, gap) do
       changes =
         for m <- members,
             previous[m] && current[m] && Nx.shape(previous[m]) == Nx.shape(current[m]),
@@ -178,7 +198,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       cond do
         changes == [] -> nil
         change == "nan" or size == "nan" -> "nan"
-        size > 0 -> change / size
+        size > 0 -> change / size / gap
         true -> nil
       end
     end

@@ -1,0 +1,106 @@
+defmodule Tycho.Kino.RelayTest do
+  use ExUnit.Case, async: true
+
+  alias Tycho.Kino.{Histograms, Relay}
+
+  # A widget that takes `delay` ms per message and keeps what it got.
+  defmodule Slow do
+    use Kino.JS
+    use Kino.JS.Live
+
+    asset "main.js" do
+      "export function init() {}"
+    end
+
+    @impl true
+    def init(delay, ctx), do: {:ok, assign(ctx, delay: delay, seen: [])}
+
+    @impl true
+    def handle_connect(ctx), do: {:ok, nil, ctx}
+
+    @impl true
+    def handle_cast(message, ctx) do
+      Process.sleep(ctx.assigns.delay)
+      {:noreply, update(ctx, :seen, &[message | &1])}
+    end
+
+    @impl true
+    def handle_call(:seen, _from, ctx), do: {:reply, Enum.reverse(ctx.assigns.seen), ctx}
+  end
+
+  defp seen_until(widget, done?) do
+    Enum.reduce_while(1..500, nil, fn _, _ ->
+      seen = Kino.JS.Live.call(widget, :seen)
+      if done?.(seen), do: {:halt, seen}, else: {:cont, Process.sleep(10)}
+    end) || flunk("the widget never got there: #{inspect(Kino.JS.Live.call(widget, :seen))}")
+  end
+
+  test "a widget slower than the epochs skips the ones waiting, holds no backlog, ends on the last" do
+    widget = Kino.JS.Live.new(Slow, 20)
+    relay = Relay.start(widget)
+
+    Relay.cast(relay, :start)
+    for e <- 0..99, do: Relay.cast(relay, {:epoch, e}, :epoch)
+    Relay.cast(relay, :done)
+
+    # Sent all at once; the widget has at most a batch (one message per key, and those
+    # without one) and the request after it waiting.
+    {:message_queue_len, waiting} = Process.info(widget.pid, :message_queue_len)
+    assert waiting <= 3
+
+    seen = seen_until(widget, &(List.last(&1) == :done))
+    epochs = for {:epoch, e} <- seen, do: e
+
+    # In order, the messages without a key all there, the last epoch too, most skipped.
+    assert hd(seen) == :start and List.last(epochs) == 99
+    assert epochs == Enum.sort(epochs) and length(epochs) < 10
+  end
+
+  test "each key keeps its own newest; a widget that keeps up gets everything" do
+    widget = Kino.JS.Live.new(Slow, 30)
+    relay = Relay.start(widget)
+
+    for e <- 0..20, run <- ["a", "b"], do: Relay.cast(relay, {run, e}, {:epoch, run})
+    seen = seen_until(widget, &({"a", 20} in &1 and {"b", 20} in &1))
+    assert length(seen) < 21
+
+    fast = Kino.JS.Live.new(Slow, 0)
+    relay = Relay.start(fast)
+
+    # Each one handled before the next: none skipped.
+    for e <- 0..9 do
+      Relay.cast(relay, {:epoch, e}, :epoch)
+      seen_until(fast, &(length(&1) == e + 1))
+    end
+
+    assert Kino.JS.Live.call(fast, :seen) == for(e <- 0..9, do: {:epoch, e})
+  end
+
+  test "the relay ends with its widget" do
+    widget = Kino.JS.Live.new(Slow, 0)
+    relay = Relay.start(widget)
+    ref = Process.monitor(relay)
+    Process.exit(widget.pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^relay, _}
+  end
+
+  test "the epochs between two snapshots, and a change told per epoch" do
+    assert Relay.gap(7, 3) == 4
+    assert Relay.gap(4, 3) == 1
+    assert Relay.gap(0, nil) == 1
+    assert Relay.gap(nil, 3) == 1
+
+    before = %{"d" => %{"kernel" => Nx.tensor([[1.0, 0.0], [0.0, 1.0]])}}
+    later = %{"d" => %{"kernel" => Nx.tensor([[1.0, 0.0], [0.0, 2.0]])}}
+    assigns = %{topology: nil, samples: nil, previous: %{}, group: false}
+    {_, kernels} = Histograms.snapshot(0, before, nil, assigns)
+    assigns = Map.merge(assigns, %{previous: kernels, previous_epoch: 0})
+
+    {next, _} = Histograms.snapshot(1, later, nil, assigns)
+    {skipped, _} = Histograms.snapshot(4, later, nil, assigns)
+    [%{weights: %{change: one}}] = next.layers
+    [%{weights: %{change: four}}] = skipped.layers
+    assert one > 0
+    assert_in_delta four, one / 4, 1.0e-9
+  end
+end

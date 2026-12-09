@@ -5,6 +5,13 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
     Each function returns a widget and registers its listener. Put it as the last
     expression of a cell, before the cell that trains.
+
+    A widget that works on the weights of each epoch (the histograms, gradient flow,
+    embeddings, convolution filters, confusion matrix, calibration, regression and
+    slices) may take longer than an epoch of a small model. It does not fall behind: it
+    skips the epochs it had no time for, and always ends on the last one. Only
+    `Tycho.Kino.Examples` takes every epoch, since what it counts (an example forgotten,
+    then learned again) needs them all.
     """
 
     alias VegaLite, as: Vl

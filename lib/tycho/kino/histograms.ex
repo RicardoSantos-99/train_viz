@@ -9,7 +9,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       * **weights**: histogram of the epoch shown, with the dashed outline of the first
         epoch to compare; mean, standard deviation and the update/weight ratio
-        (`‖W_now − W_previous‖ / ‖W_now‖`), which shows how much the layer still changes;
+        (`‖W_now − W_previous‖ / ‖W_now‖`, per epoch: divided by the epochs in between
+        when the widget skipped some to keep up), which shows how much the layer still
+        changes;
       * **weights over time**: percentile bands (0–100, 7–93, 16–84, 31–69 and the
         median) epoch by epoch;
       * **gradients** (if training emits them; see `Tycho.Axon.attach/2`, option
@@ -79,12 +81,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           n_samples: if(topology && samples, do: Nx.axis_size(samples, 0), else: 0)
         })
 
+      relay = Tycho.Kino.Relay.start(widget)
+
       Tycho.listen(
         id,
         fn
           _measurements, %{type: :epoch, params: params} = meta ->
             msg = {:params, Map.get(meta, :epoch), params, Map.get(meta, :gradients)}
-            Kino.JS.Live.cast(widget, msg)
+            Tycho.Kino.Relay.cast(relay, msg, :epoch)
 
           _, _ ->
             :ok
@@ -244,6 +248,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       order = assigns.topology && Enum.map(assigns.topology.layers, & &1.name)
       activation = Map.new((assigns.topology || %{layers: []}).layers, &{&1.name, &1.activation})
       prev = assigns.previous
+      gap = Tycho.Kino.Relay.gap(epoch, Map.get(assigns, :previous_epoch))
       grads = if gradients, do: Map.new(Tycho.Topology.kernel_layers(gradients)), else: %{}
 
       kernels =
@@ -273,7 +278,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             name: label,
             members: length(members),
             activation: if(single, do: activation[single]),
-            weights: summarize(weights, prev[label]),
+            weights: weights |> summarize(prev[label]) |> per_epoch(gap),
             gradients: gradients && summarize(gradients),
             activations: if(single, do: acts[single])
           }
@@ -283,6 +288,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       {%{epoch: epoch, layers: layers}, current}
     end
+
+    defp per_epoch(%{change: change} = stats, gap) when is_number(change),
+      do: %{stats | change: change / gap}
+
+    defp per_epoch(stats, _gap), do: stats
 
     defp joined([one], kernels), do: kernels[one]
     defp joined(members, kernels), do: members |> Enum.map(&Nx.flatten(kernels[&1])) |> concat()
@@ -317,7 +327,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       {:noreply,
        ctx
        |> update(:history, &Tycho.History.push(&1, snap, @max_history))
-       |> assign(previous: kernels)}
+       |> assign(previous: kernels, previous_epoch: epoch)}
     rescue
       e ->
         message = "could not summarize: " <> Exception.message(e)

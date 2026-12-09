@@ -1,12 +1,13 @@
 defmodule Tycho.MixProject do
   use Mix.Project
 
+  @version "0.1.0"
   @source_url "https://github.com/RicardoSantos-99/tycho"
 
   def project do
     [
       app: :tycho,
-      version: "0.1.0",
+      version: @version,
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -21,7 +22,10 @@ defmodule Tycho.MixProject do
   defp package do
     [
       licenses: ["Apache-2.0"],
-      links: %{"GitHub" => @source_url}
+      links: %{"GitHub" => @source_url},
+      # The Python package is the part a Python training imports; its tests stay here.
+      files: ~w(lib priv/python/tycho/*.py priv/python/pyproject.toml .formatter.exs mix.exs
+                README.md LICENSE)
     ]
   end
 
@@ -31,9 +35,14 @@ defmodule Tycho.MixProject do
     [
       {:telemetry, "~> 1.2"},
       {:nx, "~> 0.9 or ~> 1.0"},
-      # Optional adapters: code that only emits events does not need them.
+      # Optional: code that only emits events, or reads recordings, needs none of them.
+      # Axon for its loops; Kino for the widgets, and Kino.VegaLite for the charts among
+      # them; Pythonx for a training in Python (0.4.11 stops freeing too early the objects
+      # sent with send_tagged_object).
       {:axon, "~> 0.7", optional: true},
+      {:kino, "~> 0.19", optional: true},
       {:kino_vega_lite, "~> 0.1", optional: true},
+      {:pythonx, "~> 0.4.11", optional: true},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false}
     ]
   end
@@ -49,6 +58,7 @@ defmodule Tycho.MixProject do
   defp docs do
     [
       main: "getting_started",
+      source_ref: "v#{@version}",
       extras: Enum.map(@guides, &"guides/#{&1}.md"),
       groups_for_extras: [Guides: ~r{guides/}],
       groups_for_modules: [

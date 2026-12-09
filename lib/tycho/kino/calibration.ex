@@ -76,15 +76,18 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           opts: Keyword.take(opts, [:bins])
         })
 
+      relay = Tycho.Kino.Relay.start(widget)
+
       Tycho.listen(
         id,
         fn _measurements, meta ->
           case meta do
             %{type: :start} ->
-              Kino.JS.Live.cast(widget, :start)
+              Tycho.Kino.Relay.cast(relay, :start)
 
             %{type: :epoch, params: params} ->
-              Kino.JS.Live.cast(widget, {:epoch, meta[:epoch], params, meta[:run]})
+              message = {:epoch, meta[:epoch], params, meta[:run]}
+              Tycho.Kino.Relay.cast(relay, message, {:epoch, meta[:run]})
 
             _ ->
               :ok
