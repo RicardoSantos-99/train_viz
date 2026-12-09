@@ -1,7 +1,7 @@
 defmodule Tycho.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.1.1"
   @source_url "https://github.com/RicardoSantos-99/tycho"
 
   def project do
@@ -29,7 +29,7 @@ defmodule Tycho.MixProject do
       links: %{"GitHub" => @source_url},
       # The Python package is the part a Python training imports; its tests stay here.
       files: ~w(lib priv/python/tycho/*.py priv/python/pyproject.toml .formatter.exs mix.exs
-                README.md LICENSE)
+                README.md CHANGELOG.md LICENSE)
     ]
   end
 
@@ -73,7 +73,7 @@ defmodule Tycho.MixProject do
     [
       main: "getting_started",
       source_ref: "v#{@version}",
-      extras: Enum.map(@guides, &"guides/#{&1}.md"),
+      extras: Enum.map(@guides, &"guides/#{&1}.md") ++ ["CHANGELOG.md"],
       assets: %{"guides/images" => "images"},
       groups_for_extras: [Guides: ~r{guides/}],
       groups_for_modules: [
