@@ -68,7 +68,8 @@ defmodule Tycho.RegressionTest do
 
     model
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.05),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(run: "reg")
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 8)
@@ -120,7 +121,10 @@ defmodule Tycho.Kino.RegressionTest do
     assert length(hd(data.inputs)) == 50 and data.epochs == []
 
     model
-    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.1), log: 0)
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.1),
+      log: 0,
+      seed: 0
+    )
     |> Tycho.Axon.attach(run: "regw")
     |> Axon.Loop.run(
       Stream.zip(Nx.to_batched(x, 10), Nx.to_batched(Nx.new_axis(y, 1), 10)),

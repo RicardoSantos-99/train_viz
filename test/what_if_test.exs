@@ -21,7 +21,7 @@ defmodule Tycho.WhatIfTest do
 
     build = fn v ->
       optimizer = Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 0.02)
-      Axon.Loop.trainer(model, :categorical_cross_entropy, optimizer, log: 0)
+      Axon.Loop.trainer(model, :categorical_cross_entropy, optimizer, log: 0, seed: 0)
     end
 
     %{x: x, y: y, y1: y1, data: data, model: model, build: build}

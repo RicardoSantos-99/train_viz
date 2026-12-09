@@ -146,8 +146,9 @@ defmodule Tycho.Conv do
 
     lo = t |> Nx.reduce_min() |> Nx.to_number()
     hi = t |> Nx.reduce_max() |> Nx.to_number()
-    # Signed values are drawn around 0, so 0 must sit on a byte.
-    {lo, hi} = if lo < 0 and hi > 0, do: {-max(-lo, hi), max(-lo, hi)}, else: {lo, hi}
+    # Signed values are drawn around 0, so 0 must sit in the middle, also when every value
+    # of the map is negative: the widget paints the upper half as positive.
+    {lo, hi} = if lo < 0, do: {-max(-lo, hi), max(-lo, hi)}, else: {lo, hi}
     span = if hi > lo, do: hi - lo, else: 1.0
 
     data =

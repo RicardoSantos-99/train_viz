@@ -82,7 +82,9 @@ defmodule Tycho.Kino.GradientFlowTest do
     connect(widget)
 
     model
-    |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 0.1))
+    |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 0.1),
+      seed: 0
+    )
     |> Tycho.Axon.attach(
       model: model,
       loss: :binary_cross_entropy,

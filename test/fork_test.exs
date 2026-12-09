@@ -17,7 +17,7 @@ defmodule Tycho.CheckpointTest do
           do: Polaris.Optimizers.sgd(learning_rate: 1.0e-2),
           else: Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 1.0e-2)
 
-      Axon.Loop.trainer(model, :mean_squared_error, opt, log: 0)
+      Axon.Loop.trainer(model, :mean_squared_error, opt, log: 0, seed: 0)
     end
 
     %{data: data, model: model, build: build}
@@ -126,7 +126,8 @@ defmodule Tycho.CheckpointTest do
 
     model
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: schedule),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Axon.Loop.handle_event(:iteration_completed, fn st ->
       if st.iteration == 1, do: Tycho.Control.change("refused", {:learning_rate, 0.1})

@@ -118,7 +118,8 @@ defmodule Tycho.CalibrationTest do
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(run: "cal")
     |> Axon.Loop.run(
@@ -175,7 +176,8 @@ defmodule Tycho.Kino.CalibrationTest do
     |> Axon.Loop.trainer(
       :categorical_cross_entropy,
       Polaris.Optimizers.adam(learning_rate: 0.1),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(run: "calw")
     |> Axon.Loop.run(

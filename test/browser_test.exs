@@ -49,7 +49,7 @@ defmodule Tycho.BrowserTest do
       optimizer = Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 0.05)
 
       model
-      |> Axon.Loop.trainer(loss, optimizer, log: 0)
+      |> Axon.Loop.trainer(loss, optimizer, log: 0, seed: 0)
       |> Axon.Loop.metric(:accuracy)
     end
 
@@ -233,7 +233,7 @@ defmodule Tycho.BrowserTest do
     # what-if widget runs the branches on the examples once they end).
     Process.sleep(2_000)
 
-    {init, _} = Axon.build(conv_model)
+    {init, _} = Axon.build(conv_model, seed: 0)
     conv_state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
     Tycho.emit(%{}, %{type: :start, run: "c", epoch: 0, params: conv_state.data})
     Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, run: "c", epoch: 0, params: conv_state.data})
@@ -246,7 +246,7 @@ defmodule Tycho.BrowserTest do
     end
 
     for {m, template, run} <- [{img_model, {1, 28, 28, 1}, "g"}, {res_model, {1, 6, 6, 1}, "res"}] do
-      {init_fn, _} = Axon.build(m)
+      {init_fn, _} = Axon.build(m, seed: 0)
       params = init_fn.(Nx.template(template, :f32), Axon.ModelState.empty()).data
       Tycho.emit(%{}, %{type: :start, run: run, epoch: 0, params: params})
       Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, run: run, epoch: 0, params: params})
@@ -255,7 +255,8 @@ defmodule Tycho.BrowserTest do
 
     reg_model
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.05),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(run: "r")
     |> Axon.Loop.run(
@@ -383,7 +384,8 @@ defmodule Tycho.BrowserTest do
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.05),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(
       run: "report",

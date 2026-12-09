@@ -39,7 +39,7 @@ defmodule Tycho.LinalgTest do
       |> Axon.dense(4)
       |> Axon.softmax()
 
-    {init, predict} = Axon.build(model, mode: :inference)
+    {init, predict} = Axon.build(model, mode: :inference, seed: 0)
     state = init.(Nx.template({1, 3}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(3), shape: {50, 3})
 

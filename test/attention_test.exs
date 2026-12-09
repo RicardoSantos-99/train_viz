@@ -119,7 +119,7 @@ defmodule Tycho.Kino.AttentionTest do
         name: "weights"
       )
 
-    {init, _} = Axon.build(weights)
+    {init, _} = Axon.build(weights, seed: 0)
     params = init.(Nx.template({1, 4, 3}, :f32), Axon.ModelState.empty())
     {input, _} = Nx.Random.normal(Nx.Random.key(2), shape: {3, 4, 3})
 

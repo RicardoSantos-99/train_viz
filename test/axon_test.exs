@@ -17,7 +17,7 @@ defmodule Tycho.AxonTest do
       |> Axon.dense(1, activation: :sigmoid)
 
     model
-    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0, seed: 0)
     |> Tycho.Axon.attach(
       every: 1,
       run: :test,
@@ -50,7 +50,7 @@ defmodule Tycho.AxonTest do
       |> Axon.dense(1, activation: :sigmoid)
 
     model
-    |> Axon.Loop.trainer(:binary_cross_entropy, :adam, log: 0)
+    |> Axon.Loop.trainer(:binary_cross_entropy, :adam, log: 0, seed: 0)
     |> Axon.Loop.metric(:accuracy)
     |> Tycho.Axon.attach(
       every: 1,

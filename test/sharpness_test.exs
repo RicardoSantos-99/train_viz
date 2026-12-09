@@ -48,7 +48,7 @@ defmodule Tycho.SharpnessTest do
       |> Axon.dense(4, activation: :tanh)
       |> Axon.dense(1, activation: :sigmoid)
 
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {50, 2})
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)
@@ -77,7 +77,7 @@ defmodule Tycho.Kino.SharpnessTest do
       |> Axon.dense(3, activation: :tanh)
       |> Axon.dense(1, activation: :sigmoid)
 
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {40, 2})
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)

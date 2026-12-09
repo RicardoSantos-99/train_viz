@@ -106,7 +106,7 @@ defmodule Tycho.PerformanceTest do
         end)
 
       model
-      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0, seed: 0)
       |> Tycho.Axon.attach(
         every: 5,
         model: model,
@@ -134,7 +134,7 @@ defmodule Tycho.PerformanceTest do
 
       # Off on request.
       model
-      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0, seed: 0)
       |> Tycho.Axon.attach(every: 5, timing: false)
       |> Axon.Loop.run(
         Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(y, 20)),

@@ -163,7 +163,7 @@ defmodule Tycho.LandscapeTest do
 
   test "evaluates an Axon model" do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     x = Nx.tensor([[0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
     y = Nx.tensor([[1.0], [0.0], [1.0]])
@@ -237,7 +237,7 @@ defmodule Tycho.Kino.LandscapeTest do
       |> Axon.dense(3, activation: :tanh)
       |> Axon.dense(1, activation: :sigmoid)
 
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     start = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     x = Nx.tensor([[0.0, 1.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]])
     y = Nx.tensor([[1.0], [1.0], [0.0], [0.0]])

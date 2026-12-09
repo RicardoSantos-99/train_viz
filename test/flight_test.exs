@@ -173,7 +173,7 @@ defmodule Tycho.FlightTest do
 
   test "the options it refuses" do
     loop =
-      Axon.Loop.trainer(model(), :mean_squared_error, :adam, log: 0)
+      Axon.Loop.trainer(model(), :mean_squared_error, :adam, log: 0, seed: 0)
 
     assert_raise ArgumentError, ~r/factor/, fn ->
       Tycho.Axon.attach(loop, flight: [factor: 0.5])
@@ -384,7 +384,7 @@ defmodule Tycho.Kino.FlightTest do
 
   test "targets given as class indices are shown by their names" do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :softmax)
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     x = Nx.tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [-1.0, 0.5]])
     y = Nx.tensor([[0], [1], [2], [1]])

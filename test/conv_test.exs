@@ -13,7 +13,7 @@ defmodule Tycho.ConvTest do
   end
 
   defp params(model) do
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     init.(Nx.template({1, 8, 8, 1}, :f32), Axon.ModelState.empty())
   end
 
@@ -70,6 +70,19 @@ defmodule Tycho.ConvTest do
     assert relu.data |> Base.decode64!() |> byte_size() == 3 * 8 * 8
     # A signed map is centered on 0.
     if conv.lo < 0, do: assert(conv.lo == -conv.hi)
+
+    # Also when every value is negative: none of them falls in the positive half.
+    below =
+      Axon.ModelState.update(state, %{
+        "conv_1" => %{
+          "kernel" => Nx.broadcast(0.0, {3, 3, 4, 3}),
+          "bias" => Nx.tensor([-1.0, -0.5, -2.0])
+        }
+      })
+
+    [_, _, conv] = Conv.maps(model, layers).(below, x[0..0])
+    assert {conv.lo, conv.hi} == {-2.0, 2.0}
+    assert conv.data |> Base.decode64!() |> :binary.bin_to_list() |> Enum.all?(&(&1 < 128))
   end
 end
 
@@ -87,7 +100,7 @@ defmodule Tycho.Kino.ConvTest do
       |> Axon.flatten()
       |> Axon.dense(3, activation: :softmax)
 
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(3), shape: {20, 6, 6, 1})
     y = Nx.iota({20}) |> Nx.remainder(3)

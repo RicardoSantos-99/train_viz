@@ -64,7 +64,7 @@ defmodule Tycho.EmbeddingsTest do
   end
 
   defp state(model) do
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
   end
 
@@ -185,7 +185,7 @@ defmodule Tycho.Kino.EmbeddingsTest do
       |> Axon.dense(4, activation: :tanh)
       |> Axon.dense(1, activation: :sigmoid)
 
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(2), shape: {30, 2})
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)
@@ -232,7 +232,7 @@ defmodule Tycho.Kino.EmbeddingsNeighborsTest do
 
   test "t-SNE and UMAP frames follow the PCA ones, and a new run drops them" do
     model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(5, activation: :tanh) |> Axon.dense(2)
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 3}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(4), shape: {40, 3})
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:s64)

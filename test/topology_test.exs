@@ -23,7 +23,7 @@ defmodule Tycho.TopologyTest do
 
   test "names match Axon's parameters" do
     model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(5, activation: :relu) |> Axon.dense(1)
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     params = init.(Nx.template({1, 3}, :f32), Axon.ModelState.empty()).data
 
     names = Enum.map(Topology.from_axon(model).layers, & &1.name)

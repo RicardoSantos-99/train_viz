@@ -164,7 +164,8 @@ defmodule Tycho.SlicesTest do
 
     model
     |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(run: "sl")
     |> Axon.Loop.run(
@@ -226,7 +227,8 @@ defmodule Tycho.Kino.SlicesTest do
 
     model
     |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(run: "slw")
     |> Axon.Loop.run(

@@ -10,7 +10,7 @@ defmodule Tycho.AttributionTest do
   end
 
   defp state do
-    {init, _} = Axon.build(model())
+    {init, _} = Axon.build(model(), seed: 0)
     init.(Nx.template({1, 4}, :f32), Axon.ModelState.empty())
   end
 
@@ -18,7 +18,8 @@ defmodule Tycho.AttributionTest do
     {_, predict} =
       Axon.build(
         Axon.input("x", shape: {nil, 4}) |> Axon.dense(8, activation: :tanh) |> Axon.dense(3),
-        mode: :inference
+        mode: :inference,
+        seed: 0
       )
 
     predict.(state, x)
@@ -66,7 +67,7 @@ defmodule Tycho.AttributionTest do
 
   test "a single sigmoid output: class 0 is the opposite of class 1" do
     m = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
-    {init, _} = Axon.build(m)
+    {init, _} = Axon.build(m, seed: 0)
     s = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     x = Nx.tensor([[0.3, -0.7]])
     explain = Attribution.explainer(m)
@@ -84,7 +85,7 @@ defmodule Tycho.AttributionTest do
       |> Axon.flatten()
       |> Axon.dense(3, activation: :softmax)
 
-    {init, _} = Axon.build(m)
+    {init, _} = Axon.build(m, seed: 0)
     s = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {1, 6, 6, 1})
     r = Attribution.explainer(m).(s, x, steps: 16)
@@ -105,7 +106,7 @@ defmodule Tycho.Kino.AttributionTest do
       |> Axon.flatten()
       |> Axon.dense(3, activation: :softmax)
 
-    {init, _} = Axon.build(m)
+    {init, _} = Axon.build(m, seed: 0)
     s = init.(Nx.template({1, 4, 4, 1}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(2), shape: {20, 4, 4, 1})
     y = Nx.iota({20}) |> Nx.remainder(3)

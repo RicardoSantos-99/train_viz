@@ -22,7 +22,7 @@ defmodule Tycho.BreakpointTest do
     # A learning rate so small that the loss stays flat: a plateau after a few epochs.
     build = fn v ->
       optimizer = Polaris.Optimizers.adam(learning_rate: v[:learning_rate] || 1.0e-9)
-      Axon.Loop.trainer(c.model, :categorical_cross_entropy, optimizer, log: 0)
+      Axon.Loop.trainer(c.model, :categorical_cross_entropy, optimizer, log: 0, seed: 0)
     end
 
     me = self()

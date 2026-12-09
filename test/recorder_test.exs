@@ -80,7 +80,7 @@ defmodule Tycho.RecorderTest do
 
     result =
       model
-      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+      |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0, seed: 0)
       |> Tycho.Axon.attach(every: 1, run: "life")
       |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
 
@@ -98,7 +98,7 @@ defmodule Tycho.RecorderTest do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
 
     model
-    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0, seed: 0)
     |> Tycho.Axon.attach(every: 1, run: "early")
     |> Axon.Loop.handle_event(:epoch_completed, &{:halt_loop, &1})
     |> Tycho.Axon.run([{x, y}], Axon.ModelState.empty(), epochs: 5)
@@ -114,7 +114,7 @@ defmodule Tycho.RecorderTest do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
 
     model
-    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0, seed: 0)
     |> Tycho.Axon.attach(every: 1, run: "stopped")
     |> Axon.Loop.handle_event(:epoch_completed, fn state ->
       Tycho.Control.request("stopped", :stop)

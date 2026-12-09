@@ -50,7 +50,7 @@ defmodule Tycho.Kino.ProgressTest do
     end)
 
     model
-    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
+    |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0, seed: 0)
     |> Tycho.Axon.attach(every: 1, run: "ctl")
     |> Axon.Loop.run(List.duplicate({x, y}, 3), Axon.ModelState.empty(), epochs: 20)
 

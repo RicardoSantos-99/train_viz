@@ -200,7 +200,8 @@ defmodule Tycho.RunsTest do
     for lr <- [0.1, 0.5] do
       model
       |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: lr),
-        log: 0
+        log: 0,
+        seed: 0
       )
       |> Tycho.Axon.attach(
         run: "sgd #{lr}",
@@ -223,7 +224,7 @@ defmodule Tycho.RunsTest do
     end
 
     assert_raise ArgumentError, ~r/record: needs a :path/, fn ->
-      Tycho.Axon.attach(Axon.Loop.trainer(model, :mean_squared_error, :sgd),
+      Tycho.Axon.attach(Axon.Loop.trainer(model, :mean_squared_error, :sgd, seed: 0),
         record: [note: "x"]
       )
     end

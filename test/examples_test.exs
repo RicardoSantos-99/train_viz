@@ -112,7 +112,8 @@ defmodule Tycho.ExamplesTest do
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.05),
-      log: 0
+      log: 0,
+      seed: 0
     )
     |> Tycho.Axon.attach(run: "examples test")
     |> Axon.Loop.run(
@@ -189,7 +190,7 @@ defmodule Tycho.Kino.ExamplesTest do
 
   test "sends every example's probability each epoch, and the categories" do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :softmax)
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     state = init.(Nx.template({1, 2}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(3), shape: {30, 2})
     y = Nx.iota({30}) |> Nx.remainder(3)

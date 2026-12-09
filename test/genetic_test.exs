@@ -31,7 +31,7 @@ defmodule Tycho.GeneticTest do
     x = Nx.tensor([[0.1, 0.2], [0.5, -0.3], [-0.9, 0.8]])
     out = Genetic.predict(pop, model(), x)
     assert Nx.shape(out) == {4, 3, 1}
-    {_, predict} = Axon.build(model())
+    {_, predict} = Axon.build(model(), seed: 0)
 
     for i <- 0..3 do
       axon = predict.(Axon.ModelState.new(Genetic.to_params(pop[i], model())), x)

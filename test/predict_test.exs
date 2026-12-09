@@ -40,7 +40,7 @@ defmodule Tycho.PredictTest do
       |> Axon.dropout(rate: 0.5)
       |> Axon.dense(3, activation: :softmax)
 
-    {init, _} = Axon.build(model)
+    {init, _} = Axon.build(model, seed: 0)
     params = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty()).data
     x = Nx.iota({5, 6, 6, 1}, type: :f32) |> Nx.divide(180)
 
