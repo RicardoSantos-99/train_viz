@@ -30,7 +30,9 @@ that was chance, or which examples made the loss jump?
 Here the training is in Python cells (Livebook runs them with Pythonx, in the same
 operating system process as Elixir). The `tycho` Python package, in this library's
 `priv/python`, sends its events to an Elixir process; from there they are Tycho
-events like those of an Axon training.
+events like those of an Axon training. Python cells need Livebook 0.16 or later: in an
+older one, the `pyproject.toml` cell above is plain text, Python never starts, and
+`Tycho.Python.listen/1` says so.
 
 The data: the median house value of California districts (1990 census; Pace and Barry,
 1997, as in Aurélien Géron's book), as in `notebooks/regression.livemd`.

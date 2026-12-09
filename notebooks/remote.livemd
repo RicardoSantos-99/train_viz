@@ -26,19 +26,31 @@ Here, to run on one machine, a second node on this computer plays the GPU box. I
 the code this notebook has installed, so it can train with Axon and emit Tycho
 events: from this side, it is a node like any other.
 
+What the second node prints goes to the process that started it. Elixir sets options on
+that output as it starts, and a notebook's output refuses them, so the node is started
+from a process that writes to this runtime's console instead.
+
 ```elixir
 host = node() |> to_string() |> String.split("@") |> List.last() |> String.to_charlist()
 
 {:ok, peer, gpu} =
-  :peer.start_link(%{
-    name: :peer.random_name(~c"gpu"),
-    host: host,
-    longnames: :net_kernel.longnames(),
-    args: [~c"-setcookie", Atom.to_charlist(Node.get_cookie())]
-  })
+  Task.async(fn ->
+    Process.group_leader(self(), Process.whereis(:user))
 
-:ok = :erpc.call(gpu, :code, :add_paths, [:code.get_path()])
-{:ok, _} = :erpc.call(gpu, Application, :ensure_all_started, [:tycho])
+    {:ok, peer, gpu} =
+      :peer.start(%{
+        name: :peer.random_name(~c"gpu"),
+        host: host,
+        longnames: :net_kernel.longnames(),
+        args: [~c"-setcookie", Atom.to_charlist(Node.get_cookie())]
+      })
+
+    :ok = :erpc.call(gpu, :code, :add_paths, [:code.get_path()])
+    {:ok, _} = :erpc.call(gpu, Application, :ensure_all_started, [:tycho])
+    {:ok, peer, gpu}
+  end)
+  |> Task.await(60_000)
+
 gpu
 ```
 

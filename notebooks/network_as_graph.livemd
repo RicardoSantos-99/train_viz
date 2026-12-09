@@ -74,10 +74,11 @@ The same widget has a second view, **Map**: one block per layer, with its output
 and its parameters, colored during training by how much each layer moved in the last
 epoch. It is the view for models that are not a chain of dense layers (convolutions,
 residual connections, attention); for this one, switch with the Neurons / Map control
-at the top right, or start there:
+at the top right, or start there. A second graph needs its own `id:`: a new widget of
+the same kind takes over the training from the one before, which would stop following it.
 
 ```elixir
-Tycho.Kino.Graph.new(model, view: :map)
+Tycho.Kino.Graph.new(model, view: :map, id: :graph_map)
 ```
 
 ## Training
