@@ -49,6 +49,8 @@ per layer.
 Tycho.Kino.Generations.new()
 ```
 
+![Fitness by generation: best, mean, worst, every individual and the diversity of the genes](images/generations.png)
+
 ```elixir
 Tycho.Genetic.generation(g, fitness, population: population, topology: topology, run: "xor")
 ```
@@ -74,5 +76,5 @@ end, run: "mine")
 keep it short: the widgets of Tycho only forward the event to their own process
 (`Kino.JS.Live.cast/2`) and do the work there.
 
-Notebook: `neuroevolution.livemd` (XOR without gradients, and a runner that learns to
+Notebook: [`neuroevolution.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/neuroevolution.livemd) (XOR without gradients, and a runner that learns to
 jump over obstacles).

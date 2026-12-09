@@ -10,6 +10,8 @@ Tycho.Kino.Performance.new(batch_size: 64)
 loop |> Tycho.Axon.attach(every: 10) |> Axon.Loop.run(data, init, epochs: 10)
 ```
 
+![97% of each step spent waiting for the next batch](images/performance.png)
+
 `Tycho.Axon.attach/2` times every step from Axon's own events (`timing: false` turns
 it off); the widget shows:
 
@@ -37,5 +39,5 @@ also include compiling them. On a GPU a step can return before its computation e
 so part of the compute may show up between steps. The memory is the BEAM's: tensors on
 a device are not in it.
 
-Notebook: `performance.livemd` (augmentation in the data stream, uncompiled and then
+Notebook: [`performance.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/performance.livemd) (augmentation in the data stream, uncompiled and then
 compiled; a validation set too large for short epochs; batch sizes).

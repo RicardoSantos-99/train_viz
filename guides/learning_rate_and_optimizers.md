@@ -6,6 +6,8 @@
 Tycho.Kino.LRFinder.new()
 ```
 
+![The range test: the loss by learning rate, with the suggested one marked](images/lr_finder.png)
+
 ```elixir
 result = Tycho.LRFinder.run(model, data, loss: :binary_cross_entropy, optimizer: :adam)
 result.suggestion
@@ -24,6 +26,8 @@ or `&Polaris.Optimizers.sgd(learning_rate: &1, momentum: 0.9)`.
 ```elixir
 Tycho.Kino.Race.new(:rosenbrock, sgd: 1.0e-3, momentum: 1.0e-3, adam: 0.05)
 ```
+
+![Five optimizers racing on the Rosenbrock function](images/race.png)
 
 Why does Adam behave differently from SGD with momentum? Watch them on a function you can
 see. One ball per optimizer rolls down a 2D function, on a map with contour lines or in
@@ -44,5 +48,5 @@ The race uses functions of two variables. For a real network, see
 [the loss landscape](how_is_it_learning.md): the same comparison on the surface around
 your own training.
 
-Notebooks: `learning_rate.livemd` (the suggestion against ten times less and ten times
-more), `optimizers.livemd` (five optimizers on five functions).
+Notebooks: [`learning_rate.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/learning_rate.livemd) (the suggestion against ten times less and ten times
+more), [`optimizers.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/optimizers.livemd) (five optimizers on five functions).

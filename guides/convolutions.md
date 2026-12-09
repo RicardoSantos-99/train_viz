@@ -4,6 +4,8 @@
 Tycho.Kino.Conv.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to_string/1))
 ```
 
+![The filters of two convolutions and what each channel sees in a digit](images/conv.png)
+
 **Filters.** One small picture per filter of every convolution (Axon's kernels are
 `{height, width, in, out}`): blue where the filter wants bright input, red where it
 wants dark. In the first layer the input channels are the image's, so a filter reads as
@@ -52,4 +54,4 @@ Nx.Defn.global_default_options(compiler: EXLA)
 and `compiler: EXLA` in `Axon.Loop.run/4`. EXLA 0.13 does not compile with `fine` 0.2,
 hence the pin.
 
-Notebook: `convolutions.livemd` (a small CNN on MNIST, with every widget).
+Notebook: [`convolutions.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/convolutions.livemd) (a small CNN on MNIST, with every widget).

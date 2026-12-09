@@ -100,6 +100,8 @@ build.(%{})
 |> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
 ```
 
+![Three branches forked from the same epoch of a training](images/fork.png)
+
 At the end of epoch 4 of "base", its state is copied into two new trainings, "base ›
 learning_rate=0.001" and "base › optimizer=sgd", which start at epoch 5 while the base
 goes on. Each is a process of its own: they train at the same time, sharing the machine.
@@ -119,7 +121,7 @@ goes on. Each is a process of its own: they train at the same time, sharing the 
   each branch is a run of its own (with `record:` in `:attach`, a file of its own),
   whose `forked_from` says where it came from.
 
-`notebooks/forks.livemd` forks a regression trained with a learning rate too low into
+[`forks.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/forks.livemd) forks a regression trained with a learning rate too low into
 three, and lets the rule pick.
 
 ## Did it help, or was it chance?
@@ -134,6 +136,8 @@ measures the change plus that drift.
 Tycho.WhatIf.ask(fork, [learning_rate: 3.0e-4], at: 12, epochs: 3, seeds: 3)
 Tycho.Kino.WhatIf.new(fork, changes: [[learning_rate: 3.0e-4]], model: model, examples: {x_val, y_val})
 ```
+
+![A change against placebo branches, with the verdict: it made the loss worse in five of five pairs](images/what_if.png)
 
 `Tycho.WhatIf` asks the fork for an experiment: at the end of epoch 12, three branches
 with the change (the treatment) and three without it (the placebo) start from the same
@@ -154,7 +158,7 @@ state and train 3 epochs.
   Some examples do that by chance, so the same count is taken with the treatment and
   the placebo swapped in some of the pairs: if the change did nothing, that would
   change nothing.
-  `notebooks/what_if.livemd` shows all of it on a real training.
+  [`what_if.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/what_if.livemd) shows all of it on a real training.
 
 Two things it says rather than hides:
 

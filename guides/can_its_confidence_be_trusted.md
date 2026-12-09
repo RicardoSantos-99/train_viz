@@ -15,6 +15,8 @@ of the time. It does not show in the accuracy, and it grows while the accuracy h
 Tycho.Kino.Calibration.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
 ```
 
+![An overconfident network: the reliability diagram and what a temperature would fix](images/calibration.png)
+
 Rendered before the training, it predicts `x_val` at the end of every epoch (from the
 weights in the epoch events of `Tycho.Axon.attach/2`), with a slider and ▶:
 
@@ -92,5 +94,5 @@ single number cannot bend), the miscalibration differs between kinds of examples
 look at it class by class, and at the examples it is most confidently wrong about
 (`Tycho.Kino.Examples`, its "mislabeled" and "never learned" tabs).
 
-`notebooks/calibration.livemd` shows all of this on a small network that becomes
+[`calibration.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/calibration.livemd) shows all of this on a small network that becomes
 overconfident.

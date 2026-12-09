@@ -9,6 +9,8 @@ and why, follow each one through the training.
 Tycho.Kino.Examples.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
 ```
 
+![The examples the network resists, most of them with a wrong label](images/examples.png)
+
 At the end of every epoch, for a sample of the training set (`samples:`, 1000 by
 default), the widget records the probability the network gives to each example's label
 and sorts the examples into categories:
@@ -75,6 +77,8 @@ Tycho.Kino.Samples.new(fn state ->
 end)
 ```
 
+![The answers of a network that learned to add two-digit numbers](images/samples.png)
+
 The function gets the weights as `Axon.predict/4` takes them and runs at the start and
 after every epoch, in the background (an epoch that ends while it runs is skipped). It
 returns text, `{input, output}` or `{input, output, expected}` tuples (each output marked
@@ -82,8 +86,8 @@ right or wrong, the epoch scored), or a tensor of images. One epoch at a time wi
 slider, or all of them as a timeline: one row per epoch, so each answer can be followed
 as it forms, and changes stand out.
 
-Notebooks: `samples.livemd` (a network learning two-digit addition, the units right
+Notebooks: [`samples.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/samples.livemd) (a network learning two-digit addition, the units right
 long before the tens, and an autoencoder's reconstructions sharpening),
-`hard_examples.livemd` (spirals with 10% of the labels flipped: the widget
+[`hard_examples.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/hard_examples.livemd) (spirals with 10% of the labels flipped: the widget
 finds most of them, and training without them improves the validation loss),
-`convolutions.livemd` (on MNIST it finds digits whose label is plainly wrong).
+[`convolutions.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/convolutions.livemd) (on MNIST it finds digits whose label is plainly wrong).

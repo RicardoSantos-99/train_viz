@@ -98,5 +98,5 @@ it has emitted, and the runs seen. Following the same node or path again replace
 previous follower, so re-evaluating a cell does not double the events;
 `Tycho.Remote.stop/1` ends it.
 
-`notebooks/remote.livemd` runs all of this on one computer: a second node plays the GPU
+[`remote.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/remote.livemd) runs all of this on one computer: a second node plays the GPU
 box.

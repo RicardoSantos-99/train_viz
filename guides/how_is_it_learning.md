@@ -9,6 +9,8 @@ go, what kind of minimum they end in, and what the layers do to the data.
 Tycho.Kino.Landscape.new(model, x, y, loss: :binary_cross_entropy)
 ```
 
+![SGD, momentum and Adam on the same plane of the loss, from the same start to different valleys](images/landscape.png)
+
 Then train one or more runs, each with its own `run:`. A network has thousands of
 weights, so its loss is a surface in thousands of dimensions. The widget takes a plane
 through the weight space, the two directions along which the weights moved the most
@@ -32,6 +34,8 @@ does the same without Kino.
 Tycho.Kino.Sharpness.new(model, x, y, loss: :categorical_cross_entropy)
 ```
 
+![The loss around two minima: the one of the large batch climbs sooner](images/sharpness.png)
+
 When each run ends, the widget pushes its final weights in random directions at growing
 distances and plots the loss against the distance: one curve per run, with a band for
 the spread over the directions. A curve that stays low further out is a flatter
@@ -46,6 +50,8 @@ same network compare, such as a large batch against a small one.
 ```elixir
 Tycho.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
 ```
+
+![Three spirals as the second hidden layer sees them, separable by a straight cut](images/embeddings.png)
 
 The activations of a sample of inputs at each layer, projected to 2D or 3D with PCA,
 colored by class, epoch by epoch. At the start the classes are mixed in every layer; as
@@ -65,7 +71,7 @@ previous layout; they are drawn in 2D only.
 Works with any Axon model, convolutional ones included (`layers:` picks which layers to
 offer). When the inputs are images, hovering a point shows its picture.
 
-Notebooks: `loss_landscape.livemd` (SGD, momentum and Adam from the same start),
-`sharp_minima.livemd` (a batch of 32 against a batch of 2000 on MNIST),
-`hidden_layers.livemd` (three spirals untangled layer by layer), `convolutions.livemd`
+Notebooks: [`loss_landscape.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/loss_landscape.livemd) (SGD, momentum and Adam from the same start),
+[`sharp_minima.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/sharp_minima.livemd) (a batch of 32 against a batch of 2000 on MNIST),
+[`hidden_layers.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/hidden_layers.livemd) (three spirals untangled layer by layer), [`convolutions.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/convolutions.livemd)
 (t-SNE and UMAP of a CNN's layers).

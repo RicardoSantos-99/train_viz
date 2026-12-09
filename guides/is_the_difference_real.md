@@ -10,6 +10,8 @@ distributions; `Tycho.Kino.Seeds` draws it.
 Tycho.Kino.Seeds.new()
 ```
 
+![Three configurations over twenty seeds, with the verdict of each comparison](images/seeds.png)
+
 ```elixir
 optimizers = [
   sgd: Polaris.Optimizers.sgd(learning_rate: 0.1, momentum: 0.9),
@@ -32,7 +34,7 @@ result =
 Tycho.Seeds.verdict(result)
 ```
 
-`notebooks/seeds.livemd` is this, complete, with the spirals.
+[`seeds.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/seeds.livemd) is this, complete, with the spirals.
 
 ## The seed decides everything random
 

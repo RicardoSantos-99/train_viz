@@ -9,6 +9,8 @@ which parts of it the network used.
 Tycho.Kino.Attribution.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to_string/1))
 ```
 
+![The pixels that pushed a digit toward its class, in blue, and away from it, in red](images/attribution.png)
+
 Pick one of a few examples (`examples:`, 12 by default) and a method. Images get a map
 over the picture, red where the input pushed toward the class and blue where it pushed
 away; other inputs get one signed bar per feature (name them with `features:`). The
@@ -44,6 +46,8 @@ attention_model = Axon.container({attention_1, attention_2})
 Tycho.Kino.Attention.new(attention_model, x_sample, tokens: token_lists)
 ```
 
+![Attention maps per layer and head of a network that reverses sequences](images/attention.png)
+
 A grid with one small map per head, one row per layer, plus the mean of each layer's
 heads and the *rollout* through the layers. Rows of a map are the queries (the position
 that is looking), columns the keys (the positions it looks at). Click a map to see it
@@ -62,5 +66,5 @@ Attention weights say where a head read from, not why, nor what it did with it: 
 values and the layers after it decide that. They are one of the few places a
 transformer's working can be read directly, not an explanation of the output.
 
-Notebooks: `convolutions.livemd` (attributions on MNIST digits) and
-`attention.livemd` (a two-layer transformer learning to reverse a sequence).
+Notebooks: [`convolutions.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/convolutions.livemd) (attributions on MNIST digits) and
+[`attention.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/attention.livemd) (a two-layer transformer learning to reverse a sequence).

@@ -9,6 +9,8 @@ an error. Check before training:
 Tycho.Kino.Data.new(x, y, test: {x_test, y_test}, features: names, classes: classes)
 ```
 
+![The data check: findings in order of severity, each with what to do, and the classes in train and test](images/data.png)
+
 The widget lists what deserves attention first, most serious first, each with what to
 do about it. The tabs below hold the details:
 
@@ -49,4 +51,4 @@ leakage and class counts always cover every row. On the binary backend all of MN
 train and test, takes about two seconds. Duplicates are exact copies, byte for byte:
 near-duplicates (the same photo, resized) are not found.
 
-Notebook: `data_check.livemd`.
+Notebook: [`data_check.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/data_check.livemd).

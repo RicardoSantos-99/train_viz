@@ -17,6 +17,8 @@ model
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 200)
 ```
 
+![Training loss falling while the validation loss climbs since epoch 12](images/validation.png)
+
 At the end of every epoch the model is evaluated on `{x_val, y_val}` in inference mode
 (no dropout), and the epoch event gets `"validation_loss"` and one
 `"validation_<metric>"` per training metric. The curves draw both, with a dashed rule on
@@ -44,10 +46,12 @@ give when a handler halts the loop.)
 Tycho.Kino.Confusion.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
 ```
 
+![The confusion matrix of a small CNN on MNIST](images/confusion.png)
+
 Every epoch, over `x_val`: rows are the true class, columns what the network said,
 with precision, recall and F1 per class. Click a cell to see its examples, the most
 confident errors first; when the inputs are images, as a gallery of pictures. Give it
 the validation set: on the training set it only tells how well the network memorized.
 
-Notebook: `overfitting.livemd` (a network memorizing noisy data, dropout and a smaller
+Notebook: [`overfitting.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/overfitting.livemd) (a network memorizing noisy data, dropout and a smaller
 network compared, early stopping).

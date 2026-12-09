@@ -335,7 +335,7 @@ while it is made; it may come later. The examples cross as their predictions onl
 experiments of `run.what_if` as their branches' metrics, and the loss spikes as their
 examples' shares (see above).
 
-`notebooks/python.livemd` trains a PyTorch network on California housing, twice, drawn
+[`python.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/python.livemd) trains a PyTorch network on California housing, twice, drawn
 by the progress widget and the comparison, recorded, and stopped from the widget; then
 asks whether a lower learning rate from epoch 6 helps, with three pairs of branches
 (unclear) and eight (it helped, by less than chance alone spreads them), and offers

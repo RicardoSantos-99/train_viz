@@ -8,6 +8,8 @@ The first question of every training. Four widgets answer it from different dist
 Tycho.Kino.Curves.new()
 ```
 
+![Accuracy and loss by step](images/curves.png)
+
 Every metric of the step events, by step: the loss and the training metrics. The loss
 is the mean of the last `every:` steps, not Axon's running average since the start of
 training, which lags far behind late in a run. With `validation:` in
@@ -19,6 +21,8 @@ epoch (see [Is it generalizing?](generalizing.md)).
 ```elixir
 Tycho.Kino.Progress.new()
 ```
+
+![The progress panel: epoch, speed, metrics, learning rate, and what happened during the training](images/progress.png)
 
 Epoch out of total, steps per second, elapsed time, the time left, the latest metrics,
 and **Pause** / **Stop** buttons. Stop ends the loop as halted and returns the current
@@ -41,6 +45,8 @@ for lr <- [0.001, 0.01, 0.1] do
 end
 ```
 
+![The loss of five runs, one color each, smoothed over the raw curve](images/compare.png)
+
 One color per run, smoothed like TensorBoard (`smoothing:`, raw curve faint behind),
 validation dashed when there is one, and a table with each run's last and best values.
 
@@ -49,6 +55,8 @@ validation dashed when there is one, and a table with each run's last and best v
 ```elixir
 Tycho.Kino.Graph.new(model, inputs: x, labels: y)
 ```
+
+![The neurons view of a 2-6-4-1 network on XOR, each unit painted with its activation over the input plane](images/graph.png)
 
 Two views of the same network, redrawn every epoch.
 
@@ -73,16 +81,20 @@ its numbers over the epochs and the histogram of its weights.
 Tycho.Kino.Graph.new(conv_model, view: :map)
 ```
 
+![The map view: one block per layer, colored by how much it moved in the last epoch](images/graph_map.png)
+
 ## The decision map
 
 ```elixir
 Tycho.Kino.Decision.new(model, x, y, classes: ["no", "yes"])
 ```
 
+![The decision map of a network that learned XOR, with the samples on top](images/decision.png)
+
 For two inputs (or two chosen with `axes:`, the others on sliders): the class the network
 picks at every point of the plane, stronger where it is sure, with the samples on top
 and the ones it gets wrong outlined. An epoch slider goes back in time. For a single
 perceptron, `Tycho.Kino.Boundary` draws just its line.
 
-Notebooks: `milestone1_perceptron.livemd`, `network_as_graph.livemd`,
-`game_agent.livemd`, `compare_runs.livemd`.
+Notebooks: [`milestone1_perceptron.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/milestone1_perceptron.livemd), [`network_as_graph.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/network_as_graph.livemd),
+[`game_agent.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/game_agent.livemd), [`compare_runs.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/compare_runs.livemd).

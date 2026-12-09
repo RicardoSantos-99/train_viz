@@ -35,6 +35,8 @@ A target with a few integer values (a rating from 1 to 5) looks like classes: pa
 Tycho.Kino.Regression.new(model, x_val, y_val, features: names, target: "price")
 ```
 
+![Predicted against actual prices, and the residuals](images/regression.png)
+
 Rendered before the training, it predicts `x_val` at the end of every epoch (from the
 weights in the epoch events of `Tycho.Axon.attach/2`), with a slider and ▶:
 
@@ -80,6 +82,6 @@ Tycho.Regression.stop(tracker)
 
 `Tycho.Regression.metrics/2` computes the metrics of any two lists.
 
-`notebooks/regression.livemd` (*EXLA*) goes through all of it on California housing
+[`regression.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/regression.livemd) (*EXLA*) goes through all of it on California housing
 prices: a capped target, a leak made on purpose, the errors' geography, and a second
 training on the log of the price without the capped districts.

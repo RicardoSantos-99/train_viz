@@ -4,6 +4,8 @@
 Tycho.Kino.Search.new()
 ```
 
+![Thirty trials in three dimensions, the best ones darker, and which hyperparameter mattered](images/search.png)
+
 ```elixir
 space = %{
   lr: {:log, 1.0e-4, 0.3},
@@ -46,5 +48,5 @@ slice per hyperparameter. The best trials are dark blue, the worst pale, pruned 
 the good region shows up as a cluster. Click a trial for its configuration and curve;
 under the chart, how much each hyperparameter seems to matter.
 
-Notebook: `hyperparameter_search.livemd` (30 trials on the spirals, half pruned, and the
+Notebook: [`hyperparameter_search.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/hyperparameter_search.livemd) (30 trials on the spirals, half pruned, and the
 best configuration against a default).

@@ -60,6 +60,7 @@ defmodule Tycho.MixProject do
       main: "getting_started",
       source_ref: "v#{@version}",
       extras: Enum.map(@guides, &"guides/#{&1}.md"),
+      assets: %{"guides/images" => "images"},
       groups_for_extras: [Guides: ~r{guides/}],
       groups_for_modules: [
         Core: [Tycho, Tycho.Axon, Tycho.Control, Tycho.Checkpoint, Tycho.Kino],

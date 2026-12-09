@@ -69,6 +69,8 @@ Tycho.Runs.annotate(run, artifact: {:checkpoint, "checkpoints/adam.nx"})
 Tycho.Kino.Runs.new("runs")
 ```
 
+![The table of recorded runs, with three picked and compared](images/runs.png)
+
 A table of the runs to sort and filter, with the hyperparameters that differ between
 them and their best metrics. Pick runs to overlay their curves and see where their
 configurations differ; click one for everything it carries, and edit its note and tags.
@@ -98,5 +100,5 @@ runs from `Tycho.Runs.list/2`, and `Tycho.Runs.events/1` (or
 On Axon 0.9, a run halted by `Axon.Loop.early_stop/3` only ends with a `:done` event
 when it is run with `Tycho.Axon.run/4`: use it, or `until: :stop`.
 
-Notebook: `compare_runs.livemd` (five configurations of the same XOR, recorded to a
+Notebook: [`compare_runs.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/compare_runs.livemd) (five configurations of the same XOR, recorded to a
 folder, listed in the runs table and replayed).

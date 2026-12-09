@@ -57,6 +57,8 @@ model
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
 ```
 
+![The decision map after thirty epochs: the class inside the circle, with the samples on top](images/first_run.png)
+
 The loss falls while the decision map closes into a circle: about 99% right after 30
 epochs, in a couple of seconds without EXLA.
 

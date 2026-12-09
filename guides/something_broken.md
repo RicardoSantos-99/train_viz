@@ -9,6 +9,8 @@ die. Two widgets look for the signs.
 Tycho.Kino.Health.new(model: model, inputs: x, halt_on: [:nan, :diverging])
 ```
 
+![The health panel: dead ReLUs, vanishing gradients and a loss that stopped improving, each with what to try](images/health.png)
+
 A list of problems as they appear, each with when it started, what was seen and what to
 try: NaN, divergence, spikes, a noisy loss, a plateau, overfitting, exploding or
 vanishing gradients, dead ReLUs, updates too big for the weights, layers that stopped
@@ -35,6 +37,8 @@ epoch: keep it to a few hundred rows. The rules themselves are in `Tycho.Health`
 Tycho.Kino.GradientFlow.new(model)
 ```
 
+![The gradient of ten sigmoid layers, fading by orders of magnitude toward the input](images/gradient_flow.png)
+
 One row per layer, the input side at the top, one column per epoch, colored by the
 size of the gradient on a log scale. It needs `gradients:` in the adapter. Vanishing
 gradients are rows that fade toward the input; exploding ones, rows that get
@@ -53,6 +57,8 @@ optimizers such as Adam rescale every step, so a layer can keep moving on a grad
 ```elixir
 Tycho.Kino.Histograms.new(model, inputs: x)
 ```
+
+![Weights, gradients and activations of each layer](images/histograms.png)
 
 Per layer, TensorBoard style: the histogram of the weights at the epoch shown against
 the first epoch, percentile bands over time, the update/weight ratio (how much the layer
@@ -86,6 +92,8 @@ The grouping is in `Tycho.Blocks`.
 ```elixir
 Tycho.Kino.Flight.new(run: "r", model: model, loss: :mean_squared_error)
 ```
+
+![A loss spike taken apart: one example of the batch carries 75% of the gradient of the step](images/flight.png)
 
 Health tells that the loss spiked; the flight recorder tells why. It measures the loss
 of every step, and when one is 4 times the median of the 50 before it (`factor:`,
@@ -125,7 +133,7 @@ Tycho.Kino.Diagnosis.new(run: "adam")
 and `Tycho.diagnose("runs/adam.tycho")` reads the same from a recording. See
 `guides/for_whom_does_it_fail.md`.
 
-Notebooks: `diagnostics.livemd` (a healthy training, a learning rate that is too high,
-and a broken run stopped automatically), `gradient_flow.livemd` (the same ten-layer
-network with sigmoids and with ReLUs) and `loss_spikes.livemd` (three prices typed with
+Notebooks: [`diagnostics.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/diagnostics.livemd) (a healthy training, a learning rate that is too high,
+and a broken run stopped automatically), [`gradient_flow.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/gradient_flow.livemd) (the same ten-layer
+network with sigmoids and with ReLUs) and [`loss_spikes.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/loss_spikes.livemd) (three prices typed with
 an extra zero, found by the spikes they cause).

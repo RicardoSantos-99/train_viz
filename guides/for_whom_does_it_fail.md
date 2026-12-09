@@ -13,6 +13,8 @@ Tycho.Kino.Slices.new(model, x_val, y_val,
 )
 ```
 
+![The error by group, by epoch, and the slices where the errors concentrate](images/slices.png)
+
 Rendered before the training, it predicts `x_val` at the end of every epoch (from the
 weights in the epoch events of `Tycho.Axon.attach/2`) and measures the error on each
 group: the share wrong for a classifier, the mean absolute error for a regression.
@@ -96,6 +98,8 @@ test.
 Tycho.Kino.Diagnosis.new(run: "income")
 ```
 
+![Every finding of a training in one list, most serious first](images/diagnosis.png)
+
 Every analysis that finds something says it in the same shape (an id, a level, a title,
 a detail, often a hint). `Tycho.Kino.Diagnosis` gathers them in one list, most serious
 first, each with where it comes from, as of which epoch, and which widget shows it:
@@ -110,4 +114,4 @@ The reported findings are events, so a recording keeps them, `Tycho.diagnose("ru
 reads the diagnosis back from the file, the HTML report opens with it, and the terminal
 (`Tycho.Terminal`) prints the new ones as they appear.
 
-`notebooks/slices.livemd` shows all of this on the 1994 US census.
+[`slices.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/slices.livemd) shows all of this on the 1994 US census.

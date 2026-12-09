@@ -3,6 +3,8 @@
 Live visualization of neural network training in Elixir, in Livebook, and outside it:
 in the terminal and in a report to open in any browser.
 
+![A network learning XOR, each neuron painted with what it responds to](guides/images/graph.png)
+
 Named after Tycho Brahe, who watched the sky so closely, and recorded it so well, that
 Kepler found its laws in his records. (Until December 2026 it was called TrainViz: its
 `.tvr` recordings still read.)
@@ -387,103 +389,103 @@ download MNIST through `scidata`); the others run on Nx's default backend.
 
 ### Start here
 
-* `notebooks/milestone1_perceptron.livemd`: a perceptron, curves and boundary.
-* `notebooks/network_as_graph.livemd`: XOR with the graph, heatmaps and the progress
+* [`milestone1_perceptron.livemd`](notebooks/milestone1_perceptron.livemd): a perceptron, curves and boundary.
+* [`network_as_graph.livemd`](notebooks/network_as_graph.livemd): XOR with the graph, heatmaps and the progress
   panel (pause and stop).
-* `notebooks/learning_rate.livemd`: finding a learning rate with the range test, then
+* [`learning_rate.livemd`](notebooks/learning_rate.livemd): finding a learning rate with the range test, then
   checking the suggestion against ten times less and ten times more.
-* `notebooks/overfitting.livemd`: a network memorizing noisy data: train × validation,
+* [`overfitting.livemd`](notebooks/overfitting.livemd): a network memorizing noisy data: train × validation,
   dropout and a small network compared, and early stopping.
-* `notebooks/diagnostics.livemd`: healthy training × a learning rate that is too high,
+* [`diagnostics.livemd`](notebooks/diagnostics.livemd): healthy training × a learning rate that is too high,
   with histograms and the health panel, and a broken run stopped automatically.
-* `notebooks/compare_runs.livemd`: the same XOR with five optimizer and learning rate
+* [`compare_runs.livemd`](notebooks/compare_runs.livemd): the same XOR with five optimizer and learning rate
   configurations, saved to disk and replayed.
 
 ### Data, speed and outputs
 
-* `notebooks/data_check.livemd` (*EXLA*): a table of loan applications with the usual accidents
+* [`data_check.livemd`](notebooks/data_check.livemd) (*EXLA*): a table of loan applications with the usual accidents
   (a typo, missing values, a batch appended twice, a leaky split): trained as it is, the
   loss is NaN; the check says what to fix, and the same network then learns. MNIST for
   comparison.
-* `notebooks/performance.livemd` (*EXLA*): a CNN on MNIST whose data augmentation, run in the
+* [`performance.livemd`](notebooks/performance.livemd) (*EXLA*): a CNN on MNIST whose data augmentation, run in the
   data stream without a compiler, leaves it waiting 97% of the time; the same compiled,
   over twenty times faster; a validation set too large for short epochs; batch sizes.
-* `notebooks/samples.livemd` (*EXLA*): a network learning to add two-digit numbers, its answers
+* [`samples.livemd`](notebooks/samples.livemd) (*EXLA*): a network learning to add two-digit numbers, its answers
   followed epoch by epoch (the units digit right long before the tens), and an
   autoencoder's reconstructions of MNIST digits sharpening.
 
 ### How it learns
 
-* `notebooks/hidden_layers.livemd`: three tangled spirals, and how each layer bends them
+* [`hidden_layers.livemd`](notebooks/hidden_layers.livemd): three tangled spirals, and how each layer bends them
   until a straight cut separates them.
-* `notebooks/loss_landscape.livemd`: SGD, momentum and Adam from the same starting
+* [`loss_landscape.livemd`](notebooks/loss_landscape.livemd): SGD, momentum and Adam from the same starting
   point, on the same loss landscape, in 2D and 3D.
-* `notebooks/optimizers.livemd`: SGD, momentum, Nesterov, RMSprop and Adam racing on
+* [`optimizers.livemd`](notebooks/optimizers.livemd): SGD, momentum, Nesterov, RMSprop and Adam racing on
   Rosenbrock's valley, Rastrigin's local minima, a saddle, Himmelblau's four minima and a
   narrow bowl.
-* `notebooks/hyperparameter_search.livemd`: 30 trials of learning rate, width and
+* [`hyperparameter_search.livemd`](notebooks/hyperparameter_search.livemd): 30 trials of learning rate, width and
   weight decay on the spirals, half of them stopped early; the good region in 3D, and the
   best configuration against a default.
-* `notebooks/seeds.livemd`: Adam against SGD over twenty seeds on the spirals: Adam
+* [`seeds.livemd`](notebooks/seeds.livemd): Adam against SGD over twenty seeds on the spirals: Adam
   wins 15 of them, within the seeds' noise; the learning rate decides more than the
   optimizer; and what sharing the seeds buys.
-* `notebooks/sharp_minima.livemd` (*EXLA*): the same MNIST network trained with a batch of 32
+* [`sharp_minima.livemd`](notebooks/sharp_minima.livemd) (*EXLA*): the same MNIST network trained with a batch of 32
   and a batch of 2000 from the same start; the large batch ends in a sharper minimum,
   with no consistent difference in test accuracy.
 
 ### What it gets wrong, and why
 
-* `notebooks/hard_examples.livemd`: spirals with 10% wrong labels; the widget finds
+* [`hard_examples.livemd`](notebooks/hard_examples.livemd): spirals with 10% wrong labels; the widget finds
   them without being told, and training again without them.
-* `notebooks/convolutions.livemd` (*EXLA*): a small CNN on MNIST (through `scidata`, with EXLA):
+* [`convolutions.livemd`](notebooks/convolutions.livemd) (*EXLA*): a small CNN on MNIST (through `scidata`, with EXLA):
   its filters and feature maps, the digits it confuses, the hard and the mislabeled
   ones, how its layers arrange the classes (PCA, t-SNE and UMAP), and which pixels
   pushed each prediction.
-* `notebooks/gradient_flow.livemd` (*EXLA*): the same ten-layer network with sigmoids, whose
+* [`gradient_flow.livemd`](notebooks/gradient_flow.livemd) (*EXLA*): the same ten-layer network with sigmoids, whose
   gradient fades by five orders of magnitude toward the input and never learns, and with
   ReLUs.
-* `notebooks/attention.livemd` (*EXLA*): a two-layer transformer written with Axon learning to
+* [`attention.livemd`](notebooks/attention.livemd) (*EXLA*): a two-layer transformer written with Axon learning to
   reverse a sequence of digits, and the anti-diagonal its attention draws.
-* `notebooks/slices.livemd` (*EXLA*): the 1994 US census (income above 50,000 dollars):
+* [`slices.livemd`](notebooks/slices.livemd) (*EXLA*): the 1994 US census (income above 50,000 dollars):
   the error by class, sex, marital status, the slices found, the cross of sex and
   income that the error by sex alone hides, and one diagnosis gathering the data check,
   the timing, calibration and slices, read back from the recording.
-* `notebooks/calibration.livemd` (*EXLA*): a network too large for its data, trained
+* [`calibration.livemd`](notebooks/calibration.livemd) (*EXLA*): a network too large for its data, trained
   too long: its accuracy holds while its confidence climbs, and temperature scaling,
   fitted on validation and judged on a test set, takes it back without changing an
   answer.
-* `notebooks/regression.livemd` (*EXLA*): California housing prices: a target capped at
+* [`regression.livemd`](notebooks/regression.livemd) (*EXLA*): California housing prices: a target capped at
   500,000 dollars, a leak made on purpose, the errors and their geography, and a second
   training on the log of the price.
-* `notebooks/forks.livemd` (*EXLA*): California housing again, trained with a learning
+* [`forks.livemd`](notebooks/forks.livemd) (*EXLA*): California housing again, trained with a learning
   rate too low; at epoch 4 it forks into three (ten and three times the rate, SGD with
   momentum), a rule keeps the best two five epochs later, the best checkpoint of all is
   loaded and trained on.
-* `notebooks/what_if.livemd`: three spirals with mislabeled points; at epoch 8, would a
+* [`what_if.livemd`](notebooks/what_if.livemd): three spirals with mislabeled points; at epoch 8, would a
   lower learning rate, a higher one, no dropout or more dropout have helped? Each
   against its placebo branches, with the examples each change moved, and what one
   branch against the training would have said instead. Then the same training with a
   breakpoint: it stops at the plateau and tests a lower learning rate from there.
-* `notebooks/loss_spikes.livemd`: house prices with three typed with an extra zero; the
+* [`loss_spikes.livemd`](notebooks/loss_spikes.livemd): house prices with three typed with an extra zero; the
   loss spikes at the same batches every epoch, the flight recorder names the example
   that carried each, and fixing the three rows more than halves the held-out error.
 
 ### Beyond Axon, across machines, from Python
 
-* `notebooks/remote.livemd`: a second node on the same computer plays the GPU box; the
+* [`remote.livemd`](notebooks/remote.livemd): a second node on the same computer plays the GPU box; the
   notebook follows its training (the regression widget predicting from the weights that
   cross), pauses and stops it, then reads another training from its recording as it is
   written.
-* `notebooks/python.livemd`: a PyTorch network on California housing, in Python cells,
+* [`python.livemd`](notebooks/python.livemd): a PyTorch network on California housing, in Python cells,
   drawn by the progress widget and the comparison: paused, its learning rate halved and
   stopped from the widget, then a second run with SGD, both recorded; and a what-if
   from Python, a lower learning rate against placebo branches, with three pairs and
   with eight from the same point; then three prices typed with an extra zero, which
   the flight recorder finds, along with an island district the standardization blows
   up.
-* `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
+* [`game_agent.livemd`](notebooks/game_agent.livemd): a game agent with named inputs and outputs, decision
   map, confusion matrix and a comparison of play styles.
-* `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients
+* [`neuroevolution.livemd`](notebooks/neuroevolution.livemd): a genetic algorithm solving XOR without gradients
   and evolving a runner that learns to jump over obstacles.
 
 ## Guides
