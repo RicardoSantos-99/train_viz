@@ -6,7 +6,7 @@ go, what kind of minimum they end in, and what the layers do to the data.
 ## The loss landscape
 
 ```elixir
-TrainViz.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
+Tycho.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
 ```
 
 Then train one or more runs, each with its own `run:`. A network has thousands of
@@ -23,13 +23,13 @@ networks: a narrow valley is a sharp minimum, a wide one a flat minimum.
 
 Each grid point is a forward pass over `:samples` rows (256 by default here), so the
 surface is computed in the background when a run ends. With EXLA it is much faster;
-lower `:resolution` or `:samples` for large models. `TrainViz.Landscape.compute/2`
+lower `:resolution` or `:samples` for large models. `Tycho.Landscape.compute/2`
 does the same without Kino.
 
 ## Sharp or flat minimum
 
 ```elixir
-TrainViz.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
+Tycho.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
 ```
 
 When each run ends, the widget pushes its final weights in random directions at growing
@@ -39,12 +39,12 @@ minimum; *reach* is how far the weights can move before the loss rises by 0.1. T
 view draws each direction as a spoke around the minimum: a narrow funnel or a wide
 bowl. The directions are filter-normalized and the same for every run, so runs of the
 same network compare, such as a large batch against a small one.
-`TrainViz.Sharpness.profile/2` does the same without Kino.
+`Tycho.Sharpness.profile/2` does the same without Kino.
 
 ## What each layer does with the data
 
 ```elixir
-TrainViz.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
+Tycho.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
 ```
 
 The activations of a sample of inputs at each layer, projected to 2D or 3D with PCA,
@@ -56,7 +56,7 @@ it need. Each frame is turned to match the previous one, so the points move inst
 flipping.
 
 PCA keeps the large distances and can flatten clusters into each other. With
-`projections: [:tsne, :umap]`, buttons switch to t-SNE or UMAP (`TrainViz.Manifold`),
+`projections: [:tsne, :umap]`, buttons switch to t-SNE or UMAP (`Tycho.Manifold`),
 which keep the neighborhoods instead: on MNIST's last hidden layer they show each digit
 as a group of its own where PCA mixes most of them. They take a second or two per layer
 and epoch and are computed apart from the training, each epoch starting from the

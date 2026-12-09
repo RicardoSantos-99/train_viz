@@ -1,0 +1,107 @@
+defmodule Tycho do
+  @moduledoc """
+  Core of the visualizer: training only *emits* events and whatever draws only *listens*.
+
+  Every event goes to `[:tycho, :event]` through `:telemetry`, with:
+
+    * measurements: a map of numbers (`%{loss: 0.3, accuracy: 0.9}`), possibly empty;
+    * metadata: `%{type: :start | :step | :epoch | :generation | :findings | :done, ...}`. Epoch events carry
+      `:params`, a nested map of tensors (layer => %{"kernel" => t, ...}), and their
+      measurements may include `"validation_<metric>"` for the held-out set;
+      generation events (see `Tycho.Genetic`) carry `:fitness` and `:diversity`;
+      findings events carry what an analysis found (see `Tycho.Diagnosis`).
+
+  This way the same visualizer works for a hand-written perceptron, an `Axon.Loop`
+  or a genetic algorithm: each of them just calls `emit/2`.
+  """
+
+  @event [:tycho, :event]
+
+  def event, do: @event
+
+  @doc "Emits a training event."
+  def emit(measurements, metadata) when is_map(measurements) and is_map(metadata) do
+    :telemetry.execute(@event, measurements, metadata)
+  end
+
+  @doc """
+  Everything the analyses of a recorded run found, most serious first: see
+  `Tycho.Diagnosis.run/2`.
+  """
+  defdelegate diagnose(run, opts \\ []), to: Tycho.Diagnosis, as: :run
+
+  @doc """
+  Registers `fun.(measurements, metadata)` as a listener. Reusing the same `id`
+  replaces the previous listener (handy when re-evaluating Livebook cells).
+
+  With `run: name`, it only receives events whose `:run` metadata is `name`, and the
+  listener is kept per run: listeners with the same `id` and different runs live side
+  by side. That is why two widgets of the same kind, one per run, need no `id:` of
+  their own, while re-evaluating a widget's cell still replaces it.
+  """
+  def listen(id, fun, opts \\ []) when is_function(fun, 2) do
+    filter = Keyword.get(opts, :run)
+    handler = if filter == nil, do: id, else: {id, {:run, to_string(filter)}}
+    :telemetry.detach(handler)
+    :ok = :telemetry.attach(handler, @event, &__MODULE__.__dispatch__/4, {fun, filter})
+  end
+
+  @doc "Removes the listeners registered with `id`, for every run."
+  def stop(id) do
+    for %{id: handler} <- :telemetry.list_handlers(@event),
+        handler == id or match?({^id, {:run, _}}, handler),
+        do: :telemetry.detach(handler)
+
+    :ok
+  end
+
+  @doc false
+  def __dispatch__(_event, measurements, metadata, {fun, nil}), do: fun.(measurements, metadata)
+
+  def __dispatch__(_event, measurements, metadata, {fun, filter}) do
+    if same_run?(Map.get(metadata, :run), filter), do: fun.(measurements, metadata), else: :ok
+  end
+
+  # `run: :good` and `run: "good"` name the same run.
+  defp same_run?(run, run), do: true
+  defp same_run?(nil, _filter), do: false
+  defp same_run?(run, filter), do: to_string(run) == to_string(filter)
+
+  @doc """
+  Whether `a` is better than `b` for the metric `name`: lower for losses and errors
+  (`loss`, `error`, `mse`, `mae`...), higher for everything else.
+
+      iex> Tycho.better?("validation_loss", 0.31, 0.35)
+      true
+      iex> Tycho.better?(:accuracy, 0.88, 0.91)
+      false
+  """
+  def better?(name, a, b) do
+    if lower_is_better?(name), do: a < b, else: a > b
+  end
+
+  @doc false
+  def lower_is_better?(name) do
+    name = to_string(name)
+    Enum.any?(["loss", "error", "mse", "mae", "rmse", "perplexity"], &String.contains?(name, &1))
+  end
+
+  @doc "Records events to a file. See `Tycho.Recorder.start/2`."
+  defdelegate record(path, opts \\ []), to: Tycho.Recorder, as: :start
+
+  @doc "Plays recorded events back. See `Tycho.Recorder.replay/2`."
+  defdelegate replay(paths, opts \\ []), to: Tycho.Recorder
+
+  @doc """
+  Converts scalar tensors into Elixir numbers; other values are kept.
+
+      iex> Tycho.to_numbers(%{"loss" => Nx.tensor(0.5), "epoch" => 3})
+      %{"epoch" => 3, "loss" => 0.5}
+  """
+  def to_numbers(map) do
+    Map.new(map, fn
+      {k, %Nx.Tensor{} = t} -> {k, Nx.to_number(t)}
+      {k, v} -> {k, v}
+    end)
+  end
+end

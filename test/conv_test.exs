@@ -1,7 +1,7 @@
-defmodule TrainViz.ConvTest do
+defmodule Tycho.ConvTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.{Conv, Image}
+  alias Tycho.{Conv, Image}
 
   defp model do
     Axon.input("x", shape: {nil, 8, 8, 1})
@@ -73,7 +73,7 @@ defmodule TrainViz.ConvTest do
   end
 end
 
-defmodule TrainViz.Kino.ConvTest do
+defmodule Tycho.Kino.ConvTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -93,7 +93,7 @@ defmodule TrainViz.Kino.ConvTest do
     y = Nx.iota({20}) |> Nx.remainder(3)
 
     widget =
-      TrainViz.Kino.Conv.new(model, x,
+      Tycho.Kino.Conv.new(model, x,
         y: y,
         examples: 4,
         classes: ~w(a b c),
@@ -107,8 +107,8 @@ defmodule TrainViz.Kino.ConvTest do
     assert [%{name: "relu_0", source: "conv_0", h: 4, channels: 2}] = data.maps
     assert data.snapshots == []
 
-    TrainViz.emit(%{}, %{type: :start, epoch: 0, params: state.data})
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
+    Tycho.emit(%{}, %{type: :start, epoch: 0, params: state.data})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
 
     assert_broadcast_event(widget, "snapshots", %{added: [start, first], kept: [0, 1]}, 2000)
     assert start.start and first.epoch == 0
@@ -121,7 +121,7 @@ defmodule TrainViz.Kino.ConvTest do
     data = connect(widget)
     assert length(data.snapshots) == 2
 
-    TrainViz.stop(:conv_widget_test)
+    Tycho.stop(:conv_widget_test)
   end
 
   test "image-shaped inputs give pictures in Examples, Confusion and Embeddings" do
@@ -133,32 +133,32 @@ defmodule TrainViz.Kino.ConvTest do
     {x, _} = Nx.Random.uniform(Nx.Random.key(4), shape: {9, 4, 4, 1})
     y = Nx.iota({9}) |> Nx.remainder(3)
 
-    examples = connect(TrainViz.Kino.Examples.new(model, x, y, id: :conv_examples_test))
+    examples = connect(Tycho.Kino.Examples.new(model, x, y, id: :conv_examples_test))
     assert examples.images.w == 4 and length(examples.images.data) == 9
 
-    confusion = connect(TrainViz.Kino.Confusion.new(model, x, y, id: :conv_confusion_test))
+    confusion = connect(Tycho.Kino.Confusion.new(model, x, y, id: :conv_confusion_test))
     assert length(confusion.opts.images.data) == 9
 
-    embeddings = connect(TrainViz.Kino.Embeddings.new(model, x, y, id: :conv_embeddings_test))
+    embeddings = connect(Tycho.Kino.Embeddings.new(model, x, y, id: :conv_embeddings_test))
     assert embeddings.images.h == 4
 
     # Flat rows: only when asked, with the layout.
     flat = Nx.reshape(x, {9, 16})
     dense = Axon.input("x", shape: {nil, 16}) |> Axon.dense(3, activation: :softmax)
-    assert connect(TrainViz.Kino.Examples.new(dense, flat, y, id: :conv_flat_test)).images == nil
+    assert connect(Tycho.Kino.Examples.new(dense, flat, y, id: :conv_flat_test)).images == nil
 
-    assert connect(TrainViz.Kino.Examples.new(dense, flat, y, image: {4, 4}, id: :conv_flat_test)).images.data ==
+    assert connect(Tycho.Kino.Examples.new(dense, flat, y, image: {4, 4}, id: :conv_flat_test)).images.data ==
              examples.images.data
 
     for id <- [:conv_examples_test, :conv_confusion_test, :conv_embeddings_test, :conv_flat_test],
-        do: TrainViz.stop(id)
+        do: Tycho.stop(id)
   end
 
   test "refuses a model with no convolution" do
     model = Axon.input("x", shape: {nil, 4}) |> Axon.dense(2)
 
     assert_raise ArgumentError, ~r/no convolution/, fn ->
-      TrainViz.Kino.Conv.new(model, Nx.iota({3, 4}, type: :f32), image: {2, 2})
+      Tycho.Kino.Conv.new(model, Nx.iota({3, 4}, type: :f32), image: {2, 2})
     end
   end
 end

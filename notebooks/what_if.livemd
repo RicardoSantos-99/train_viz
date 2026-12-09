@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -104,12 +104,12 @@ epoch 7 (the eighth), measured 4 epochs later, with 5 pairs of seeds: 40 branche
 epochs, beside the training itself.
 
 ```elixir
-fork = TrainViz.Fork.start(run: "spirals", build: build, data: train, attach: attach)
+fork = Tycho.Fork.start(run: "spirals", build: build, data: train, attach: attach)
 
 changes = [[learning_rate: 0.003], [learning_rate: 0.03], [dropout: 0.0], [dropout: 0.3]]
 
 for change <- changes do
-  TrainViz.WhatIf.ask(fork, change, at: 7, epochs: 4, seeds: 5).label
+  Tycho.WhatIf.ask(fork, change, at: 7, epochs: 4, seeds: 5).label
 end
 ```
 
@@ -118,7 +118,7 @@ epoch while the training runs; with `model:` and `examples:` it also shows the e
 each change moved.
 
 ```elixir
-TrainViz.Kino.WhatIf.new(fork,
+Tycho.Kino.WhatIf.new(fork,
   changes: changes,
   model: model,
   examples: {x_val, y_val},
@@ -132,12 +132,12 @@ The training itself: 30 epochs, about a minute with the branches.
 
 ```elixir
 build.(%{})
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   [run: "spirals", hyperparams: %{learning_rate: 0.01, dropout: 0.1}] ++ attach
 )
 |> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
 
-results = for id <- 1..4, do: TrainViz.WhatIf.await(fork, id, :infinity)
+results = for id <- 1..4, do: Tycho.WhatIf.await(fork, id, :infinity)
 for r <- results, do: IO.puts("#{r.label}: #{r.verdict}\n  #{r.text}\n")
 :ok
 ```
@@ -191,14 +191,14 @@ with the same count when the treatment and the placebo are swapped in some of th
 pairs: if the change did nothing, swapping them would change nothing.
 
 ```elixir
-ex = TrainViz.WhatIf.examples(fork, 3, model, x_val, y_val, classes: ["arm 1", "arm 2", "arm 3"])
+ex = Tycho.WhatIf.examples(fork, 3, model, x_val, y_val, classes: ["arm 1", "arm 2", "arm 3"])
 IO.puts(ex.text)
 ex.by_class
 ```
 
 Without dropout, two validation points became right, more than any of the 30 swaps of
 the pairs moves: few, but not chance. A learning rate of 0.03, which made the loss worse
-in every pair, changed no answer at all (`TrainViz.WhatIf.examples(fork, 2, ...)`): the
+in every pair, changed no answer at all (`Tycho.WhatIf.examples(fork, 2, ...)`): the
 network got less sure of the same answers.
 
 ## When a finding asks the question
@@ -209,18 +209,18 @@ moment. The diagnosis follows it, and a finding acts when it appears: at a **pla
 whether a lower learning rate would get it moving.
 
 ```elixir
-fork2 = TrainViz.Fork.start(run: "spirals again", build: build, data: train, attach: attach)
+fork2 = Tycho.Fork.start(run: "spirals again", build: build, data: train, attach: attach)
 
-TrainViz.Diagnosis.act(
+Tycho.Diagnosis.act(
   %{"plateau" => [:break, {:what_if, fork2, [learning_rate: 0.003], seeds: 5, epochs: 4}]},
   run: "spirals again"
 )
 
-TrainViz.Kino.Progress.new(run: "spirals again")
+Tycho.Kino.Progress.new(run: "spirals again")
 ```
 
 ```elixir
-TrainViz.Kino.WhatIf.new(fork2, changes: [[learning_rate: 0.003]], seeds: 5, epochs: 4)
+Tycho.Kino.WhatIf.new(fork2, changes: [[learning_rate: 0.003]], seeds: 5, epochs: 4)
 ```
 
 `:break` is a breakpoint. A finding seen at the end of an epoch acts before the next
@@ -232,7 +232,7 @@ training ends.
 
 ```elixir
 build.(%{})
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   [run: "spirals again", hyperparams: %{learning_rate: 0.01, dropout: 0.1}] ++ attach
 )
 |> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
@@ -257,11 +257,11 @@ changed the learning rate before resuming.
 * **The cost.** Each question is 2 × `seeds` branches for `epochs` epochs, side by side
   with the training.
 * **The verdicts are findings.** Each ended experiment is reported to the diagnosis
-  (`TrainViz.Kino.Diagnosis`, source *what if*), and each branch is a run of its own:
+  (`Tycho.Kino.Diagnosis`, source *what if*), and each branch is a run of its own:
   with `record:` in `attach`, a file whose `forked_from` says which experiment, role
   and seed it was.
 
 ```elixir
-TrainViz.Fork.close(fork)
-TrainViz.Fork.close(fork2)
+Tycho.Fork.close(fork)
+Tycho.Fork.close(fork2)
 ```

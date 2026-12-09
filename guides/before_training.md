@@ -6,7 +6,7 @@ loss to care about, test rows that are also in the training set. None of these r
 an error. Check before training:
 
 ```elixir
-TrainViz.Kino.Data.new(x, y, test: {x_test, y_test}, features: names, classes: classes)
+Tycho.Kino.Data.new(x, y, test: {x_test, y_test}, features: names, classes: classes)
 ```
 
 The widget lists what deserves attention first, most serious first, each with what to
@@ -40,7 +40,7 @@ do about it. The tabs below hold the details:
 | Constant features | no information | drop them |
 | Pixels not scaled | networks train better on inputs around 0–1 | divide by the maximum |
 
-`TrainViz.Data.check/3` returns the same report as a map, without Kino: useful in a
+`Tycho.Data.check/3` returns the same report as a map, without Kino: useful in a
 script, or in a test that should fail when the data goes bad.
 
 Statistics, histograms, outliers and mean images come from a sample of the rows

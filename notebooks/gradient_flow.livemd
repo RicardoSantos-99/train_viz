@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -23,7 +23,7 @@ the gradient by orders of magnitude before it reaches the first layers, which th
 barely change. This is the *vanishing gradient* problem, and it is why deep networks use
 ReLU, careful initializations and normalization layers.
 
-`TrainViz.Kino.GradientFlow` draws it: one row per layer, one column per epoch, the color
+`Tycho.Kino.GradientFlow` draws it: one row per layer, one column per epoch, the color
 the size of the gradient on a log scale. Here the same ten-layer network is trained
 twice on the same data, once with sigmoids and once with ReLUs.
 
@@ -76,9 +76,9 @@ The sigmoid network: its gradient flow, its health checks and its curves.
 
 ```elixir
 Kino.Layout.grid([
-  TrainViz.Kino.GradientFlow.new(sigmoid_model, run: :sigmoid, id: :flow_sigmoid),
-  TrainViz.Kino.Health.new(model: sigmoid_model, run: :sigmoid, id: :health_sigmoid),
-  TrainViz.Kino.curves(run: :sigmoid, id: :curves_sigmoid)
+  Tycho.Kino.GradientFlow.new(sigmoid_model, run: :sigmoid, id: :flow_sigmoid),
+  Tycho.Kino.Health.new(model: sigmoid_model, run: :sigmoid, id: :health_sigmoid),
+  Tycho.Kino.curves(run: :sigmoid, id: :curves_sigmoid)
 ])
 ```
 
@@ -86,8 +86,8 @@ The ReLU network:
 
 ```elixir
 Kino.Layout.grid([
-  TrainViz.Kino.GradientFlow.new(relu_model, run: :relu, id: :flow_relu),
-  TrainViz.Kino.curves(run: :relu, id: :curves_relu)
+  Tycho.Kino.GradientFlow.new(relu_model, run: :relu, id: :flow_relu),
+  Tycho.Kino.curves(run: :relu, id: :curves_relu)
 ])
 ```
 
@@ -99,7 +99,7 @@ train = fn model, run ->
   |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
     log: 0
   )
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     run: run,
     model: model,
     loss: :binary_cross_entropy,

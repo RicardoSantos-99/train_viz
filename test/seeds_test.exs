@@ -1,18 +1,18 @@
-defmodule TrainViz.SeedsTest do
+defmodule Tycho.SeedsTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Seeds
+  alias Tycho.Seeds
 
   # A training as epoch events: the configuration's level, plus what the seed adds
   # (the same for every configuration with that seed), plus noise of its own.
   defp train(level, seed, run, opts \\ []) do
     own = Keyword.get(opts, :own, 0.0)
-    TrainViz.emit(%{}, %{type: :start, run: run, epochs: 3})
+    Tycho.emit(%{}, %{type: :start, run: run, epochs: 3})
 
     for epoch <- 0..2 do
       loss = level / (epoch + 1) + seed / 100 + own * (:erlang.phash2(run, 10_000) / 10_000 - 0.5)
 
-      TrainViz.emit(%{"loss" => loss, "validation_loss" => loss + 0.01}, %{
+      Tycho.emit(%{"loss" => loss, "validation_loss" => loss + 0.01}, %{
         type: :epoch,
         run: run,
         epoch: epoch
@@ -25,14 +25,14 @@ defmodule TrainViz.SeedsTest do
   test "every configuration over every seed, paired: a clear winner" do
     me = self()
 
-    TrainViz.listen(:seeds_spy, fn _, meta ->
+    Tycho.listen(:seeds_spy, fn _, meta ->
       if meta[:seeds] == "t", do: send(me, {meta.type, meta[:run]})
     end)
 
     result =
       Seeds.run([sgd: 1.0, adam: 0.9], &train/3, seeds: 6, id: "t", max_concurrency: 3)
 
-    TrainViz.stop(:seeds_spy)
+    Tycho.stop(:seeds_spy)
 
     # Seed by seed, every configuration.
     assert Enum.map(Enum.take(result.runs, 4), &{&1.config, &1.seed}) ==
@@ -102,7 +102,7 @@ defmodule TrainViz.SeedsTest do
         [base: 1.0, new: 0.5],
         fn
           0.5, 2, _run -> raise "out of memory"
-          0.5, 3, run -> TrainViz.emit(%{"loss" => :nan}, %{type: :epoch, run: run, epoch: 0})
+          0.5, 3, run -> Tycho.emit(%{"loss" => :nan}, %{type: :epoch, run: run, epoch: 0})
           level, seed, _run -> level + seed / 100
         end,
         seeds: [1, 2, 3, 4, 5]
@@ -182,18 +182,18 @@ defmodule TrainViz.SeedsTest do
   test "from recorded runs", %{tmp_dir: dir} do
     for {opt, level} <- [{:sgd, 1.0}, {:adam, 0.8}], seed <- 1..4 do
       run = "#{opt} #{seed}"
-      path = Path.join(dir, "#{run}.tvr")
-      rec = TrainViz.record(path, run: run, hyperparams: [optimizer: opt, seed: seed])
+      path = Path.join(dir, "#{run}.tycho")
+      rec = Tycho.record(path, run: run, hyperparams: [optimizer: opt, seed: seed])
       ref = Process.monitor(rec)
       train(level, seed, run)
-      TrainViz.emit(%{}, %{type: :done, run: run, status: :completed, epoch: 2})
+      Tycho.emit(%{}, %{type: :done, run: run, status: :completed, epoch: 2})
       # The recorder stops at the run's end, after writing it.
       assert_receive {:DOWN, ^ref, _, _, _}, 2000
     end
 
     result =
       dir
-      |> TrainViz.Runs.list()
+      |> Tycho.Runs.list()
       |> Seeds.from_runs(group: :optimizer, seed: :seed, baseline: :sgd)
 
     assert Enum.map(result.groups, & &1.name) |> Enum.sort() == ["adam", "sgd"]
@@ -202,7 +202,7 @@ defmodule TrainViz.SeedsTest do
     assert Enum.all?(result.runs, &is_float(&1.seconds))
 
     assert_raise ArgumentError, ~r/has no :units to group it by/, fn ->
-      dir |> TrainViz.Runs.list() |> Seeds.from_runs(group: :units)
+      dir |> Tycho.Runs.list() |> Seeds.from_runs(group: :units)
     end
   end
 
@@ -229,7 +229,7 @@ defmodule TrainViz.SeedsTest do
   end
 end
 
-defmodule TrainViz.Kino.SeedsTest do
+defmodule Tycho.Kino.SeedsTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -238,7 +238,7 @@ defmodule TrainViz.Kino.SeedsTest do
 
   defp train(level, seed, run) do
     for epoch <- 0..2 do
-      TrainViz.emit(%{"loss" => level / (epoch + 1) + seed / 100}, %{
+      Tycho.emit(%{"loss" => level / (epoch + 1) + seed / 100}, %{
         type: :epoch,
         run: run,
         epoch: epoch
@@ -253,7 +253,7 @@ defmodule TrainViz.Kino.SeedsTest do
           {config, v} <- [{"a", a}, {"b", b}],
           do: %{config: config, seed: s, value: v}
 
-    summary = TrainViz.Seeds.summarize(runs, metric: "loss", mode: :min, configs: ["a", "b"])
+    summary = Tycho.Seeds.summarize(runs, metric: "loss", mode: :min, configs: ["a", "b"])
     [c] = summary.comparisons
     {lo, hi} = c.ci
     half = 4.3027 * :math.sqrt(7) / :math.sqrt(3)
@@ -262,17 +262,17 @@ defmodule TrainViz.Kino.SeedsTest do
     # All three pairs agree, yet 0 is inside: three pairs say little.
     assert c.wins == 3 and lo < 0 and c.better == nil
 
-    assert_in_delta TrainViz.Seeds.t_quantile(0.975, 4), 2.7764, 1.0e-4
-    assert_in_delta TrainViz.Seeds.t_quantile(0.025, 10), -2.2281, 1.0e-4
+    assert_in_delta Tycho.Seeds.t_quantile(0.975, 4), 2.7764, 1.0e-4
+    assert_in_delta Tycho.Seeds.t_quantile(0.025, 10), -2.2281, 1.0e-4
   end
 
   test "follows a comparison as it runs, or draws one done" do
-    widget = TrainViz.Kino.Seeds.new(id: :seeds_widget_test)
+    widget = Tycho.Kino.Seeds.new(id: :seeds_widget_test)
     data = connect(widget)
     assert data.runs == [] and data.configs == []
 
     result =
-      TrainViz.Seeds.run([adam: 0.9, sgd: 1.0], &train/3, seeds: 5, id: "w", baseline: :sgd)
+      Tycho.Seeds.run([adam: 0.9, sgd: 1.0], &train/3, seeds: 5, id: "w", baseline: :sgd)
 
     assert_broadcast_event(widget, "update", %{done: true, total: 10}, 2000)
     data = connect(widget)
@@ -283,10 +283,10 @@ defmodule TrainViz.Kino.SeedsTest do
     assert [%{name: "adam", ci: [_, _], curve: [_, _, _]}, %{name: "sgd"}] = data.groups
     assert [%{better: "adam", ci: [lo, _], gains: [_, _, _, _, _]}] = data.comparisons
     assert lo > 0
-    TrainViz.stop(:seeds_widget_test)
+    Tycho.stop(:seeds_widget_test)
 
     # A result, drawn as it is.
-    done = connect(TrainViz.Kino.Seeds.new(result))
+    done = connect(Tycho.Kino.Seeds.new(result))
     assert done.done and length(done.runs) == 10
     assert hd(done.comparisons).verdict == hd(result.comparisons).verdict
   end

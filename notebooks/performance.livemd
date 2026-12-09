@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -21,9 +21,9 @@ A training that takes an hour may need an hour of computation, or ten minutes of
 and fifty of waiting: for the next batch, for a validation pass, for copies nobody
 looks at. From the outside both look the same.
 
-`TrainViz.Axon.attach/2` times every step from Axon's own events and
-`TrainViz.Kino.Performance` shows where the time goes: the steps themselves (compute),
-the gaps between them (getting the next batch), TrainViz's own events, and the work
+`Tycho.Axon.attach/2` times every step from Axon's own events and
+`Tycho.Kino.Performance` shows where the time goes: the steps themselves (compute),
+the gaps between them (getting the next batch), Tycho's own events, and the work
 after each epoch. This notebook trains the same small convolutional network on MNIST
 several ways and lets the widget say what is slow each time.
 
@@ -59,11 +59,11 @@ end
 
 # One widget per run, shown before the run starts.
 train = fn name, data, opts ->
-  TrainViz.Kino.Performance.new(run: name, batch_size: opts[:batch_size]) |> Kino.render()
+  Tycho.Kino.Performance.new(run: name, batch_size: opts[:batch_size]) |> Kino.render()
 
   model
   |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3), log: 0)
-  |> TrainViz.Axon.attach([run: name, every: 10, model: model, loss: :categorical_cross_entropy] ++ Keyword.get(opts, :attach, []))
+  |> Tycho.Axon.attach([run: name, every: 10, model: model, loss: :categorical_cross_entropy] ++ Keyword.get(opts, :attach, []))
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: Keyword.get(opts, :epochs, 3))
 
   Kino.nothing()
@@ -173,7 +173,7 @@ usually means more epochs or a higher learning rate for the same result
 * **Amber (between steps)**: the data pipeline. Build the batches before training,
   move decoding and augmentation into a compiled `defn`. A slow handler of your own on
   `:iteration_completed` shows up here too.
-* **Purple (TrainViz)**: this library's step events; raise `every:`.
+* **Purple (Tycho)**: this library's step events; raise `every:`.
 * **After each epoch**: validation (a smaller set, or every few epochs), gradients (a
   smaller `gradients:` sample), copying the weights (`params: false` if no widget needs
   them).

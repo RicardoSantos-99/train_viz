@@ -1,26 +1,26 @@
-defmodule TrainViz.RecorderTest do
+defmodule Tycho.RecorderTest do
   use ExUnit.Case, async: false
-  alias TrainViz.Recorder
+  alias Tycho.Recorder
 
   @moduletag :tmp_dir
 
   setup do
     parent = self()
-    TrainViz.listen(:test_replay, fn m, meta -> send(parent, {:replayed, m, meta}) end)
-    on_exit(fn -> TrainViz.stop(:test_replay) end)
+    Tycho.listen(:test_replay, fn m, meta -> send(parent, {:replayed, m, meta}) end)
+    on_exit(fn -> Tycho.stop(:test_replay) end)
   end
 
   test "records events with parameters and replays them", %{tmp_dir: dir} do
-    path = Path.join(dir, "runs/a.tvr")
-    topology = TrainViz.Topology.new(2, [{1, :sigmoid}])
-    rec = TrainViz.record(path, run: "a", model: topology)
+    path = Path.join(dir, "runs/a.tycho")
+    topology = Tycho.Topology.new(2, [{1, :sigmoid}])
+    rec = Tycho.record(path, run: "a", model: topology)
 
     params = %{"dense_0" => %{"kernel" => Nx.tensor([[1.0], [2.0]]), "bias" => Nx.tensor([0.5])}}
-    TrainViz.emit(%{"loss" => 0.5}, %{type: :step, step: 1, run: "a"})
-    TrainViz.emit(%{"loss" => 9.9}, %{type: :step, step: 1, run: "other"})
-    TrainViz.emit(%{"loss" => 0.4}, %{type: :epoch, epoch: 0, run: "a", params: params})
+    Tycho.emit(%{"loss" => 0.5}, %{type: :step, step: 1, run: "a"})
+    Tycho.emit(%{"loss" => 9.9}, %{type: :step, step: 1, run: "other"})
+    Tycho.emit(%{"loss" => 0.4}, %{type: :epoch, epoch: 0, run: "a", params: params})
     ref = Process.monitor(rec)
-    TrainViz.emit(%{}, %{type: :done, run: "a"})
+    Tycho.emit(%{}, %{type: :done, run: "a"})
     assert_receive {:DOWN, ^ref, :process, ^rec, _}
 
     assert [%{run: "a", topology: ^topology, started_at: %DateTime{}}] = Recorder.info(path)
@@ -37,19 +37,19 @@ defmodule TrainViz.RecorderTest do
     # flush the live events
     for _ <- 1..4, do: assert_received({:replayed, _, _})
 
-    assert TrainViz.replay(path, as: "a (yesterday)") == 3
+    assert Tycho.replay(path, as: "a (yesterday)") == 3
     assert_received {:replayed, %{"loss" => 0.5}, %{run: "a (yesterday)", type: :step}}
     assert_received {:replayed, _, %{type: :epoch, params: _}}
   end
 
   test "appends recordings, filters by run, drops params and keeps the pace", %{tmp_dir: dir} do
-    path = Path.join(dir, "b.tvr")
+    path = Path.join(dir, "b.tycho")
 
     for run <- ["x", "y"] do
-      rec = TrainViz.record(path, params: false, until: :stop)
-      TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: run, params: %{}})
+      rec = Tycho.record(path, params: false, until: :stop)
+      Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: run, params: %{}})
       Process.sleep(60)
-      TrainViz.emit(%{"loss" => 0.5}, %{type: :epoch, epoch: 1, run: run, params: %{}})
+      Tycho.emit(%{"loss" => 0.5}, %{type: :epoch, epoch: 1, run: run, params: %{}})
       Recorder.stop(rec)
     end
 
@@ -58,19 +58,19 @@ defmodule TrainViz.RecorderTest do
     refute Enum.any?(Recorder.read(path), &Map.has_key?(&1.metadata, :params))
 
     flush()
-    {time, 2} = :timer.tc(fn -> TrainViz.replay(path, only: "y", speed: 1) end)
+    {time, 2} = :timer.tc(fn -> Tycho.replay(path, only: "y", speed: 1) end)
     assert time >= 50_000
     assert_received {:replayed, _, %{run: "y", epoch: 0}}
     refute_received {:replayed, _, %{run: "x"}}
 
     {time, 2} =
-      :timer.tc(fn -> TrainViz.replay([Path.join(dir, "*.tvr")], only: "x", speed: 10) end)
+      :timer.tc(fn -> Tycho.replay([Path.join(dir, "*.tycho")], only: "x", speed: 10) end)
 
     assert time < 50_000
   end
 
   test "a missing file raises", %{tmp_dir: dir} do
-    assert_raise File.Error, fn -> TrainViz.replay(Path.join(dir, "nope.tvr")) end
+    assert_raise File.Error, fn -> Tycho.replay(Path.join(dir, "nope.tycho")) end
   end
 
   test "the Axon adapter emits :start and :done" do
@@ -81,7 +81,7 @@ defmodule TrainViz.RecorderTest do
     result =
       model
       |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
-      |> TrainViz.Axon.attach(every: 1, run: "life")
+      |> Tycho.Axon.attach(every: 1, run: "life")
       |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
 
     # Axon 0.8 returns the model state, 0.9 the loop state.
@@ -92,32 +92,32 @@ defmodule TrainViz.RecorderTest do
     refute_received {:replayed, _, %{type: :done}}
   end
 
-  test "TrainViz.Axon.run/4 sends :done when another handler halts the loop" do
+  test "Tycho.Axon.run/4 sends :done when another handler halts the loop" do
     x = Nx.tensor([[0.1, 0.2], [0.5, -0.3]])
     y = Nx.tensor([[1.0], [0.0]])
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
-    |> TrainViz.Axon.attach(every: 1, run: "early")
+    |> Tycho.Axon.attach(every: 1, run: "early")
     |> Axon.Loop.handle_event(:epoch_completed, &{:halt_loop, &1})
-    |> TrainViz.Axon.run([{x, y}], Axon.ModelState.empty(), epochs: 5)
+    |> Tycho.Axon.run([{x, y}], Axon.ModelState.empty(), epochs: 5)
 
     assert_received {:replayed, _, %{type: :epoch, run: "early", epoch: 0}}
     assert_received {:replayed, _, %{type: :done, status: :halted, run: "early"}}
     refute_received {:replayed, _, %{type: :done}}
   end
 
-  test "a stop from TrainViz.Control ends with :done, halted" do
+  test "a stop from Tycho.Control ends with :done, halted" do
     x = Nx.tensor([[0.1, 0.2], [0.5, -0.3]])
     y = Nx.tensor([[1.0], [0.0]])
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
-    |> TrainViz.Axon.attach(every: 1, run: "stopped")
+    |> Tycho.Axon.attach(every: 1, run: "stopped")
     |> Axon.Loop.handle_event(:epoch_completed, fn state ->
-      TrainViz.Control.request("stopped", :stop)
+      Tycho.Control.request("stopped", :stop)
       {:continue, state}
     end)
     |> Axon.Loop.run(List.duplicate({x, y}, 3), Axon.ModelState.empty(), epochs: 5)

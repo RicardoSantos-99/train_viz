@@ -1,6 +1,6 @@
-defmodule TrainViz.ArchitectureTest do
+defmodule Tycho.ArchitectureTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Architecture
+  alias Tycho.Architecture
 
   test "folds activations and dropout into the layer before them" do
     model =
@@ -110,7 +110,7 @@ defmodule TrainViz.ArchitectureTest do
   end
 end
 
-defmodule TrainViz.TopologyImageTest do
+defmodule Tycho.TopologyImageTest do
   use ExUnit.Case, async: true
 
   test "an image input flattened into dense layers is a chain that keeps the image's shape" do
@@ -120,18 +120,18 @@ defmodule TrainViz.TopologyImageTest do
       |> Axon.dense(32, activation: :relu)
       |> Axon.dense(10, activation: :softmax)
 
-    t = TrainViz.Topology.from(model)
+    t = Tycho.Topology.from(model)
     assert t.input == %{name: "pixels", units: 784, image: [28, 28, 1]}
     assert Enum.map(t.layers, & &1.units) == [32, 10]
 
     color = Axon.input("x", shape: {nil, 8, 8, 3}) |> Axon.flatten() |> Axon.dense(2)
-    assert TrainViz.Topology.from(color).input.image == [8, 8, 3]
+    assert Tycho.Topology.from(color).input.image == [8, 8, 3]
   end
 
   test "forward flattens images" do
-    t = TrainViz.Topology.new(4, [{1, :linear}])
+    t = Tycho.Topology.new(4, [{1, :linear}])
     params = %{"dense_0" => %{"kernel" => Nx.broadcast(1.0, {4, 1}), "bias" => Nx.tensor([0.0])}}
-    [out] = TrainViz.Topology.forward(t, params, Nx.iota({2, 2, 2}, type: :f32))
+    [out] = Tycho.Topology.forward(t, params, Nx.iota({2, 2, 2}, type: :f32))
     assert Nx.to_flat_list(out) == [6.0, 22.0]
   end
 end

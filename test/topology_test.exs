@@ -1,6 +1,6 @@
-defmodule TrainViz.TopologyTest do
+defmodule Tycho.TopologyTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Topology
+  alias Tycho.Topology
 
   test "reads dense layers, units and activations, skipping dropout" do
     model =

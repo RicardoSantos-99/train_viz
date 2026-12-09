@@ -1,8 +1,8 @@
-defmodule TrainViz.SearchTest do
+defmodule Tycho.SearchTest do
   # Not async: searches listen to the global telemetry event.
   use ExUnit.Case, async: false
 
-  alias TrainViz.Search
+  alias Tycho.Search
 
   @space %{
     lr: {:log, 1.0e-4, 1.0e-1},
@@ -92,7 +92,7 @@ defmodule TrainViz.SearchTest do
         %{start: {:float, 1.0, 2.0}},
         fn config, run ->
           for epoch <- 0..3 do
-            TrainViz.emit(
+            Tycho.emit(
               %{"loss" => 9.0, "validation_loss" => config.start - epoch * 0.1},
               %{type: :epoch, run: run, epoch: epoch}
             )
@@ -115,7 +115,7 @@ defmodule TrainViz.SearchTest do
       Search.run(
         %{a: {:float, 0.0, 1.0}},
         fn config, run ->
-          TrainViz.emit(%{"accuracy" => config.a}, %{type: :epoch, run: run, epoch: 0})
+          Tycho.emit(%{"accuracy" => config.a}, %{type: :epoch, run: run, epoch: 0})
         end,
         trials: 5,
         metric: "accuracy"
@@ -142,17 +142,17 @@ defmodule TrainViz.SearchTest do
 
   test "run: the median rule stops the trials that are worse than the others" do
     # Each trial reports a loss that stays at its level, and checks for a stop request
-    # each epoch, as TrainViz.Axon does.
+    # each epoch, as Tycho.Axon does.
     result =
       Search.run(
         %{level: {:float, 0.0, 1.0}},
         fn config, run ->
-          TrainViz.Control.reset(run)
-          TrainViz.emit(%{}, %{type: :start, run: run, epochs: 20})
+          Tycho.Control.reset(run)
+          Tycho.emit(%{}, %{type: :start, run: run, epochs: 20})
 
           Enum.reduce_while(0..19, nil, fn epoch, _ ->
-            TrainViz.emit(%{"loss" => config.level}, %{type: :epoch, run: run, epoch: epoch})
-            if TrainViz.Control.status(run) == :stop, do: {:halt, nil}, else: {:cont, nil}
+            Tycho.emit(%{"loss" => config.level}, %{type: :epoch, run: run, epoch: epoch})
+            if Tycho.Control.status(run) == :stop, do: {:halt, nil}, else: {:cont, nil}
           end)
         end,
         trials: 10,
@@ -193,7 +193,7 @@ defmodule TrainViz.SearchTest do
   end
 end
 
-defmodule TrainViz.Kino.SearchTest do
+defmodule Tycho.Kino.SearchTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -201,17 +201,17 @@ defmodule TrainViz.Kino.SearchTest do
   setup :configure_livebook_bridge
 
   test "follows a search: the space, the trials as they run, the best" do
-    widget = TrainViz.Kino.Search.new(id: :search_widget_test)
+    widget = Tycho.Kino.Search.new(id: :search_widget_test)
     data = connect(widget)
     assert data.trials == [] and data.total == 0
 
     task =
       Task.async(fn ->
-        TrainViz.Search.run(
+        Tycho.Search.run(
           %{lr: {:log, 1.0e-3, 1.0}, act: [:relu, :tanh]},
           fn config, run ->
             for epoch <- 0..2 do
-              TrainViz.emit(%{"loss" => config.lr * (3 - epoch)}, %{
+              Tycho.emit(%{"loss" => config.lr * (3 - epoch)}, %{
                 type: :epoch,
                 run: run,
                 epoch: epoch
@@ -240,6 +240,6 @@ defmodule TrainViz.Kino.SearchTest do
     assert trial.config["act"] in ["relu", "tanh"]
     assert map_size(data.importance) == 2
 
-    TrainViz.stop(:search_widget_test)
+    Tycho.stop(:search_widget_test)
   end
 end

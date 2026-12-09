@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -49,12 +49,12 @@ needs many steps to be learned, so in 100 steps only the large rates seem to do
 anything.
 
 ```elixir
-TrainViz.Kino.lr_finder(run: "adam")
+Tycho.Kino.lr_finder(run: "adam")
 ```
 
 ```elixir
 result =
-  TrainViz.LRFinder.run(model, data,
+  Tycho.LRFinder.run(model, data,
     loss: :binary_cross_entropy,
     optimizer: :adam,
     min: 1.0e-6,
@@ -75,7 +75,7 @@ Now we train for real with the suggested rate, ten times less and ten times more
 the same chart. The suggestion should be among the fastest without being unstable.
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
 ```
 
 ```elixir
@@ -85,7 +85,7 @@ for {name, rate} <- [{"suggested ÷ 10", lr / 10}, {"suggested", lr}, {"suggeste
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: rate), log: 0)
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(every: 8, run: name, params: false, hyperparams: [lr: Float.round(rate, 5)])
+  |> Tycho.Axon.attach(every: 8, run: name, params: false, hyperparams: [lr: Float.round(rate, 5)])
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 12)
 
   :ok
@@ -103,11 +103,11 @@ reasonable.
 learning-rate schedule, to set other options:
 
 ```elixir
-TrainViz.Kino.lr_finder(id: :sgd_finder, run: "sgd")
+Tycho.Kino.lr_finder(id: :sgd_finder, run: "sgd")
 ```
 
 ```elixir
-TrainViz.LRFinder.run(model, data,
+Tycho.LRFinder.run(model, data,
   loss: :binary_cross_entropy,
   optimizer: &Polaris.Optimizers.sgd(learning_rate: &1, momentum: 0.9),
   min: 1.0e-5,

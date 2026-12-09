@@ -1,6 +1,6 @@
-defmodule TrainViz.ManifoldTest do
+defmodule Tycho.ManifoldTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Manifold
+  alias Tycho.Manifold
 
   # Six clusters in 20 dimensions whose centers are close on the largest directions.
   defp clusters do

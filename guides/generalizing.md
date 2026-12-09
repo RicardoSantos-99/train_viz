@@ -6,14 +6,14 @@ examples it does not train on.
 ## Validation
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 ```elixir
 model
 |> Axon.Loop.trainer(:binary_cross_entropy, :adam, log: 0)
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach(model: model, loss: :binary_cross_entropy, validation: {x_val, y_val})
+|> Tycho.Axon.attach(model: model, loss: :binary_cross_entropy, validation: {x_val, y_val})
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 200)
 ```
 
@@ -30,18 +30,18 @@ The validation metrics also go into the loop state, as `Axon.Loop.validate/4` do
 Axon's own handlers attached **after** the adapter can use them:
 
 ```elixir
-|> TrainViz.Axon.attach(model: model, loss: :binary_cross_entropy, validation: {x_val, y_val})
+|> Tycho.Axon.attach(model: model, loss: :binary_cross_entropy, validation: {x_val, y_val})
 |> Axon.Loop.early_stop("validation_loss", patience: 15)
-|> TrainViz.Axon.run(data, Axon.ModelState.empty(), epochs: 500)
+|> Tycho.Axon.run(data, Axon.ModelState.empty(), epochs: 500)
 ```
 
-(`TrainViz.Axon.run/4` is `Axon.Loop.run/4` plus the `:done` event Axon 0.9 does not
+(`Tycho.Axon.run/4` is `Axon.Loop.run/4` plus the `:done` event Axon 0.9 does not
 give when a handler halts the loop.)
 
 ## The confusion matrix
 
 ```elixir
-TrainViz.Kino.Confusion.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
+Tycho.Kino.Confusion.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
 ```
 
 Every epoch, over `x_val`: rows are the true class, columns what the network said,

@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -23,8 +23,8 @@ generation:
 This works even when the error cannot be differentiated, as in a game where the score is
 "how many obstacles the runner jumped over". That is the second part of this notebook.
 
-The algorithm is all yours. TrainViz only listens: every generation you call
-`TrainViz.Genetic.generation/3` with the fitness values, and the widgets update.
+The algorithm is all yours. Tycho only listens: every generation you call
+`Tycho.Genetic.generation/3` with the fitness values, and the widgets update.
 
 ## The genetic algorithm
 
@@ -66,8 +66,8 @@ end
 ## Part 1: XOR without gradients
 
 The same XOR as in the other notebooks, now solved by evolution. The network is a plain
-Axon model: it only tells the shape of the network. `TrainViz.Genetic.size/1` counts how
-many genes it needs and `TrainViz.Genetic.predict/3` runs the whole population at once.
+Axon model: it only tells the shape of the network. `Tycho.Genetic.size/1` counts how
+many genes it needs and `Tycho.Genetic.predict/3` runs the whole population at once.
 
 ```elixir
 {x, _} = Nx.Random.uniform(Nx.Random.key(1), -1.0, 1.0, shape: {300, 2})
@@ -78,16 +78,16 @@ xor_model =
   |> Axon.dense(4, activation: :tanh)
   |> Axon.dense(1, activation: :sigmoid)
 
-xor_genes = TrainViz.Genetic.size(xor_model)
+xor_genes = Tycho.Genetic.size(xor_model)
 
 # Fitness = 1 − mean squared error: 1 is perfect.
 xor_fitness = fn population ->
-  out = TrainViz.Genetic.predict(population, xor_model, x)
+  out = Tycho.Genetic.predict(population, xor_model, x)
   Nx.subtract(1, Nx.mean(Nx.pow(Nx.subtract(out, y), 2), axes: [1, 2]))
 end
 
 accuracy = fn genome ->
-  TrainViz.Genetic.predict(Nx.new_axis(genome, 0), xor_model, x)
+  Tycho.Genetic.predict(Nx.new_axis(genome, 0), xor_model, x)
   |> Nx.reshape({:auto, 1})
   |> Nx.greater(0.5)
   |> Nx.equal(y)
@@ -112,8 +112,8 @@ The decision map next to it shows the best individual of each generation.
 
 ```elixir
 Kino.Layout.grid([
-  TrainViz.Kino.Generations.new(run: "xor", id: :xor_generations, title: "XOR by evolution"),
-  TrainViz.Kino.Decision.new(xor_model, x, y, run: "xor", id: :xor_decision)
+  Tycho.Kino.Generations.new(run: "xor", id: :xor_generations, title: "XOR by evolution"),
+  Tycho.Kino.Decision.new(xor_model, x, y, run: "xor", id: :xor_decision)
 ])
 ```
 
@@ -126,7 +126,7 @@ xor_opts = %{population: 80, elite: 2, tournament: 3, mutation: 0.15, sigma: 0.5
     fitness = xor_fitness.(population)
     best = population[Nx.to_number(Nx.argmax(fitness))]
 
-    TrainViz.Genetic.generation(g, fitness,
+    Tycho.Genetic.generation(g, fitness,
       population: population,
       topology: xor_model,
       metrics: %{"best accuracy" => accuracy.(best)},
@@ -207,7 +207,7 @@ defmodule Runner do
 
       # One pass through the network decides for every runner at once.
       jump =
-        TrainViz.Genetic.predict(population, model, Nx.tensor([sight(next, v)]))
+        Tycho.Genetic.predict(population, model, Nx.tensor([sight(next, v)]))
         |> Nx.to_flat_list()
 
       in_front =
@@ -257,7 +257,7 @@ runner_model =
   |> Axon.dense(5, activation: :tanh)
   |> Axon.dense(1, activation: :sigmoid)
 
-"#{TrainViz.Genetic.size(runner_model)} genes per runner"
+"#{Tycho.Genetic.size(runner_model)} genes per runner"
 ```
 
 The graph shows the best runner of each generation, with a heatmap on every neuron:
@@ -267,8 +267,8 @@ that changes with speed.
 
 ```elixir
 Kino.Layout.grid([
-  TrainViz.Kino.Generations.new(run: "runner", id: :runner_generations, title: "Runner"),
-  TrainViz.Kino.Graph.new(runner_model,
+  Tycho.Kino.Generations.new(run: "runner", id: :runner_generations, title: "Runner"),
+  Tycho.Kino.Graph.new(runner_model,
     run: "runner",
     id: :runner_graph,
     inputs: ["distance", "speed", "height"],
@@ -291,7 +291,7 @@ runner_opts = %{population: 50, elite: 2, tournament: 3, mutation: 0.1, sigma: 0
 
 {population, key} =
   Nx.Random.normal(Nx.Random.key(5), 0.0, 1.0,
-    shape: {runner_opts.population, TrainViz.Genetic.size(runner_model)}
+    shape: {runner_opts.population, Tycho.Genetic.size(runner_model)}
   )
 
 {runner_population, _key} =
@@ -299,7 +299,7 @@ runner_opts = %{population: 50, elite: 2, tournament: 3, mutation: 0.1, sigma: 0
     %{fitness: fitness, obstacles: obs} = Runner.evaluate(population, runner_model, training_worlds)
     i = Enum.find_index(fitness, &(&1 == Enum.max(fitness)))
 
-    TrainViz.Genetic.generation(g, fitness,
+    Tycho.Genetic.generation(g, fitness,
       population: population,
       topology: runner_model,
       metrics: %{"best's obstacles" => Enum.at(obs, i)},
@@ -345,7 +345,7 @@ for speed <- [0.0, 0.25, 0.5, 0.75, 1.0] do
   inputs = Nx.tensor(Enum.map(distances, &[&1, speed, 0.5]))
 
   jumps =
-    TrainViz.Genetic.predict(Nx.new_axis(champion, 0), runner_model, inputs)
+    Tycho.Genetic.predict(Nx.new_axis(champion, 0), runner_model, inputs)
     |> Nx.to_flat_list()
     |> Enum.zip(distances)
     |> Enum.filter(fn {out, _} -> out > 0.5 end)

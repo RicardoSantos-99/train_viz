@@ -1,9 +1,9 @@
-defmodule TrainViz.SamplesTest do
+defmodule Tycho.SamplesTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
 
-  alias TrainViz.Kino.Samples
+  alias Tycho.Kino.Samples
 
   setup :configure_livebook_bridge
 
@@ -43,7 +43,7 @@ defmodule TrainViz.SamplesTest do
     assert %{entries: [], busy: false} = connect(widget)
 
     params = %{"dense" => %{"kernel" => Nx.tensor([[1.0]])}}
-    TrainViz.emit(%{}, %{type: :start, epoch: 0, params: params})
+    Tycho.emit(%{}, %{type: :start, epoch: 0, params: params})
     assert_receive {:called, %Axon.ModelState{data: ^params}, nil}, 2000
 
     assert_broadcast_event(
@@ -53,7 +53,7 @@ defmodule TrainViz.SamplesTest do
       2000
     )
 
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: params})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: params})
     assert_broadcast_event(widget, "entry", %{entry: %{epoch: 0, items: ["epoch 0"]}}, 2000)
     assert %{entries: [_, _]} = connect(widget)
   end
@@ -63,8 +63,8 @@ defmodule TrainViz.SamplesTest do
     connect(widget)
 
     params = %{"d" => %{"k" => Nx.tensor(1.0)}}
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: params})
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 1, params: params})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: params})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 1, params: params})
 
     assert_broadcast_event(
       widget,
@@ -91,7 +91,7 @@ defmodule TrainViz.SamplesTest do
 
     connect(widget)
     params = %{"d" => %{"k" => Nx.tensor(1.0)}}
-    for e <- 0..3, do: TrainViz.emit(%{}, %{type: :epoch, epoch: e, params: params})
+    for e <- 0..3, do: Tycho.emit(%{}, %{type: :epoch, epoch: e, params: params})
 
     assert_receive {:ran, 0}, 2000
     assert_receive {:ran, 3}, 2000
@@ -111,8 +111,8 @@ defmodule TrainViz.SamplesTest do
 
     connect(widget)
     params = %{"d" => %{"k" => Nx.tensor(1.0)}}
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: params})
-    TrainViz.emit(%{}, %{type: :start, epoch: 0, params: params})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: params})
+    Tycho.emit(%{}, %{type: :start, epoch: 0, params: params})
 
     assert_broadcast_event(widget, "entry", %{entry: %{epoch: nil}}, 2000)
     ref = widget.ref

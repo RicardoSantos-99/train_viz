@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -22,7 +22,7 @@ value that turns the loss into NaN, a feature in dollars next to one in fraction
 class too rare to matter to the loss, a test set that shares rows with the training
 set and makes the score look better than it is. None of these show up as an error.
 
-`TrainViz.Kino.Data` looks before training. This notebook builds a small table of loan
+`Tycho.Kino.Data` looks before training. This notebook builds a small table of loan
 applications with the usual accidents in it, trains on it as it is, then lets the check
 say what to fix. At the end, a real dataset (MNIST) for comparison.
 
@@ -138,7 +138,7 @@ raised an error.
 ## The check
 
 ```elixir
-TrainViz.Kino.Data.new(x_train, y_train,
+Tycho.Kino.Data.new(x_train, y_train,
   test: {x_test, y_test},
   features: features,
   classes: classes
@@ -241,7 +241,7 @@ features = ~w(age log_income debt_ratio years_employed credit_lines)
 The check again:
 
 ```elixir
-TrainViz.Kino.Data.new(x_train, y_train,
+Tycho.Kino.Data.new(x_train, y_train,
   test: {x_test, y_test},
   features: features,
   classes: classes
@@ -272,7 +272,7 @@ mnist_y = labels |> Nx.from_binary(:u8)
 mnist_test_x = test_images |> Nx.from_binary(:u8) |> Nx.reshape(test_shape)
 mnist_test_y = test_labels |> Nx.from_binary(:u8)
 
-TrainViz.Kino.Data.new(mnist_x, mnist_y,
+Tycho.Kino.Data.new(mnist_x, mnist_y,
   test: {mnist_test_x, mnist_test_y},
   classes: Enum.map(0..9, &to_string/1)
 )
@@ -292,12 +292,12 @@ model will find hard
 
 ## Using it
 
-`TrainViz.Kino.Data.new(x, y, test: {x_test, y_test}, features: names, classes: names)`
-is the widget; `TrainViz.Data.check/3` takes the same arguments and returns the report
+`Tycho.Kino.Data.new(x, y, test: {x_test, y_test}, features: names, classes: names)`
+is the widget; `Tycho.Data.check/3` takes the same arguments and returns the report
 as a map, for a script or a test that should fail on bad data:
 
 ```elixir
-report = TrainViz.Data.check(mnist_x, mnist_y, test: {mnist_test_x, mnist_test_y})
+report = Tycho.Data.check(mnist_x, mnist_y, test: {mnist_test_x, mnist_test_y})
 Enum.map(report.findings, &{&1.level, &1.title})
 ```
 

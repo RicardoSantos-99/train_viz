@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -50,7 +50,7 @@ data = Stream.zip(Nx.to_batched(x_train, 32), Nx.to_batched(y_train, 32))
 ## One training, as a function of the configuration
 
 The search calls this function once per trial, with a configuration and a run name.
-`TrainViz.Axon.attach/2` with that run name is how the search follows the trial: it reads
+`Tycho.Axon.attach/2` with that run name is how the search follows the trial: it reads
 the validation loss of every epoch, and it can stop the trial early.
 
 ```elixir
@@ -66,7 +66,7 @@ train = fn config, run, epochs ->
   model
   |> Axon.Loop.trainer(:categorical_cross_entropy, optimizer, log: 0)
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     run: run,
     hyperparams: config,
     params: false,
@@ -102,7 +102,7 @@ Render it before the search starts. Each trial appears as a hollow point when it
 and fills in when it ends, colored by its rank: dark blue for the best, pale for the worst.
 
 ```elixir
-TrainViz.Kino.Search.new()
+Tycho.Kino.Search.new()
 ```
 
 ## The search
@@ -119,7 +119,7 @@ TrainViz.Kino.Search.new()
 
 ```elixir
 result =
-  TrainViz.Search.run(space, fn config, run -> train.(config, run, 30) end,
+  Tycho.Search.run(space, fn config, run -> train.(config, run, 30) end,
     trials: 30,
     sampler: :latin,
     max_concurrency: 4,
@@ -131,7 +131,7 @@ result.best.config
 ```
 
 ```elixir
-result |> TrainViz.Search.rows() |> Kino.DataTable.new(name: "Trials")
+result |> Tycho.Search.rows() |> Kino.DataTable.new(name: "Trials")
 ```
 
 ## What to look for
@@ -172,7 +172,7 @@ The search ran 30 epochs per trial. Here the best configuration trains longer, n
 typical default (Adam's learning rate of 0.001, 16 units, little decay).
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
 ```
 
 ```elixir

@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -35,17 +35,17 @@ data =
 These cells only *listen*. Run them before training and keep them on screen.
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 ```elixir
-TrainViz.Kino.boundary(x, y)
+Tycho.Kino.boundary(x, y)
 ```
 
 ## Training
 
 A perceptron: one dense layer with a single output and a sigmoid.
-`TrainViz.Axon.attach/2` is the only line that connects training to the visualizer.
+`Tycho.Axon.attach/2` is the only line that connects training to the visualizer.
 
 ```elixir
 model =
@@ -63,7 +63,7 @@ end
 model
 |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 0.05), log: 0)
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach(every: 5)
+|> Tycho.Axon.attach(every: 5)
 |> slow_down.()
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 40)
 ```
@@ -93,13 +93,13 @@ Enum.reduce(1..30, {w, b, 0}, fn epoch, acc ->
       {w, b, error} = HandPerceptron.step(w, b, xb, yb, 0.1)
 
       if rem(n + 1, 5) == 0,
-        do: TrainViz.emit(%{error: Nx.to_number(error)}, %{type: :step, step: n + 1})
+        do: Tycho.emit(%{error: Nx.to_number(error)}, %{type: :step, step: n + 1})
 
       {w, b, n + 1}
     end)
 
   params = %{"perceptron" => %{"kernel" => Nx.reshape(w, {2, 1}), "bias" => Nx.reshape(b, {1})}}
-  TrainViz.emit(%{}, %{type: :epoch, epoch: epoch, params: params})
+  Tycho.emit(%{}, %{type: :epoch, epoch: epoch, params: params})
   Process.sleep(150)
   {w, b, n}
 end)

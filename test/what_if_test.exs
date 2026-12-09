@@ -1,7 +1,7 @@
-defmodule TrainViz.WhatIfTest do
+defmodule Tycho.WhatIfTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.{Fork, WhatIf}
+  alias Tycho.{Fork, WhatIf}
 
   setup do
     fixtures()
@@ -30,7 +30,7 @@ defmodule TrainViz.WhatIfTest do
   test "a change against placebo branches from the same state, paired by seed", c do
     me = self()
 
-    TrainViz.listen(:what_if_test, fn _m, meta ->
+    Tycho.listen(:what_if_test, fn _m, meta ->
       if meta[:type] == :findings and meta[:source] == "what_if", do: send(me, {:finding, meta})
     end)
 
@@ -64,7 +64,7 @@ defmodule TrainViz.WhatIfTest do
     assert WhatIf.result(fork, 1).verdict == :pending
 
     c.build.(%{})
-    |> TrainViz.Axon.attach(run: "w", hyperparams: %{learning_rate: 0.02}, every: 1)
+    |> Tycho.Axon.attach(run: "w", hyperparams: %{learning_rate: 0.02}, every: 1)
     |> Axon.Loop.run(c.data, Axon.ModelState.empty(), epochs: 5)
 
     r = WhatIf.await(fork, 1, 120_000)
@@ -108,7 +108,7 @@ defmodule TrainViz.WhatIfTest do
     assert ex.text =~ "160 examples became right"
 
     Fork.close(fork)
-    TrainViz.stop(:what_if_test)
+    Tycho.stop(:what_if_test)
   end
 
   test "the questions it refuses", c do
@@ -390,7 +390,7 @@ defmodule TrainViz.WhatIfTest do
   end
 end
 
-defmodule TrainViz.Kino.WhatIfTest do
+defmodule Tycho.Kino.WhatIfTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -398,11 +398,11 @@ defmodule TrainViz.Kino.WhatIfTest do
   setup :configure_livebook_bridge
 
   test "the what-if widget asks, follows and shows the examples moved" do
-    c = TrainViz.WhatIfTest.fixtures()
-    fork = TrainViz.Fork.start(run: "kw", build: c.build, data: c.data)
+    c = Tycho.WhatIfTest.fixtures()
+    fork = Tycho.Fork.start(run: "kw", build: c.build, data: c.data)
 
     widget =
-      TrainViz.Kino.WhatIf.new(fork,
+      Tycho.Kino.WhatIf.new(fork,
         changes: [[learning_rate: 0.002]],
         model: c.model,
         examples: {c.x, c.y1},
@@ -420,13 +420,13 @@ defmodule TrainViz.Kino.WhatIfTest do
     # A change the widget does not offer does nothing.
     push_event(widget, "ask", %{"change" => 5, "epochs" => 1, "seeds" => 3})
     Process.sleep(100)
-    assert [%{id: 1, label: "learning_rate=0.002", epochs: 1}] = TrainViz.Fork.experiments(fork)
+    assert [%{id: 1, label: "learning_rate=0.002", epochs: 1}] = Tycho.Fork.experiments(fork)
 
     c.build.(%{})
-    |> TrainViz.Axon.attach(run: "kw")
+    |> Tycho.Axon.attach(run: "kw")
     |> Axon.Loop.run(c.data, Axon.ModelState.empty(), epochs: 3)
 
-    r = TrainViz.WhatIf.await(fork, 1, 60_000)
+    r = Tycho.WhatIf.await(fork, 1, 60_000)
     assert r.status == :done and r.epoch == 0
 
     assert_broadcast_event(
@@ -445,26 +445,26 @@ defmodule TrainViz.Kino.WhatIfTest do
     # The training ended: continuing with the change is refused, quietly.
     push_event(widget, "continue", %{"id" => 1})
     Process.sleep(100)
-    assert length(TrainViz.Fork.branches(fork)) == 7
+    assert length(Tycho.Fork.branches(fork)) == 7
 
-    TrainViz.Fork.close(fork)
+    Tycho.Fork.close(fork)
     assert_broadcast_event(widget, "update", %{alive: false, experiments: [_]}, 3000)
   end
 
   test "the options it refuses" do
-    fork = TrainViz.Fork.start(run: "kr", build: fn _ -> nil end, data: [])
+    fork = Tycho.Fork.start(run: "kr", build: fn _ -> nil end, data: [])
 
-    assert_raise ArgumentError, ~r/seeds:/, fn -> TrainViz.Kino.WhatIf.new(fork, seeds: 1) end
-    assert_raise ArgumentError, ~r/epochs:/, fn -> TrainViz.Kino.WhatIf.new(fork, epochs: 0) end
+    assert_raise ArgumentError, ~r/seeds:/, fn -> Tycho.Kino.WhatIf.new(fork, seeds: 1) end
+    assert_raise ArgumentError, ~r/epochs:/, fn -> Tycho.Kino.WhatIf.new(fork, epochs: 0) end
 
     assert_raise ArgumentError, ~r/empty change/, fn ->
-      TrainViz.Kino.WhatIf.new(fork, changes: [[]])
+      Tycho.Kino.WhatIf.new(fork, changes: [[]])
     end
 
     assert_raise ArgumentError, ~r/needs model/, fn ->
-      TrainViz.Kino.WhatIf.new(fork, examples: {Nx.iota({2, 2}), Nx.iota({2})})
+      Tycho.Kino.WhatIf.new(fork, examples: {Nx.iota({2, 2}), Nx.iota({2})})
     end
 
-    TrainViz.Fork.close(fork)
+    Tycho.Fork.close(fork)
   end
 end

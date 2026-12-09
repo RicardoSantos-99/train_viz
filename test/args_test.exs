@@ -1,9 +1,9 @@
-defmodule TrainViz.ArgsTest do
+defmodule Tycho.ArgsTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
 
-  alias TrainViz.Args
+  alias Tycho.Args
 
   setup :configure_livebook_bridge
 
@@ -48,7 +48,7 @@ defmodule TrainViz.ArgsTest do
     # Sorted by class: the first 100 rows are class 0.
     y = Nx.iota({300}) |> Nx.divide(100) |> Nx.floor() |> Nx.as_type(:s64)
 
-    widget = TrainViz.Kino.Confusion.new(model, x, y, samples: 30, id: :args_confusion)
+    widget = Tycho.Kino.Confusion.new(model, x, y, samples: 30, id: :args_confusion)
     %{opts: %{labels: labels, indices: indices}} = connect(widget)
     assert Enum.uniq(labels) == [0, 1, 2]
     assert length(indices) == 30 and List.last(indices) == 299

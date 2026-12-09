@@ -5,9 +5,9 @@
 #     elixir examples/mnist.exs          # 3 epochs
 #     elixir examples/mnist.exs 5
 #
-# Writes runs/mnist-<time>.tvr and mnist-report.html in the current folder.
+# Writes runs/mnist-<time>.tycho and mnist-report.html in the current folder.
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -58,8 +58,8 @@ data =
     Nx.to_batched(y, 128, leftover: :discard)
   )
 
-# One line per epoch, a progress bar during it, and the problems TrainViz.Health finds.
-TrainViz.Terminal.start()
+# One line per epoch, a progress bar during it, and the problems Tycho.Health finds.
+Tycho.Terminal.start()
 
 model
 |> Axon.Loop.trainer(
@@ -68,7 +68,7 @@ model
   log: 0
 )
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   run: "mnist",
   every: 20,
   model: model,
@@ -81,6 +81,6 @@ model
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: epochs)
 
 # The run just recorded: the most recent in the folder.
-[run | _] = TrainViz.Runs.list("runs", name: "mnist")
-path = TrainViz.Report.write(run, "mnist-report.html")
+[run | _] = Tycho.Runs.list("runs", name: "mnist")
+path = Tycho.Report.write(run, "mnist-report.html")
 IO.puts("\nReport: #{Path.expand(path)}")

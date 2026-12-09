@@ -3,9 +3,9 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "train-viz"
+name = "tycho-ml"
 version = "0.1.0"
-description = "Send a Python training's events to TrainViz (Elixir, Livebook): recordings and Pythonx."
+description = "Send a Python training's events to Tycho (Elixir, Livebook): recordings and Pythonx."
 requires-python = ">=3.9"
 dependencies = []
 
@@ -15,4 +15,4 @@ lightning = ["lightning"]
 transformers = ["transformers"]
 
 [tool.setuptools]
-packages = ["train_viz"]
+packages = ["tycho"]

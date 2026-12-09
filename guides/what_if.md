@@ -7,16 +7,16 @@ from zero. Here the answer is to change the running training, or to fork it.
 ## Change it while it trains
 
 ```elixir
-TrainViz.Kino.Progress.new(run: "adam")
+Tycho.Kino.Progress.new(run: "adam")
 ```
 
-With `TrainViz.Axon.attach/2`, the progress widget has a slider for the **learning rate**
+With `Tycho.Axon.attach/2`, the progress widget has a slider for the **learning rate**
 (÷2 and ×2 beside it) and a **Checkpoint** button. The same from code:
 
 ```elixir
-TrainViz.Control.change("adam", {:learning_rate, 3.0e-4})
-TrainViz.Control.change("adam", {:learning_rate_by, 0.5})
-TrainViz.Control.change("adam", :checkpoint)
+Tycho.Control.change("adam", {:learning_rate, 3.0e-4})
+Tycho.Control.change("adam", {:learning_rate_by, 0.5})
+Tycho.Control.change("adam", :checkpoint)
 ```
 
 The change is applied between two steps. The optimizers of `Polaris.Optimizers` built
@@ -30,7 +30,7 @@ recording keeps it, so a curve that bends can be explained weeks later.
 ## Checkpoints
 
 ```elixir
-loop |> TrainViz.Axon.attach(run: "adam", record: "runs", checkpoint: true)
+loop |> Tycho.Axon.attach(run: "adam", record: "runs", checkpoint: true)
 ```
 
 `checkpoint: true` keeps the training's state each time the validation loss (or the
@@ -40,11 +40,11 @@ of the loop: the weights, the optimizer's state, the step count. It goes out as 
 event, so a recording keeps it.
 
 ```elixir
-TrainViz.Checkpoint.list("runs/adam.tvr")
-best = TrainViz.Checkpoint.load("runs/adam.tvr")            # epoch: :best, :last or n
-Axon.predict(model, TrainViz.Checkpoint.model_state(best), x)
+Tycho.Checkpoint.list("runs/adam.tycho")
+best = Tycho.Checkpoint.load("runs/adam.tycho")            # epoch: :best, :last or n
+Axon.predict(model, Tycho.Checkpoint.model_state(best), x)
 
-loop |> TrainViz.Checkpoint.resume(best) |> Axon.Loop.run(data, %{}, epochs: 10)
+loop |> Tycho.Checkpoint.resume(best) |> Axon.Loop.run(data, %{}, epochs: 10)
 ```
 
 `resume/2` sets a loop built like the original to train on from the epoch after the
@@ -53,13 +53,13 @@ checkpoint. The loss goes on from where it was; the learning rate is the checkpo
 Early in a training almost every epoch is the best so far: each keeps a checkpoint,
 about three times the size of the weights for Adam. Record with `params: false` to keep
 the weights of the other epochs out of the file. A checkpoint is kept only where its
-event is recorded: without a recording, `TrainViz.Checkpoint` has nothing to load. A
-follower (`TrainViz.Remote`) receives the checkpoints only with `params: true`.
+event is recorded: without a recording, `Tycho.Checkpoint` has nothing to load. A
+follower (`Tycho.Remote`) receives the checkpoints only with `params: true`.
 
 ## Findings that act
 
 ```elixir
-TrainViz.Kino.Diagnosis.new(run: "adam",
+Tycho.Kino.Diagnosis.new(run: "adam",
   on: %{"overfitting" => :checkpoint, "plateau" => {:learning_rate_by, 0.5}, "nan" => :stop}
 )
 ```
@@ -67,7 +67,7 @@ TrainViz.Kino.Diagnosis.new(run: "adam",
 When a finding of the diagnosis appears (see `guides/something_broken.md`), it acts on
 the training: keep a checkpoint (named after the finding), change the learning rate,
 pause or stop, or call a function. Once per finding and training. Without Livebook,
-`TrainViz.Diagnosis.act/2` does the same; without `run:`, it diagnoses every run on its
+`Tycho.Diagnosis.act/2` does the same; without `run:`, it diagnoses every run on its
 own, a base and each of its forks.
 
 ## Forks
@@ -84,7 +84,7 @@ build = fn variant ->
 end
 
 fork =
-  TrainViz.Fork.start(
+  Tycho.Fork.start(
     run: "base",
     build: build,
     data: train,
@@ -92,11 +92,11 @@ fork =
     keep: [best: 2, by: "validation_loss", after: 5]
   )
 
-TrainViz.Fork.fork(fork, [[learning_rate: 1.0e-3], [optimizer: :sgd]], at: 4)
-TrainViz.Kino.Fork.new(fork)
+Tycho.Fork.fork(fork, [[learning_rate: 1.0e-3], [optimizer: :sgd]], at: 4)
+Tycho.Kino.Fork.new(fork)
 
 build.(%{})
-|> TrainViz.Axon.attach(run: "base")
+|> Tycho.Axon.attach(run: "base")
 |> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
 ```
 
@@ -113,9 +113,9 @@ goes on. Each is a process of its own: they train at the same time, sharing the 
   the `n` best of the group (the branches and the run they forked from) and stops the
   others. The base is one of them: a fork can beat the training it came from.
 * **By hand**: the widget's **Stop** and **Keep only this**, and **Fork** buttons for the
-  variants given to `TrainViz.Kino.Fork.new/2`, from any running branch. From code:
-  `TrainViz.Fork.stop/2`, `keep/2`, `fork/3` with `from:`.
-* **Afterwards**: `TrainViz.Fork.await/2` returns the final weights of every branch;
+  variants given to `Tycho.Kino.Fork.new/2`, from any running branch. From code:
+  `Tycho.Fork.stop/2`, `keep/2`, `fork/3` with `from:`.
+* **Afterwards**: `Tycho.Fork.await/2` returns the final weights of every branch;
   each branch is a run of its own (with `record:` in `:attach`, a file of its own),
   whose `forked_from` says where it came from.
 
@@ -131,11 +131,11 @@ as the effect of a reasonable change. Comparing one branch with one continuation
 measures the change plus that drift.
 
 ```elixir
-TrainViz.WhatIf.ask(fork, [learning_rate: 3.0e-4], at: 12, epochs: 3, seeds: 3)
-TrainViz.Kino.WhatIf.new(fork, changes: [[learning_rate: 3.0e-4]], model: model, examples: {x_val, y_val})
+Tycho.WhatIf.ask(fork, [learning_rate: 3.0e-4], at: 12, epochs: 3, seeds: 3)
+Tycho.Kino.WhatIf.new(fork, changes: [[learning_rate: 3.0e-4]], model: model, examples: {x_val, y_val})
 ```
 
-`TrainViz.WhatIf` asks the fork for an experiment: at the end of epoch 12, three branches
+`Tycho.WhatIf` asks the fork for an experiment: at the end of epoch 12, three branches
 with the change (the treatment) and three without it (the placebo) start from the same
 state and train 3 epochs.
 
@@ -144,7 +144,7 @@ state and train 3 epochs.
 * **Chance.** Between seeds the order and the masks differ. The placebo branches spread
   as far as chance alone takes this training from this point: the gray band.
 * **The verdict.** The mean of the differences within the pairs, with its 95% interval
-  (as `TrainViz.Seeds` computes it: Student's t below five pairs). The change *helped*
+  (as `Tycho.Seeds` computes it: Student's t below five pairs). The change *helped*
   or *made it worse* when the interval leaves 0, and otherwise cannot be told from
   chance; the size of the effect is compared with the placebo's spread. Three pairs
   that all agree are not enough by themselves: that happens by chance one time in
@@ -173,11 +173,11 @@ in the widget, forks the base with the change to train on to the end.
 
 A training in PyTorch asks the same question itself, with `run.what_if` (see
 `guides/from_python.md`): its branches train in Python, one after the other, and send
-the same events. `TrainViz.Kino.WhatIf.new(run: name)` follows them and gives the same
-verdict, as does `TrainViz.WhatIf.recorded/2` from a recording. Given its epoch
+the same events. `Tycho.Kino.WhatIf.new(run: name)` follows them and gives the same
+verdict, as does `Tycho.WhatIf.recorded/2` from a recording. Given its epoch
 function and its state at `run.start(train=..., state=...)`, the training is asked
-from here as well: **What if?** in `TrainViz.Kino.WhatIf.new(run: name, changes:
-[...])`, `TrainViz.WhatIf.ask/3` on a process of `TrainViz.WhatIf.follow/1`, or a
+from here as well: **What if?** in `Tycho.Kino.WhatIf.new(run: name, changes:
+[...])`, `Tycho.WhatIf.ask/3` on a process of `Tycho.WhatIf.follow/1`, or a
 breakpoint below with that process in place of a fork. It trains the branches at the
 end of its current epoch, while it waits, and **Continue with it** has the training
 itself go on with the change.
@@ -185,7 +185,7 @@ itself go on with the change.
 ## Breakpoints
 
 ```elixir
-TrainViz.Diagnosis.act(
+Tycho.Diagnosis.act(
   %{"plateau" => [:break, {:what_if, fork, [learning_rate: 3.0e-4], seeds: 5}]},
   run: "base"
 )
@@ -195,7 +195,7 @@ A finding of the diagnosis can stop the training where it appears, as a breakpoi
 stops a program. Findings seen at the end of an epoch (a plateau, overfitting, updates
 too large) act before the next epoch starts: the training waits for the decision. So
 `:break` stops it at the end of that very epoch, keeps a checkpoint there (named after
-the finding) and pauses; `TrainViz.Kino.Progress` says why, and its **Resume** goes
+the finding) and pauses; `Tycho.Kino.Progress` says why, and its **Resume** goes
 on. A finding seen during an epoch (a NaN, the loss spiking) breaks at the next step.
 
 While the training is paused there, everything asked of it applies to that moment: a
@@ -204,13 +204,13 @@ whose branches start from that state and train while it waits.
 `{:what_if, fork, change}` asks one as the finding appears, from the run of the
 finding; the two together stop the training at a plateau and test a lower learning
 rate against chance from there, before deciding how to go on. `on:` in
-`TrainViz.Kino.Diagnosis` takes the same actions.
+`Tycho.Kino.Diagnosis` takes the same actions.
 
 ## Costs
 
 Every branch holds its own copy of the weights and of the optimizer's state, and they
 share the processor (or the accelerator) with the base. Fork a few at a time; stop the
-ones that fall behind early. An experiment of `TrainViz.WhatIf` is 2 × `seeds` branches
+ones that fall behind early. An experiment of `Tycho.WhatIf` is 2 × `seeds` branches
 for its horizon: three pairs for three epochs cost as much as eighteen epochs of the
 base.
 

@@ -1,7 +1,7 @@
-defmodule TrainViz.LinalgTest do
+defmodule Tycho.LinalgTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.Linalg
+  alias Tycho.Linalg
 
   test "dot equals Nx.dot, NaN included" do
     {a, _} = Nx.Random.normal(Nx.Random.key(1), shape: {7, 5})
@@ -43,7 +43,7 @@ defmodule TrainViz.LinalgTest do
     state = init.(Nx.template({1, 3}, :f32), Axon.ModelState.empty())
     {x, _} = Nx.Random.uniform(Nx.Random.key(3), shape: {50, 3})
 
-    fast = TrainViz.Predict.raw(model).(state.data, x)
+    fast = Tycho.Predict.raw(model).(state.data, x)
     assert Nx.to_number(Nx.all_close(fast, predict.(state, x), atol: 1.0e-5)) == 1
   end
 
@@ -53,7 +53,7 @@ defmodule TrainViz.LinalgTest do
     {e, _} = Nx.Random.normal(Nx.Random.key(7), 0.0, 0.1, shape: {200, 30})
     x = z |> Nx.multiply(Nx.tensor([5.0, 3.0, 1.5])) |> Nx.dot(m) |> Nx.add(e)
 
-    {scores, explained} = TrainViz.PCA.fit(x, 3)
+    {scores, explained} = Tycho.PCA.fit(x, 3)
     c = Nx.subtract(x, Nx.mean(x, axes: [0]))
     {values, vectors} = Nx.LinAlg.eigh(Nx.dot(Nx.transpose(c), c))
     order = values |> Nx.argsort(direction: :desc) |> Nx.slice([0], [3])

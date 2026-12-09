@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -35,7 +35,7 @@ train = fn lr, run ->
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: lr), log: 0)
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     every: 4,
     run: run,
     model: model,
@@ -62,9 +62,9 @@ appear. In a healthy run it should stay green.
 
 ```elixir
 Kino.Layout.grid([
-  TrainViz.Kino.Health.new(model: model, samples: x, run: :good, id: :health_good),
-  TrainViz.Kino.Histograms.new(model, samples: x, run: :good, id: :hist_good),
-  TrainViz.Kino.curves(run: :good, id: :curves_good)
+  Tycho.Kino.Health.new(model: model, samples: x, run: :good, id: :health_good),
+  Tycho.Kino.Histograms.new(model, samples: x, run: :good, id: :hist_good),
+  Tycho.Kino.curves(run: :good, id: :curves_good)
 ])
 ```
 
@@ -85,9 +85,9 @@ started and what to try.
 
 ```elixir
 Kino.Layout.grid([
-  TrainViz.Kino.Health.new(model: model, samples: x, run: :high, id: :health_high),
-  TrainViz.Kino.Histograms.new(model, samples: x, run: :high, id: :hist_high),
-  TrainViz.Kino.curves(run: :high, id: :curves_high)
+  Tycho.Kino.Health.new(model: model, samples: x, run: :high, id: :health_high),
+  Tycho.Kino.Histograms.new(model, samples: x, run: :high, id: :hist_high),
+  Tycho.Kino.curves(run: :high, id: :curves_high)
 ])
 ```
 
@@ -97,13 +97,13 @@ train.(1.0, :high)
 
 ## Stopping a training that went wrong
 
-`halt_on:` makes the health panel stop the training (through `TrainViz.Control`) as soon
+`halt_on:` makes the health panel stop the training (through `Tycho.Control`) as soon
 as one of the listed problems shows up. Here SGD with a learning rate of 20: the first
 epoch already kills most ReLUs, the panel says so and the loop ends there instead of
 running 20 epochs for nothing.
 
 ```elixir
-TrainViz.Kino.Health.new(
+Tycho.Kino.Health.new(
   model: model,
   samples: x,
   run: :broken,
@@ -116,7 +116,7 @@ TrainViz.Kino.Health.new(
 state =
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 20.0), log: 0)
-  |> TrainViz.Axon.attach(every: 4, run: :broken, model: model, loss: :binary_cross_entropy, gradients: sample)
+  |> Tycho.Axon.attach(every: 4, run: :broken, model: model, loss: :binary_cross_entropy, gradients: sample)
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
 
 :ok

@@ -14,9 +14,9 @@ import threading
 import time
 import unittest
 
-from train_viz import Atom, Run, State, metric_name
-from train_viz import etf, run as run_module, state as state_module
-from train_viz.etf import decode, encode, frame, read_frames
+from tycho import Atom, Run, State, metric_name
+from tycho import etf, run as run_module, state as state_module
+from tycho.etf import decode, encode, frame, read_frames
 
 A = Atom
 HAS_TORCH = importlib.util.find_spec("torch") is not None
@@ -90,7 +90,7 @@ def events(path):
 
 def control(path, run, action):
     with open(path + ".control", "ab") as f:
-        f.write(frame((A("train_viz_control"), run, action)))
+        f.write(frame((A("tycho_control"), run, action)))
 
 
 class EtfTest(unittest.TestCase):
@@ -118,7 +118,7 @@ class EtfTest(unittest.TestCase):
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
-        self.path = os.path.join(self.dir.name, "sub", "r.tvr")
+        self.path = os.path.join(self.dir.name, "sub", "r.tycho")
 
     def tearDown(self):
         self.dir.cleanup()
@@ -191,7 +191,7 @@ class RunTest(unittest.TestCase):
         self.assertGreater(r["spread"], 0)
 
         evs = events(self.path)
-        self.assertEqual(sum(1 for e in evs if e[0] == "train_viz_recording"), 1)
+        self.assertEqual(sum(1 for e in evs if e[0] == "tycho_recording"), 1)
         starts = [m for (_, _, m) in evs[1:] if m["type"] == "start"]
         self.assertEqual(len(starts), 7)
         b = starts[1]
@@ -248,8 +248,8 @@ class RunTest(unittest.TestCase):
         dones = [m for (_, _, m) in events(self.path)[1:] if m["type"] == "done"]
         self.assertEqual([d["status"] for d in dones], ["failed", "completed"])
 
-    def test_asked_from_trainviz(self):
-        # As TrainViz.WhatIf.ask/3 sends them through the control file.
+    def test_asked_from_tycho(self):
+        # As Tycho.WhatIf.ask/3 sends them through the control file.
         def ask(kind, ref, change, **more):
             request = {A("ref"): ref, A("change"): {A(k): v for k, v in change.items()},
                        A("at"): None}
@@ -341,11 +341,11 @@ class RunTest(unittest.TestCase):
         self.assertEqual(errors, ["this training cannot be asked: give train= and state= "
                                   "to start()"])
 
-    def test_the_end_of_an_epoch_waits_for_trainviz(self):
+    def test_the_end_of_an_epoch_waits_for_tycho(self):
         sink = object.__new__(run_module._Pythonx)
         sink.box = run_module._Box("r")
         began = time.monotonic()
-        sink.await_decision(3)  # TrainViz never answered: no wait
+        sink.await_decision(3)  # Tycho never answered: no wait
         self.assertLess(time.monotonic() - began, 0.05)
         sink.box.push("run", [], -1)
         threading.Timer(0.15, lambda: sink.box.push("pause", [("learning_rate", 0.1)], 0)).start()
@@ -386,7 +386,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual([f["findings"][0]["title"] for f in findings],
                          ["Loss spike at step 25", "2 loss spikes, the last at step 31"])
         self.assertIn("spikes at steps 25, 31.", findings[1]["findings"][0]["detail"])
-        # The events TrainViz decides on, numbered in order: the start, the spike, the
+        # The events Tycho decides on, numbered in order: the start, the spike, the
         # end of the epoch, the second spike, the end of the next.
         self.assertEqual([meta["decide"] for _, meta in evs if "decide" in meta],
                          [1, 2, 3, 4, 5])
@@ -451,7 +451,7 @@ class RunTest(unittest.TestCase):
 
         # In forward mode, the same shares as a backward pass per example (the lengths of
         # the largest only); and a model forward mode cannot go through takes that way.
-        from train_viz import flight as flight_module
+        from tycho import flight as flight_module
 
         batch = (torch.randn(16, 4), torch.randn(16, 1) * 3)
         fast = flight_module.explain(model, loss_fn, batch)["examples"]
@@ -488,7 +488,7 @@ class RunTest(unittest.TestCase):
         self.assertTrue(run.epoch())  # no follower has answered: no wait
         self.assertLess(time.monotonic() - began, 0.1)
 
-        # A follower (TrainViz.Remote.tail) answers: the start and epoch 0 decided.
+        # A follower (Tycho.Remote.tail) answers: the start and epoch 0 decided.
         control(self.path, "fw", (A("decided"), 2))
         run.step(loss=1.0)
 
@@ -527,7 +527,7 @@ class RunTest(unittest.TestCase):
 
         evs = events(self.path)
         header = evs[0]
-        self.assertEqual(header[0], "train_viz_recording")
+        self.assertEqual(header[0], "tycho_recording")
         self.assertEqual(header[1], 2)
         self.assertEqual(header[2]["run"], "py")
         self.assertEqual(header[2]["started_at"]["__struct__"], "Elixir.DateTime")
@@ -567,7 +567,10 @@ class RunTest(unittest.TestCase):
         control(self.path, "other", A("stop"))
         control(self.path, "ctl", (A("change"), b"id1", (A("learning_rate_by"), 0.5)))
         control(self.path, "ctl", (A("change"), b"id1", (A("learning_rate_by"), 0.5)))
-        control(self.path, "ctl", (A("change"), b"id2", (A("checkpoint"), "overfitting")))
+        # As TrainViz (Tycho's name before) wrote its requests.
+        with open(self.path + ".control", "ab") as f:
+            f.write(frame((A("train_viz_control"), "ctl",
+                           (A("change"), b"id2", (A("checkpoint"), "overfitting")))))
         run._poll(force=True)
         self.assertAlmostEqual(opt.param_groups[0]["lr"], 0.05)
         self.assertAlmostEqual(opt.param_groups[1]["lr"], 0.5)

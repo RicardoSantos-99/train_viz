@@ -20,7 +20,7 @@ erl_crash.dump
 *.ez
 
 # Ignore package tarball (built via "mix hex.build").
-train_viz-*.tar
+tycho-*.tar
 
 
 # Python bytecode (priv/python)

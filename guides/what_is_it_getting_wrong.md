@@ -6,7 +6,7 @@ and why, follow each one through the training.
 ## Hard and mislabeled examples
 
 ```elixir
-TrainViz.Kino.Examples.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
+Tycho.Kino.Examples.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
 ```
 
 At the end of every epoch, for a sample of the training set (`samples:`, 1000 by
@@ -32,10 +32,10 @@ the list and the details show them.
 Without Kino, the same analysis:
 
 ```elixir
-tracker = TrainViz.Examples.track(model, x, y, run: "noisy")
-# ... train with TrainViz.Axon.attach(run: "noisy") ...
-result = TrainViz.Examples.result(tracker)
-TrainViz.Examples.indices(result, :mislabeled)   # rows of x, most suspicious first
+tracker = Tycho.Examples.track(model, x, y, run: "noisy")
+# ... train with Tycho.Axon.attach(run: "noisy") ...
+result = Tycho.Examples.result(tracker)
+Tycho.Examples.indices(result, :mislabeled)   # rows of x, most suspicious first
 ```
 
 The usual next step is to look at the suspects, fix or drop them, and train again.
@@ -47,14 +47,14 @@ examples of each cell.
 
 ## One example in every widget
 
-Give the widgets the same tensor and they are linked (`TrainViz.Selection`): an example
+Give the widgets the same tensor and they are linked (`Tycho.Selection`): an example
 picked in one is picked in the others.
 
 ```elixir
-TrainViz.Kino.Confusion.new(model, x_test, y_test, classes: digits)
-TrainViz.Kino.Embeddings.new(model, x_test, y_test, classes: digits)
-TrainViz.Kino.Examples.new(model, x_test, y_test, classes: digits)
-TrainViz.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
+Tycho.Kino.Confusion.new(model, x_test, y_test, classes: digits)
+Tycho.Kino.Embeddings.new(model, x_test, y_test, classes: digits)
+Tycho.Kino.Examples.new(model, x_test, y_test, classes: digits)
+Tycho.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
 ```
 
 Click an error in a confusion cell: Attribution explains it (adding it to its examples
@@ -69,7 +69,7 @@ that did not sample it says so. Widgets on different tensors are not linked; `li
 For a model that writes, answers or draws, look at its output, epoch after epoch:
 
 ```elixir
-TrainViz.Kino.Samples.new(fn state ->
+Tycho.Kino.Samples.new(fn state ->
   answers = Axon.predict(model, state, x_problems) |> decode()
   Enum.zip_with(problems, answers, fn p, a -> {p.question, a, p.answer} end)
 end)

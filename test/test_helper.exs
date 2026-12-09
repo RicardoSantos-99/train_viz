@@ -15,7 +15,7 @@ chrome =
 browser =
   cond do
     chrome ->
-      Application.put_env(:train_viz, :chrome, chrome)
+      Application.put_env(:tycho, :chrome, chrome)
       []
 
     System.get_env("REQUIRE_BROWSER") ->
@@ -26,12 +26,12 @@ browser =
       [:browser]
   end
 
-# The tests of TrainViz.Remote with another node (test/remote_test.exs) need this node
+# The tests of Tycho.Remote with another node (test/remote_test.exs) need this node
 # distributed, which needs epmd. Without it they are skipped, but not on CI.
 distributed =
   with epmd when is_binary(epmd) <- System.find_executable("epmd"),
        {_, 0} <- System.cmd(epmd, ["-daemon"]),
-       {:ok, _} <- :net_kernel.start(:"train_viz_test@127.0.0.1", %{name_domain: :longnames}) do
+       {:ok, _} <- :net_kernel.start(:"tycho_test@127.0.0.1", %{name_domain: :longnames}) do
     []
   else
     reason ->
@@ -47,7 +47,7 @@ distributed =
 python =
   with exe when is_binary(exe) <- System.get_env("PYTHON") || System.find_executable("python3"),
        {_, 0} <- System.cmd(exe, ["-c", "import sys; assert sys.version_info >= (3, 9)"]) do
-    Application.put_env(:train_viz, :python, exe)
+    Application.put_env(:tycho, :python, exe)
     []
   else
     _ ->

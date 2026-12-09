@@ -1,6 +1,6 @@
-defmodule TrainViz.HealthTest do
+defmodule Tycho.HealthTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Health
+  alias Tycho.Health
 
   defp steps(state, values, from \\ 1) do
     values
@@ -67,7 +67,7 @@ defmodule TrainViz.HealthTest do
   end
 
   test "gradients, weights and dead neurons" do
-    topo = TrainViz.Topology.new(1, [{2, :relu}, {1, :sigmoid}])
+    topo = Tycho.Topology.new(1, [{2, :relu}, {1, :sigmoid}])
 
     k = fn w ->
       %{
@@ -170,17 +170,17 @@ defmodule TrainViz.HealthTest do
   end
 end
 
-defmodule TrainViz.Kino.HealthTest do
+defmodule Tycho.Kino.HealthTest do
   use ExUnit.Case, async: false
 
   test "the widget stops the run on the alerts in halt_on" do
-    w = TrainViz.Kino.Health.new(id: :test_health, halt_on: [:nan], run: "h")
-    TrainViz.Control.reset("h")
-    TrainViz.emit(%{"loss" => 0.5}, %{type: :step, step: 1, run: "h"})
-    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 2, run: "h"})
+    w = Tycho.Kino.Health.new(id: :test_health, halt_on: [:nan], run: "h")
+    Tycho.Control.reset("h")
+    Tycho.emit(%{"loss" => 0.5}, %{type: :step, step: 1, run: "h"})
+    Tycho.emit(%{"loss" => :nan}, %{type: :step, step: 2, run: "h"})
     :sys.get_state(w.pid)
-    assert TrainViz.Control.status("h") == :stop
-    TrainViz.Control.reset("h")
-    TrainViz.stop(:test_health)
+    assert Tycho.Control.status("h") == :stop
+    Tycho.Control.reset("h")
+    Tycho.stop(:test_health)
   end
 end

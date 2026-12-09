@@ -1,6 +1,6 @@
-defmodule TrainViz.Kino.ProgressTest do
+defmodule Tycho.Kino.ProgressTest do
   use ExUnit.Case, async: false
-  alias TrainViz.Kino.Progress
+  alias Tycho.Kino.Progress
 
   test "follows start, steps, epochs and done, with rate and ETA" do
     s = Progress.fresh(nil)
@@ -43,40 +43,40 @@ defmodule TrainViz.Kino.ProgressTest do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
     parent = self()
 
-    TrainViz.listen(:test_control, fn _, meta ->
+    Tycho.listen(:test_control, fn _, meta ->
       # stop as soon as the second epoch ends
-      if meta[:type] == :epoch and meta.epoch == 1, do: TrainViz.Control.request("ctl", :stop)
+      if meta[:type] == :epoch and meta.epoch == 1, do: Tycho.Control.request("ctl", :stop)
       if meta[:type] == :done, do: send(parent, {:done, meta})
     end)
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
-    |> TrainViz.Axon.attach(every: 1, run: "ctl")
+    |> Tycho.Axon.attach(every: 1, run: "ctl")
     |> Axon.Loop.run(List.duplicate({x, y}, 3), Axon.ModelState.empty(), epochs: 20)
 
     assert_received {:done, %{status: :halted, epoch: epoch}}
     assert epoch <= 3
-    TrainViz.stop(:test_control)
+    Tycho.stop(:test_control)
 
     # the next run starts clean
-    assert TrainViz.Control.status("ctl") == :stop
-    TrainViz.Control.reset("ctl")
-    assert TrainViz.Control.check("ctl") == :continue
+    assert Tycho.Control.status("ctl") == :stop
+    Tycho.Control.reset("ctl")
+    assert Tycho.Control.check("ctl") == :continue
   end
 
   test "pause blocks until resumed" do
-    TrainViz.Control.request("p", :pause)
-    task = Task.async(fn -> TrainViz.Control.check("p") end)
+    Tycho.Control.request("p", :pause)
+    task = Task.async(fn -> Tycho.Control.check("p") end)
     refute Task.yield(task, 150)
-    TrainViz.Control.request("p", :resume)
+    Tycho.Control.request("p", :resume)
     assert Task.await(task) == :continue
-    TrainViz.Control.reset("p")
+    Tycho.Control.reset("p")
   end
 
   test "the widget starts" do
     w = Progress.new(id: :test_progress, total: 3)
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :step, step: 1})
+    Tycho.emit(%{"loss" => 1.0}, %{type: :step, step: 1})
     assert Process.alive?(w.pid)
-    TrainViz.stop(:test_progress)
+    Tycho.stop(:test_progress)
   end
 end

@@ -1,7 +1,7 @@
-defmodule TrainViz.DiagnosisTest do
+defmodule Tycho.DiagnosisTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Diagnosis
+  alias Tycho.Diagnosis
 
   @moduletag :tmp_dir
 
@@ -36,9 +36,9 @@ defmodule TrainViz.DiagnosisTest do
     [first, second, third] = Diagnosis.findings(state)
 
     assert %{source: "health", id: "nan", level: "critical", epoch: 4, active: true} = first
-    assert first.widget == TrainViz.Kino.Health and first.hint
+    assert first.widget == Tycho.Kino.Health and first.hint
     assert %{source: "calibration", id: "overconfident", level: "warning", epoch: 3} = second
-    assert second.widget == TrainViz.Kino.Calibration
+    assert second.widget == Tycho.Kino.Calibration
     assert %{id: "temperature", level: "info"} = third
 
     summary = Diagnosis.summary(state)
@@ -88,18 +88,18 @@ defmodule TrainViz.DiagnosisTest do
   end
 
   test "a recorded run keeps what was reported during it", %{tmp_dir: dir} do
-    path = Path.join(dir, "d.tvr")
-    TrainViz.record(path, run: "rec")
-    TrainViz.emit(%{}, %{type: :start, run: "rec", epochs: 3})
+    path = Path.join(dir, "d.tycho")
+    Tycho.record(path, run: "rec")
+    Tycho.emit(%{}, %{type: :start, run: "rec", epochs: 3})
 
-    TrainViz.Diagnosis.report(:data, [%{id: "leak", level: :warning, title: "Leak", detail: "x"}],
+    Tycho.Diagnosis.report(:data, [%{id: "leak", level: :warning, title: "Leak", detail: "x"}],
       run: "rec"
     )
 
     for e <- 0..2 do
-      TrainViz.emit(%{"loss" => 1.0 / (e + 1)}, %{type: :epoch, epoch: e, run: "rec"})
+      Tycho.emit(%{"loss" => 1.0 / (e + 1)}, %{type: :epoch, epoch: e, run: "rec"})
 
-      TrainViz.Diagnosis.report(
+      Tycho.Diagnosis.report(
         :slices,
         [%{id: "concentrated", level: "info", title: "Where #{e}", detail: "", extra: :dropped}],
         run: "rec",
@@ -107,22 +107,22 @@ defmodule TrainViz.DiagnosisTest do
       )
     end
 
-    TrainViz.emit(%{}, %{type: :done, run: "rec", status: :completed, epoch: 2})
+    Tycho.emit(%{}, %{type: :done, run: "rec", status: :completed, epoch: 2})
     Process.sleep(50)
 
-    [run] = TrainViz.Runs.list(dir)
+    [run] = Tycho.Runs.list(dir)
     assert :findings in run.has
-    assert :diagnosis in TrainViz.Run.analyses(run)
+    assert :diagnosis in Tycho.Run.analyses(run)
 
-    summary = TrainViz.diagnose(path)
+    summary = Tycho.diagnose(path)
 
     assert [%{source: "data", id: "leak"}, %{source: "slices", title: "Where 2", epoch: 2}] =
              summary.findings
 
     assert summary.headline == "1 warning. First: Leak."
-    assert TrainViz.diagnose(run).findings == summary.findings
+    assert Tycho.diagnose(run).findings == summary.findings
 
-    assert_raise ArgumentError, ~r/unknown option/, fn -> TrainViz.diagnose(path, foo: 1) end
+    assert_raise ArgumentError, ~r/unknown option/, fn -> Tycho.diagnose(path, foo: 1) end
 
     assert_raise ArgumentError, ~r/unknown option/, fn ->
       Diagnosis.report(:x, [], epochs: 1)
@@ -131,11 +131,11 @@ defmodule TrainViz.DiagnosisTest do
 
   test "the terminal prints what the analyses report" do
     {:ok, device} = StringIO.open("")
-    {:ok, _} = TrainViz.Terminal.start(device: device, color: false, progress: false, id: :dt)
-    TrainViz.emit(%{}, %{type: :start, run: "t", epochs: 2})
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "t"})
+    {:ok, _} = Tycho.Terminal.start(device: device, color: false, progress: false, id: :dt)
+    Tycho.emit(%{}, %{type: :start, run: "t", epochs: 2})
+    Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "t"})
 
-    TrainViz.Diagnosis.report(
+    Tycho.Diagnosis.report(
       :calibration,
       [
         %{
@@ -150,13 +150,13 @@ defmodule TrainViz.DiagnosisTest do
       epoch: 0
     )
 
-    TrainViz.Diagnosis.report(:calibration, [%{id: "calibrated", level: "good", title: "Fine"}],
+    Tycho.Diagnosis.report(:calibration, [%{id: "calibrated", level: "good", title: "Fine"}],
       run: "t",
       epoch: 1
     )
 
-    TrainViz.emit(%{"loss" => 0.5}, %{type: :epoch, epoch: 1, run: "t"})
-    TrainViz.Terminal.stop(:dt)
+    Tycho.emit(%{"loss" => 0.5}, %{type: :epoch, epoch: 1, run: "t"})
+    Tycho.Terminal.stop(:dt)
     {_, out} = StringIO.contents(device)
 
     assert out =~ "⚠ warning · calibration, epoch 0 · Overconfident"
@@ -165,7 +165,7 @@ defmodule TrainViz.DiagnosisTest do
   end
 end
 
-defmodule TrainViz.Kino.DiagnosisTest do
+defmodule Tycho.Kino.DiagnosisTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -173,19 +173,19 @@ defmodule TrainViz.Kino.DiagnosisTest do
   setup :configure_livebook_bridge
 
   test "shows every finding as they come" do
-    widget = TrainViz.Kino.Diagnosis.new(run: "kd", id: :diagnosis_widget)
+    widget = Tycho.Kino.Diagnosis.new(run: "kd", id: :diagnosis_widget)
     data = connect(widget)
     assert data.headline == "Nothing found yet." and data.findings == [] and data.run == "kd"
 
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "kd"})
-    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 5, epoch: 1, run: "kd"})
+    Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "kd"})
+    Tycho.emit(%{"loss" => :nan}, %{type: :step, step: 5, epoch: 1, run: "kd"})
 
-    TrainViz.Diagnosis.report(:slices, [%{id: "even", level: "good", title: "No group"}],
+    Tycho.Diagnosis.report(:slices, [%{id: "even", level: "good", title: "No group"}],
       run: "kd",
       epoch: 1
     )
 
-    TrainViz.Diagnosis.report(:slices, [%{id: "x", level: "warning", title: "Other run"}],
+    Tycho.Diagnosis.report(:slices, [%{id: "x", level: "warning", title: "Other run"}],
       run: "elsewhere"
     )
 
@@ -194,10 +194,10 @@ defmodule TrainViz.Kino.DiagnosisTest do
 
     data = connect(widget)
 
-    assert [%{source: "health", id: "nan", widget: "TrainViz.Kino.Health"}, %{source: "slices"}] =
+    assert [%{source: "health", id: "nan", widget: "Tycho.Kino.Health"}, %{source: "slices"}] =
              data.findings
 
     assert data.counts["critical"] == 1 and data.counts["good"] == 1 and data.epoch == 0
-    TrainViz.stop(:diagnosis_widget)
+    Tycho.stop(:diagnosis_widget)
   end
 end

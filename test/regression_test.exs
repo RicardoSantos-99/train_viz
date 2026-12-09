@@ -1,7 +1,7 @@
-defmodule TrainViz.RegressionTest do
+defmodule Tycho.RegressionTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Regression
+  alias Tycho.Regression
 
   test "metrics" do
     m = Regression.metrics([1.0, 2.0, 4.0], [1.0, 3.0, 3.0])
@@ -70,7 +70,7 @@ defmodule TrainViz.RegressionTest do
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.05),
       log: 0
     )
-    |> TrainViz.Axon.attach(run: "reg")
+    |> Tycho.Axon.attach(run: "reg")
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 8)
 
     result = Regression.result(tracker)
@@ -96,7 +96,7 @@ defmodule TrainViz.RegressionTest do
   end
 end
 
-defmodule TrainViz.Kino.RegressionTest do
+defmodule Tycho.Kino.RegressionTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -109,7 +109,7 @@ defmodule TrainViz.Kino.RegressionTest do
     model = Axon.input("x", shape: {nil, 1}) |> Axon.dense(1)
 
     widget =
-      TrainViz.Kino.Regression.new(model, x, y,
+      Tycho.Kino.Regression.new(model, x, y,
         features: ["size"],
         target: "price",
         id: :regression_widget
@@ -121,7 +121,7 @@ defmodule TrainViz.Kino.RegressionTest do
 
     model
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.1), log: 0)
-    |> TrainViz.Axon.attach(run: "regw")
+    |> Tycho.Axon.attach(run: "regw")
     |> Axon.Loop.run(
       Stream.zip(Nx.to_batched(x, 10), Nx.to_batched(Nx.new_axis(y, 1), 10)),
       Axon.ModelState.empty(),
@@ -142,9 +142,9 @@ defmodule TrainViz.Kino.RegressionTest do
     assert %{i: _, row: _, best_epoch: _} = hd(data.analysis.worst)
 
     # A row picked in another widget on the same x.
-    TrainViz.Selection.publish(TrainViz.Selection.link(x, []), 7, self())
+    Tycho.Selection.publish(Tycho.Selection.link(x, []), 7, self())
     assert_broadcast_event(widget, "select", %{row: 7}, 1000)
 
-    TrainViz.stop(:regression_widget)
+    Tycho.stop(:regression_widget)
   end
 end

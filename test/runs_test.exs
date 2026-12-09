@@ -1,9 +1,9 @@
-defmodule TrainViz.RunsTest do
+defmodule Tycho.RunsTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
 
-  alias TrainViz.{Recorder, Run, Runs}
+  alias Tycho.{Recorder, Run, Runs}
 
   @moduletag :tmp_dir
 
@@ -18,12 +18,12 @@ defmodule TrainViz.RunsTest do
     }
 
     base = %{run: name, hyperparams: hyper}
-    TrainViz.emit(%{}, Map.merge(base, %{type: :start, epochs: length(losses), params: params}))
+    Tycho.emit(%{}, Map.merge(base, %{type: :start, epochs: length(losses), params: params}))
 
     for {loss, e} <- Enum.with_index(losses) do
-      TrainViz.emit(%{"loss" => loss}, Map.merge(base, %{type: :step, step: e * 10 + 5}))
+      Tycho.emit(%{"loss" => loss}, Map.merge(base, %{type: :step, step: e * 10 + 5}))
 
-      TrainViz.emit(
+      Tycho.emit(
         %{"loss" => loss, "validation_loss" => loss + 0.1, "accuracy" => 1 - loss},
         Map.merge(base, %{
           type: :epoch,
@@ -35,7 +35,7 @@ defmodule TrainViz.RunsTest do
     end
 
     if status = Keyword.get(opts, :done, :completed) do
-      TrainViz.emit(
+      Tycho.emit(
         %{},
         Map.merge(base, %{type: :done, status: status, epoch: length(losses) - 1})
       )
@@ -43,17 +43,17 @@ defmodule TrainViz.RunsTest do
   end
 
   test "a recording carries what describes the run, and a summary", %{tmp_dir: dir} do
-    path = Path.join(dir, "a.tvr")
+    path = Path.join(dir, "a.tycho")
     x = Nx.iota({10, 3}, type: :f32)
 
-    TrainViz.record(path,
+    Tycho.record(path,
       run: "adam",
       params: false,
       hyperparams: [batch: 32],
       note: "first try",
       tags: [:baseline],
       data: {x, Nx.iota({10})},
-      model: TrainViz.Topology.new(3, [{2, :tanh}])
+      model: Tycho.Topology.new(3, [{2, :tanh}])
     )
 
     emit_run("adam", [0.9, 0.5, 0.6], hyperparams: %{lr: 0.01})
@@ -74,7 +74,7 @@ defmodule TrainViz.RunsTest do
     assert :timing in run.has and :validation in run.has
     refute :params in run.has
     assert run.data.shapes == [{10, 3}, {10}]
-    assert run.data.fingerprint == elem(TrainViz.Selection.link(x, []), 1)
+    assert run.data.fingerprint == elem(Tycho.Selection.link(x, []), 1)
     assert run.topology.layers == [%{name: "dense_0", units: 2, activation: "tanh"}]
     assert run.backend =~ "BinaryBackend"
     assert is_binary(run.versions.nx) and run.versions.elixir == System.version()
@@ -85,22 +85,22 @@ defmodule TrainViz.RunsTest do
 
   test "status: stopped, running, interrupted, halted", %{tmp_dir: dir} do
     # Stopped before the training ended: a summary, no :done.
-    rec = TrainViz.record(Path.join(dir, "stopped.tvr"), run: "s", until: :stop, git: false)
+    rec = Tycho.record(Path.join(dir, "stopped.tycho"), run: "s", until: :stop, git: false)
     emit_run("s", [0.5], done: nil)
     Recorder.stop(rec)
 
     # Still recording.
-    running = TrainViz.record(Path.join(dir, "running.tvr"), run: "r", git: false)
+    running = Tycho.record(Path.join(dir, "running.tycho"), run: "r", git: false)
     emit_run("r", [0.5], done: nil)
 
     # The recorder died without writing its summary.
-    dead = TrainViz.record(Path.join(dir, "dead.tvr"), run: "d", git: false)
+    dead = Tycho.record(Path.join(dir, "dead.tycho"), run: "d", git: false)
     emit_run("d", [0.5, 0.4], done: nil)
     :sys.get_state(dead)
     Process.exit(dead, :kill)
-    TrainViz.stop({Recorder, Path.expand(Path.join(dir, "dead.tvr"))})
+    Tycho.stop({Recorder, Path.expand(Path.join(dir, "dead.tycho"))})
 
-    TrainViz.record(Path.join(dir, "halted.tvr"), run: "h", git: false)
+    Tycho.record(Path.join(dir, "halted.tycho"), run: "h", git: false)
     emit_run("h", [0.5], done: :halted)
     :sys.get_state(running)
 
@@ -112,8 +112,10 @@ defmodule TrainViz.RunsTest do
     Recorder.stop(running)
   end
 
-  test "recordings of format 1 are listed from their events", %{tmp_dir: dir} do
-    path = Path.join(dir, "old.tvr")
+  test "recordings of format 1 (TrainViz, .tvr) are listed from their events", %{tmp_dir: dir} do
+    # Tycho was named TrainViz before: its recordings, their tags and their .tvr files.
+    File.mkdir_p!(Path.join(dir, "old"))
+    path = Path.join([dir, "old", "old.tvr"])
 
     frames = [
       {:train_viz_recording, 1,
@@ -129,7 +131,13 @@ defmodule TrainViz.RunsTest do
     )
 
     assert [%Run{name: "old", status: :completed, epochs: 2, duration_ms: 10} = run] =
-             Runs.list(path)
+             Runs.list(dir)
+
+    assert Recorder.decode(:erlang.term_to_binary({:train_viz_summary, "s", %{}})) ==
+             {:summary, "s", %{}}
+
+    assert Recorder.decode(:erlang.term_to_binary({:train_viz_annotation, {"s", "r"}, %{}})) ==
+             {:annotation, {"s", "r"}, %{}}
 
     assert run.started_at == ~U[2026-01-02 03:04:05Z] and run.best["loss"] == {0.5, 1}
 
@@ -139,10 +147,10 @@ defmodule TrainViz.RunsTest do
   end
 
   test "filters, differences, annotations and replaying one run", %{tmp_dir: dir} do
-    path = Path.join(dir, "many.tvr")
+    path = Path.join(dir, "many.tycho")
 
     for {name, lr, opt} <- [{"a", 0.1, :adam}, {"b", 0.01, :adam}, {"c", 0.1, :sgd}] do
-      TrainViz.record(path,
+      Tycho.record(path,
         run: name,
         params: false,
         git: false,
@@ -177,11 +185,11 @@ defmodule TrainViz.RunsTest do
 
     # Only that run's session is replayed, under another name.
     me = self()
-    TrainViz.listen(:runs_test, fn m, meta -> send(me, {:replayed, m, meta}) end)
+    Tycho.listen(:runs_test, fn m, meta -> send(me, {:replayed, m, meta}) end)
     assert Runs.replay(b, as: "b again") == length(Runs.events(b))
     assert_received {:replayed, _, %{run: "b again", type: :start}}
     refute_received {:replayed, _, %{run: "a"}}
-    TrainViz.stop(:runs_test)
+    Tycho.stop(:runs_test)
   end
 
   test "the Axon adapter records each run by itself", %{tmp_dir: dir} do
@@ -194,17 +202,17 @@ defmodule TrainViz.RunsTest do
       |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: lr),
         log: 0
       )
-      |> TrainViz.Axon.attach(
+      |> Tycho.Axon.attach(
         run: "sgd #{lr}",
         hyperparams: [lr: lr],
         model: model,
         record: [path: Path.join(dir, "runs"), tags: ["auto"], params: false]
       )
-      |> TrainViz.Axon.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
+      |> Tycho.Axon.run([{x, y}], Axon.ModelState.empty(), epochs: 2)
     end
 
     Process.sleep(50)
-    assert length(Path.wildcard(Path.join(dir, "runs/sgd-0.*.tvr"))) == 2
+    assert length(Path.wildcard(Path.join(dir, "runs/sgd-0.*.tycho"))) == 2
     runs = Runs.list(Path.join(dir, "runs"))
     assert Enum.map(runs, & &1.name) |> Enum.sort() == ["sgd 0.1", "sgd 0.5"]
 
@@ -215,21 +223,21 @@ defmodule TrainViz.RunsTest do
     end
 
     assert_raise ArgumentError, ~r/record: needs a :path/, fn ->
-      TrainViz.Axon.attach(Axon.Loop.trainer(model, :mean_squared_error, :sgd),
+      Tycho.Axon.attach(Axon.Loop.trainer(model, :mean_squared_error, :sgd),
         record: [note: "x"]
       )
     end
   end
 
   test "the widget lists, annotates and opens runs", %{tmp_dir: dir} do
-    path = Path.join(dir, "w.tvr")
-    TrainViz.record(path, run: "w", git: false)
+    path = Path.join(dir, "w.tycho")
+    Tycho.record(path, run: "w", git: false)
     emit_run("w", [0.5, 0.25], hyperparams: %{lr: 0.1})
-    TrainViz.record(path, run: "v", git: false, params: false)
+    Tycho.record(path, run: "v", git: false, params: false)
     emit_run("v", [0.6, 0.35], hyperparams: %{lr: 0.2})
     Process.sleep(50)
 
-    layout = TrainViz.Kino.Runs.new(dir, id: :runs_widget)
+    layout = Tycho.Kino.Runs.new(dir, id: :runs_widget)
     %Kino.Layout{items: [widget, _frame]} = layout
     %{runs: [v, w], differences: ["lr"]} = connect(widget)
 
@@ -248,25 +256,25 @@ defmodule TrainViz.RunsTest do
     # Opening a run replays it into widgets listening under its replay name.
     me = self()
     [run] = Runs.list(dir, name: "w")
-    as = TrainViz.Kino.Runs.replay_name(run)
-    TrainViz.listen(:runs_widget_test, fn _, meta -> send(me, {:got, meta.type}) end, run: as)
+    as = Tycho.Kino.Runs.replay_name(run)
+    Tycho.listen(:runs_widget_test, fn _, meta -> send(me, {:got, meta.type}) end, run: as)
     push_event(widget, "open", %{"key" => w.key})
     assert_receive {:got, :done}, 2000
 
-    handlers = for %{id: id} <- :telemetry.list_handlers(TrainViz.event()), do: id
+    handlers = for %{id: id} <- :telemetry.list_handlers(Tycho.event()), do: id
     assert {{:runs_widget, :curves}, {:run, as}} in handlers
     assert {{:runs_widget, :histograms}, {:run, as}} in handlers
-    TrainViz.stop(:runs_widget_test)
+    Tycho.stop(:runs_widget_test)
 
     push_event(widget, "refresh", %{})
     assert_broadcast_event(widget, "runs", %{runs: [_, _]})
   end
 
   test "Compare follows only the runs it is given" do
-    TrainViz.Kino.Compare.new(runs: ["mine"], metrics: ["loss"], id: :compare_only)
+    Tycho.Kino.Compare.new(runs: ["mine"], metrics: ["loss"], id: :compare_only)
     # Nothing to assert on the chart from here; it must simply ignore other runs.
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :step, step: 1, run: "other"})
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :step, step: 1, run: "mine"})
-    TrainViz.stop(:compare_only)
+    Tycho.emit(%{"loss" => 1.0}, %{type: :step, step: 1, run: "other"})
+    Tycho.emit(%{"loss" => 1.0}, %{type: :step, step: 1, run: "mine"})
+    Tycho.stop(:compare_only)
   end
 end

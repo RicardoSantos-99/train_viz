@@ -1,15 +1,15 @@
-defmodule TrainViz.Kino.GradientFlowTest do
+defmodule Tycho.Kino.GradientFlowTest do
   use ExUnit.Case, async: false
   import Kino.Test
 
-  alias TrainViz.Linalg
+  alias Tycho.Linalg
 
   setup :configure_livebook_bridge
 
   defp layer(k), do: %{"kernel" => Nx.tensor(k, type: :f32), "bias" => Nx.tensor([0.0])}
 
   test "gradient norms and update ratios per layer, input side first" do
-    widget = TrainViz.Kino.GradientFlow.new(id: :flow_basic)
+    widget = Tycho.Kino.GradientFlow.new(id: :flow_basic)
     data = connect(widget)
     assert data.rows == []
 
@@ -17,10 +17,10 @@ defmodule TrainViz.Kino.GradientFlowTest do
     p1 = %{"dense_1" => layer([[2.0]]), "dense_0" => layer([[1.0, 2.0]])}
     grads = %{"dense_0" => layer([[3.0, 4.0]]), "dense_1" => layer([[1.0e-9]])}
 
-    TrainViz.emit(%{}, %{type: :start, params: p0})
+    Tycho.emit(%{}, %{type: :start, params: p0})
     assert_broadcast_event(widget, "reset", %{rows: [], columns: []})
 
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 1, params: p1, gradients: grads})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 1, params: p1, gradients: grads})
     assert_broadcast_event(widget, "reset", %{rows: rows, columns: [column]})
     assert Enum.map(rows, & &1.name) == ["dense_0", "dense_1"]
     assert [g0, g1] = column.gradient
@@ -31,7 +31,7 @@ defmodule TrainViz.Kino.GradientFlowTest do
     assert u1 == +0.0
 
     # Later epochs come one column at a time; without gradients that view is nil.
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 2, params: p0})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 2, params: p0})
     assert_broadcast_event(widget, "column", %{epoch: 2, gradient: nil, update: [u, +0.0]})
     assert_in_delta u, 1.0 / :math.sqrt(2.0), 1.0e-6
 
@@ -39,7 +39,7 @@ defmodule TrainViz.Kino.GradientFlowTest do
   end
 
   test "non-finite gradients are marked, and deep models are grouped into blocks" do
-    widget = TrainViz.Kino.GradientFlow.new(id: :flow_blocks)
+    widget = Tycho.Kino.GradientFlow.new(id: :flow_blocks)
     connect(widget)
 
     params =
@@ -49,15 +49,15 @@ defmodule TrainViz.Kino.GradientFlowTest do
 
     grads = Map.put(params, "block_0_dense_0", layer([[:nan]]))
 
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 1, params: params, gradients: grads})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 1, params: params, gradients: grads})
     assert_broadcast_event(widget, "reset", %{rows: rows, columns: [column]})
     assert length(rows) < 20
     assert Enum.sum(Enum.map(rows, & &1.members)) == 20
     assert hd(column.gradient) == "nan"
 
     # The norm of a block combines its layers: √(Σ‖g‖²).
-    names = params |> TrainViz.Topology.kernel_layers() |> Enum.map(&elem(&1, 0))
-    groups = TrainViz.Blocks.group(names)
+    names = params |> Tycho.Topology.kernel_layers() |> Enum.map(&elem(&1, 0))
+    groups = Tycho.Blocks.group(names)
     assert Enum.map(groups, &elem(&1, 0)) == Enum.map(rows, & &1.name)
 
     for {{_, members}, g} <- Enum.zip(groups, column.gradient), is_number(g) do
@@ -78,12 +78,12 @@ defmodule TrainViz.Kino.GradientFlowTest do
     {noise, _} = Nx.Random.uniform(key, shape: {64, 1})
     y = Nx.greater(noise, 0.5)
 
-    widget = TrainViz.Kino.GradientFlow.new(model, id: :flow_deep)
+    widget = Tycho.Kino.GradientFlow.new(model, id: :flow_deep)
     connect(widget)
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 0.1))
-    |> TrainViz.Axon.attach(
+    |> Tycho.Axon.attach(
       model: model,
       loss: :binary_cross_entropy,
       gradients: {x[0..31], y[0..31]}

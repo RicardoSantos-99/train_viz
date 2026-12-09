@@ -1,6 +1,6 @@
-defmodule TrainViz.Kino.GenerationsTest do
+defmodule Tycho.Kino.GenerationsTest do
   use ExUnit.Case, async: false
-  alias TrainViz.Kino.Generations
+  alias Tycho.Kino.Generations
 
   test "summary computes quartiles and samples large populations" do
     r = Generations.summary(%{generation: 2, fitness: Enum.map(0..999, &(&1 / 1.0))})
@@ -17,17 +17,17 @@ defmodule TrainViz.Kino.GenerationsTest do
     w = Generations.new(id: :test_generations, range: {0, 1})
 
     for g <- 0..4 do
-      TrainViz.Genetic.generation(g, Enum.map(1..30, &(&1 / 30 * g / 4)),
+      Tycho.Genetic.generation(g, Enum.map(1..30, &(&1 / 30 * g / 4)),
         population: Nx.iota({30, 5})
       )
     end
 
     assert Process.alive?(w.pid)
 
-    assert :telemetry.list_handlers([:train_viz, :event])
+    assert :telemetry.list_handlers([:tycho, :event])
            |> Enum.any?(&(&1.id == :test_generations))
 
-    TrainViz.stop(:test_generations)
+    Tycho.stop(:test_generations)
 
     assert_raise ArgumentError, ~r/:range/, fn -> Generations.new(id: :t, range: {1, 0}) end
   end

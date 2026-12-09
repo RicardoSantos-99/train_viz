@@ -1,11 +1,11 @@
 # Can I watch a PyTorch training here?
 
-Most neural networks are trained in Python. TrainViz's widgets do not care where the
+Most neural networks are trained in Python. Tycho's widgets do not care where the
 events come from: a training in PyTorch, Lightning or the Hugging Face Trainer sends them
 through a small Python package, and every widget that draws metrics draws it, with
 Pause, Stop and the learning rate going back.
 
-The package is `train_viz`, in this library's `priv/python`. It is pure Python (3.9 or
+The package is `tycho`, in this library's `priv/python`. It is pure Python (3.9 or
 later) and depends on nothing; the callbacks import Lightning or `transformers` only
 when used.
 
@@ -16,18 +16,18 @@ operating system process as Elixir. Add `{:pythonx, "~> 0.4.12"}` to the setup a
 Python packages to its `pyproject.toml` cell, then:
 
 ```elixir
-tv = TrainViz.Python.listen()
-TrainViz.Kino.Progress.new(run: "adam")
+tv = Tycho.Python.listen()
+Tycho.Kino.Progress.new(run: "adam")
 ```
 
 `listen/1` starts the process that receives the events and puts `priv/python` on
-Python's `sys.path`, so `import train_viz` needs no install. Python cells see Elixir's
+Python's `sys.path`, so `import tycho` needs no install. Python cells see Elixir's
 variables, `tv` included:
 
 ```python
-import torch, train_viz
+import torch, tycho
 
-run = train_viz.Run("adam", pid=tv, hyperparams={"lr": 1e-3})
+run = tycho.Run("adam", pid=tv, hyperparams={"lr": 1e-3})
 run.start(epochs=30, steps_per_epoch=len(loader), optimizer=optimizer)
 for epoch in range(30):
     for x, y in loader:
@@ -42,25 +42,25 @@ run.done()
 * `run.step(loss=...)` after each batch: every `every` steps (default 10) a step event
   with the mean loss of those steps; other keyword arguments are metrics too.
 * `run.epoch(...)` after each epoch, with its metrics. `val_loss`, `eval_loss`,
-  `val/acc` are named as TrainViz names them (`validation_loss`,
+  `val/acc` are named as Tycho names them (`validation_loss`,
   `validation_accuracy`); without `loss`, the mean of the epoch's steps.
-* `run.done()` at the end; `with train_viz.Run(...) as run:` does it, as `failed` when
+* `run.done()` at the end; `with tycho.Run(...) as run:` does it, as `failed` when
   the block raises.
 
 Each event goes to Elixir with Pythonx's `send_tagged_object`, as the bytes of
-TrainViz's recording format, and comes out as a TrainViz event: a recording
-(`TrainViz.record/2`), the terminal, the runs table, the report and the diagnosis take
+Tycho's recording format, and comes out as a Tycho event: a recording
+(`Tycho.record/2`), the terminal, the runs table, the report and the diagnosis take
 it like any other.
 
 ## Pause, Stop, the learning rate
 
-The buttons of `TrainViz.Kino.Progress`, or `TrainViz.Control` from code, reach the
+The buttons of `Tycho.Kino.Progress`, or `Tycho.Control` from code, reach the
 Python run:
 
 * **Pause**: `run.step` waits until Resume.
 * **Stop**: `run.step` and `run.epoch` return `False`; the loop breaks, `run.done()`
   ends the run as `halted`.
-* **The learning rate** (the slider, ÷2 and ×2, `TrainViz.Control.change/2`): the
+* **The learning rate** (the slider, ÷2 and ×2, `Tycho.Control.change/2`): the
   optimizer given to `start` (anything with `param_groups`, as every `torch.optim`
   optimizer) takes the new rate in its first group; the other groups keep their
   proportion to it (a lower rate for a pretrained backbone stays lower). A scheduler
@@ -68,17 +68,17 @@ Python run:
   on from the new rate instead of overwriting it at its next step.
 * **Checkpoint**: the bridge keeps none itself; give `on_checkpoint=` to the `Run` (a
   function of the reason) to save one your way.
-* **Breakpoints**: at the end of each epoch, `run.epoch` waits until TrainViz has
-  decided on it, as an Axon training does: a finding that `TrainViz.Diagnosis.act/2`
-  (or `TrainViz.Kino.Diagnosis` with `on:`) answers with `:break` pauses the training
+* **Breakpoints**: at the end of each epoch, `run.epoch` waits until Tycho has
+  decided on it, as an Axon training does: a finding that `Tycho.Diagnosis.act/2`
+  (or `Tycho.Kino.Diagnosis` with `on:`) answers with `:break` pauses the training
   *at the end of that epoch*, before the next one starts; a loss spike (below), right
   after its step. Without a decision to make, the wait is the time Elixir takes to read
   the event: a few milliseconds.
 
-`TrainViz.Python` writes these into the Python run while it trains (Python takes them
+`Tycho.Python` writes these into the Python run while it trains (Python takes them
 at its next step, or at the end of the epoch). In a training that holds Python's lock
 for long (one huge step), they wait for it. Through a recording (`path=` alone, below),
-the training waits for its follower in the same way: `TrainViz.Remote.tail/2` answers
+the training waits for its follower in the same way: `Tycho.Remote.tail/2` answers
 each decision in the control file, after the requests it made, so a breakpoint is as
 exact as through Pythonx; the wait is a poll of the tail (250 ms by default). A
 training that no follower answers does not wait, and one whose follower goes away
@@ -87,9 +87,9 @@ waits 10 seconds once, then no more.
 ## Lightning and the Hugging Face Trainer
 
 ```python
-from train_viz.lightning import TrainVizCallback
+from tycho.lightning import TychoCallback
 
-trainer = L.Trainer(max_epochs=10, callbacks=[TrainVizCallback("mlp", pid=tv)])
+trainer = L.Trainer(max_epochs=10, callbacks=[TychoCallback("mlp", pid=tv)])
 ```
 
 The loss that `training_step` returns (of the batch, not divided by the batches
@@ -97,15 +97,15 @@ accumulated), the metrics logged by the end of each epoch (`self.log("val_loss",
 `_step` variants are left out, `_epoch` ones lose the suffix), the hyperparameters of
 `save_hyperparameters()`. Stop sets `trainer.should_stop`; the first optimizer and its
 schedulers take a new learning rate. `flight=` is the flight recorder (below), with the
-module's `forward` as the model: `TrainVizCallback("mlp", pid=tv, flight={"loss":
+module's `forward` as the model: `TychoCallback("mlp", pid=tv, flight={"loss":
 F.cross_entropy})` takes the spikes apart with the weights their step started from (with
 manual optimization, those it left).
 
 ```python
-from train_viz.hf import TrainVizCallback
+from tycho.hf import TychoCallback
 
 trainer = Trainer(model=model, args=args, train_dataset=train, eval_dataset=val,
-                  callbacks=[TrainVizCallback("bert", pid=tv)])
+                  callbacks=[TychoCallback("bert", pid=tv)])
 ```
 
 The training loss as the Trainer logs it (every `logging_steps`), the evaluation at the
@@ -113,7 +113,7 @@ end of each epoch (`eval_loss` becomes `validation_loss`), the main arguments as
 hyperparameters. Stop sets `control.should_training_stop`; a new learning rate scales
 the scheduler's base rates, so the warmup and decay go on from it.
 
-The options of both are those of `train_viz.Run` (`pid=` or `path=`, `every=`,
+The options of both are those of `tycho.Run` (`pid=` or `path=`, `every=`,
 `hyperparams=`...). The Hugging Face Trainer gives its callbacks neither the loss of
 each step nor its batch: the flight recorder is not offered for it.
 
@@ -137,33 +137,33 @@ branch. One device only; a Hugging Face Trainer given an optimizer of its own
 On a GPU server or a cluster, the run writes a recording instead:
 
 ```python
-run = train_viz.Run("big", path="/shared/runs/big.tvr")
+run = tycho.Run("big", path="/shared/runs/big.tycho")
 ```
 
 Install the package there, from this repository:
 
 ```bash
-pip install "git+https://github.com/RicardoSantos-99/train_viz#subdirectory=priv/python"
+pip install "git+https://github.com/RicardoSantos-99/tycho#subdirectory=priv/python"
 ```
 
 The notebook follows the recording as it grows, as any recording
 (`guides/training_elsewhere.md`):
 
 ```elixir
-TrainViz.Kino.Progress.new(run: "big")
-TrainViz.Remote.tail("/shared/runs/big.tvr")
+Tycho.Kino.Progress.new(run: "big")
+Tycho.Remote.tail("/shared/runs/big.tycho")
 ```
 
-Pause, Stop and the learning rate go back through `/shared/runs/big.tvr.control`,
+Pause, Stop and the learning rate go back through `/shared/runs/big.tycho.control`,
 which the Python run reads every quarter of a second; so do the decisions the training
 waits for at the end of an epoch (breakpoints, above). Afterwards the recording is a run
-like any other: `TrainViz.Kino.Runs`, `TrainViz.Report.write/3`, `TrainViz.diagnose/2`.
+like any other: `Tycho.Kino.Runs`, `Tycho.Report.write/3`, `Tycho.diagnose/2`.
 Both `path=` and `pid=` can be given.
 
 ## The examples it gets wrong
 
 A classifier can say how it sees each example of a fixed sample, every epoch, and
-`TrainViz.Kino.Examples` sorts them as it does for Axon models: probably mislabeled,
+`Tycho.Kino.Examples` sorts them as it does for Axon models: probably mislabeled,
 never learned, forgotten, unstable, easy.
 
 ```python
@@ -178,18 +178,18 @@ for epoch in range(epochs):
 ```
 
 ```elixir
-TrainViz.Kino.Examples.new(run: "resnet", classes: ["cat", "dog", "bird"])
+Tycho.Kino.Examples.new(run: "resnet", classes: ["cat", "dog", "bird"])
 ```
 
 Only four numbers per example cross: the probability of its label, its margin, the
 class predicted and its probability, computed in Python. `index` is the examples' rows
 in the data, so the widget names them as the dataset does. A recording keeps them;
-`TrainViz.Examples.track/1` follows them without Kino. In Elixir, a loop that computes
-its own predictions sends the same with `TrainViz.Examples.emit/3`.
+`Tycho.Examples.track/1` follows them without Kino. In Elixir, a loop that computes
+its own predictions sends the same with `Tycho.Examples.emit/3`.
 
 ## Loss spikes: which examples?
 
-`flight=` in `run.start()` is the flight recorder of `TrainViz.Flight`: a step whose
+`flight=` in `run.start()` is the flight recorder of `Tycho.Flight`: a step whose
 loss is 4 times the median of the 50 steps before it is a spike, an event and a finding
 of the diagnosis (`"loss_spike"`, source `flight`), decided before the next step. Given
 the model and the loss function, the training takes the step apart itself, in Python,
@@ -212,7 +212,7 @@ for epoch in range(10):
 ```
 
 ```elixir
-TrainViz.Kino.Flight.new(run: "resnet")
+Tycho.Kino.Flight.new(run: "resnet")
 ```
 
 `flight=True` finds the spikes without taking them apart. The options are those of the
@@ -221,8 +221,8 @@ Axon adapter (`factor`, `window`, `keep`: the first 5 spikes are taken apart), w
 gives the spike the weights its step started from; after it, the weights it left. The
 model's `.grad` and its mode (train or eval) are left as they were; dropout is off while
 the step is taken apart. Only the shares, losses, targets, predictions and the first 8
-inputs of each example cross, and a recording keeps them: `TrainViz.Kino.Flight.new(
-recording: path)` and `TrainViz.Flight.explain/2` read them back. Taking a step apart
+inputs of each example cross, and a recording keeps them: `Tycho.Kino.Flight.new(
+recording: path)` and `Tycho.Flight.explain/2` read them back. Taking a step apart
 costs a few forward passes (the shares of all the examples come from one forward-mode
 derivative, `torch.func.jvp`) and a backward pass for each of the 12 largest (the length
 of its own gradient): on a CPU, 1.2 s for a small convolutional network and a batch of
@@ -232,7 +232,7 @@ through is taken apart that slower way.
 ## What if, against chance
 
 Would a lower learning rate from epoch 12 have helped? `run.what_if` answers as
-`TrainViz.WhatIf` does for an Axon training: the change in a few branches, and as many
+`Tycho.WhatIf` does for an Axon training: the change in a few branches, and as many
 placebo branches without it, all from the same point, a treatment and the placebo of
 its seed seeded alike (the same batches in the same order, the same dropout), so that
 only the change differs between them; the placebos show how far chance alone goes.
@@ -255,7 +255,7 @@ for e in range(epochs):
 ```
 
 ```elixir
-TrainViz.Kino.WhatIf.new(run: "resnet")
+Tycho.Kino.WhatIf.new(run: "resnet")
 ```
 
 * **The state.** Before each branch, the objects given (anything with `state_dict()`
@@ -263,7 +263,7 @@ TrainViz.Kino.WhatIf.new(run: "resnet")
   PyTorch's random generators are seeded with the branch's seed: a DataLoader that
   shuffles draws its order from PyTorch's generator, and dropout its masks. Afterwards
   the objects and the generators are put back again: the training goes on as if the
-  experiment had not happened. `train_viz.State` does the keeping, and can be used
+  experiment had not happened. `tycho.State` does the keeping, and can be used
   alone.
 * **The change.** A learning rate, or any other setting of the optimizer's
   `param_groups` (`weight_decay`, `momentum`...), is set before the branch trains (a
@@ -276,15 +276,15 @@ TrainViz.Kino.WhatIf.new(run: "resnet")
   them pair exactly.
 
 The branches are runs of the recording (or of `pid=`), with where they came from:
-`TrainViz.WhatIf.recorded/2` reads the experiments of a recording afterwards, and the
+`Tycho.WhatIf.recorded/2` reads the experiments of a recording afterwards, and the
 verdict of each goes to the diagnosis as a finding while a widget or
-`TrainViz.WhatIf.follow/1` follows them. `run.what_if` returns the pairs, the mean
-difference and the placebo's spread; the interval and the verdict are TrainViz's.
+`Tycho.WhatIf.follow/1` follows them. `run.what_if` returns the pairs, the mean
+difference and the placebo's spread; the interval and the verdict are Tycho's.
 
 ### Asked from here
 
 Given the epoch function and the state at its start, the training is asked from
-TrainViz too, while it trains (the callbacks of Lightning and the Hugging Face Trainer
+Tycho too, while it trains (the callbacks of Lightning and the Hugging Face Trainer
 need nothing more: see above):
 
 ```python
@@ -297,12 +297,12 @@ run.done()
 ```
 
 ```elixir
-TrainViz.Kino.WhatIf.new(run: "resnet",
+Tycho.Kino.WhatIf.new(run: "resnet",
   changes: [[learning_rate: 3.0e-4], [weight_decay: 0.05], [dropout: 0.3]])
 ```
 
-**What if?** in the widget (or `TrainViz.WhatIf.ask/3` on a process of
-`TrainViz.WhatIf.follow/1`) sends the experiment to the training: at the end of its
+**What if?** in the widget (or `Tycho.WhatIf.ask/3` on a process of
+`Tycho.WhatIf.follow/1`) sends the experiment to the training: at the end of its
 current epoch, `run.epoch` trains the branches before it returns, then the training
 goes on as before. **Continue with it** has the training itself go on with the change,
 from the end of its current epoch: the optimizer takes its settings, and `run.change`
@@ -313,9 +313,9 @@ A breakpoint asks too: the training stops at the first epoch it overfits, and te
 more weight decay against chance from there while it waits.
 
 ```elixir
-follower = TrainViz.WhatIf.follow(run: "resnet")
+follower = Tycho.WhatIf.follow(run: "resnet")
 
-TrainViz.Diagnosis.act(
+Tycho.Diagnosis.act(
   %{"overfitting" => [:break, {:what_if, follower, [weight_decay: 0.05]}]},
   run: "resnet"
 )
@@ -323,14 +323,14 @@ TrainViz.Diagnosis.act(
 
 Paused, a training still answers: the experiments asked while it waits at the end of
 an epoch train there. Through a recording (`path=` alone) followed by
-`TrainViz.Remote.tail/2`, the same: a breakpoint's experiment starts at the end of the
+`Tycho.Remote.tail/2`, the same: a breakpoint's experiment starts at the end of the
 epoch that showed the finding.
 
 ## What does not cross
 
 The weights stay in Python: the widgets that predict or look inside a model
 (Regression, Decision, Histograms, GradientFlow, Landscape) need an Axon model or a
-`TrainViz.Topology`. Sending tensors to Nx would cost a copy per epoch and Python's lock
+`Tycho.Topology`. Sending tensors to Nx would cost a copy per epoch and Python's lock
 while it is made; it may come later. The examples cross as their predictions only, the
 experiments of `run.what_if` as their branches' metrics, and the loss spikes as their
 examples' shares (see above).

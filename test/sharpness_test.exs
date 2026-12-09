@@ -1,6 +1,6 @@
-defmodule TrainViz.SharpnessTest do
+defmodule Tycho.SharpnessTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Sharpness
+  alias Tycho.Sharpness
 
   # A quadratic bowl: loss = Σ c·(w − 1)², minimum at w = 1; larger c is sharper.
   defp bowl(c) do
@@ -65,7 +65,7 @@ defmodule TrainViz.SharpnessTest do
   end
 end
 
-defmodule TrainViz.Kino.SharpnessTest do
+defmodule Tycho.Kino.SharpnessTest do
   use ExUnit.Case, async: false
   import Kino.Test
 
@@ -83,7 +83,7 @@ defmodule TrainViz.Kino.SharpnessTest do
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)
 
     widget =
-      TrainViz.Kino.Sharpness.new(model, {x, y},
+      Tycho.Kino.Sharpness.new(model, {x, y},
         loss: :binary_cross_entropy,
         directions: 4,
         id: :sharpness_test
@@ -92,9 +92,9 @@ defmodule TrainViz.Kino.SharpnessTest do
     data = connect(widget)
     assert data.results == []
 
-    TrainViz.emit(%{}, %{type: :start, run: "a", params: state.data})
-    TrainViz.emit(%{}, %{type: :epoch, run: "a", epoch: 0, params: state.data})
-    TrainViz.emit(%{}, %{type: :done, run: "a", status: :completed})
+    Tycho.emit(%{}, %{type: :start, run: "a", params: state.data})
+    Tycho.emit(%{}, %{type: :epoch, run: "a", epoch: 0, params: state.data})
+    Tycho.emit(%{}, %{type: :done, run: "a", status: :completed})
 
     assert_broadcast_event(
       widget,
@@ -105,7 +105,7 @@ defmodule TrainViz.Kino.SharpnessTest do
 
     assert length(d) == 4
 
-    TrainViz.Kino.Sharpness.measure(widget, "b", state)
+    Tycho.Kino.Sharpness.measure(widget, "b", state)
 
     assert_broadcast_event(
       widget,
@@ -114,9 +114,9 @@ defmodule TrainViz.Kino.SharpnessTest do
       10_000
     )
 
-    TrainViz.emit(%{}, %{type: :done, run: "c", status: :completed})
+    Tycho.emit(%{}, %{type: :done, run: "c", status: :completed})
     assert_broadcast_event(widget, "state", %{error: "c ended without weights" <> _}, 2000)
 
-    TrainViz.stop(:sharpness_test)
+    Tycho.stop(:sharpness_test)
   end
 end

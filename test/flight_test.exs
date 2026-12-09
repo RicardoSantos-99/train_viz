@@ -1,7 +1,7 @@
-defmodule TrainViz.FlightTest do
+defmodule Tycho.FlightTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Flight
+  alias Tycho.Flight
 
   # y = 2·x₀ − x₁ + noise, and one target in the data 40 times too large: row 5 of
   # batch 30 (of 40 batches of 16).
@@ -26,7 +26,7 @@ defmodule TrainViz.FlightTest do
     collector = Flight.collect(run: "flight", id: :flight_test)
     me = self()
 
-    TrainViz.listen(:flight_findings, fn _m, meta ->
+    Tycho.listen(:flight_findings, fn _m, meta ->
       if meta[:type] == :findings and meta[:source] == "flight", do: send(me, {:finding, meta})
     end)
 
@@ -35,7 +35,7 @@ defmodule TrainViz.FlightTest do
       log: 0,
       seed: 0
     )
-    |> TrainViz.Axon.attach(run: "flight", flight: [keep: 2])
+    |> Tycho.Axon.attach(run: "flight", flight: [keep: 2])
     |> Axon.Loop.run(Flight.batches(train), Axon.ModelState.empty(), epochs: 3)
 
     spikes = Flight.spikes(collector)
@@ -84,33 +84,33 @@ defmodule TrainViz.FlightTest do
     assert [%{row: 5} | _] = f.examples
     assert length(f.examples) == 3
 
-    TrainViz.stop(:flight_test)
-    TrainViz.stop(:flight_findings)
+    Tycho.stop(:flight_test)
+    Tycho.stop(:flight_findings)
   end
 
   test "without batches/1 the spike is found, but not its batch; a recording keeps them",
        %{} do
     {_x, _y, train} = data()
-    dir = Path.join(System.tmp_dir!(), "train_viz_flight_test")
+    dir = Path.join(System.tmp_dir!(), "tycho_flight_test")
     File.rm_rf!(dir)
-    path = Path.join(dir, "f.tvr")
+    path = Path.join(dir, "f.tycho")
     # A batch left by an earlier training in this process is not this training's.
     {x, y, _} = data()
-    Process.put({TrainViz.Flight, :batch}, {7, {x[0..1], y[0..1]}})
+    Process.put({Tycho.Flight, :batch}, {7, {x[0..1], y[0..1]}})
 
     model()
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.01),
       log: 0,
       seed: 0
     )
-    |> TrainViz.Axon.attach(run: "flight2", flight: true, record: path)
+    |> Tycho.Axon.attach(run: "flight2", flight: true, record: path)
     |> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 1)
 
     assert [%{step: 31, flight: %{batch: nil, model_state: %Axon.ModelState{}}} = s] =
              Flight.spikes(path)
 
-    assert Flight.explain(s, model(), :mean_squared_error).text =~ "TrainViz.Flight.batches/1"
-    assert Process.get({TrainViz.Flight, :batch}) == nil
+    assert Flight.explain(s, model(), :mean_squared_error).text =~ "Tycho.Flight.batches/1"
+    assert Process.get({Tycho.Flight, :batch}) == nil
 
     assert_raise ArgumentError, ~r/limit:/, fn ->
       Flight.explain(s, model(), :mean_squared_error, limit: 0)
@@ -121,10 +121,10 @@ defmodule TrainViz.FlightTest do
 
   test "a breakpoint on a spike pauses the training right after its step" do
     {_x, _y, train} = data()
-    TrainViz.Control.reset("fb")
+    Tycho.Control.reset("fb")
     me = self()
 
-    TrainViz.listen(:flight_break, fn _m, meta ->
+    Tycho.listen(:flight_break, fn _m, meta ->
       case meta do
         %{type: :step, run: "fb"} -> send(me, {:step, meta.step})
         %{type: :change, change: :break, run: "fb"} -> send(me, {:break, meta})
@@ -133,7 +133,7 @@ defmodule TrainViz.FlightTest do
       end
     end)
 
-    TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "fb", id: :flight_act)
+    Tycho.Diagnosis.act(%{"loss_spike" => :break}, run: "fb", id: :flight_act)
 
     training =
       Task.async(fn ->
@@ -142,25 +142,25 @@ defmodule TrainViz.FlightTest do
           log: 0,
           seed: 0
         )
-        |> TrainViz.Axon.attach(run: "fb", flight: true, every: 1)
+        |> Tycho.Axon.attach(run: "fb", flight: true, every: 1)
         |> Axon.Loop.run(Flight.batches(train), Axon.ModelState.empty(), epochs: 2)
       end)
 
     assert_receive {:break, %{finding: "loss_spike", title: "Loss spike at step 31"}}, 30_000
     assert_receive {:checkpoint, "loss_spike"}, 5_000
     Process.sleep(300)
-    assert TrainViz.Control.status("fb") == :pause
+    assert Tycho.Control.status("fb") == :pause
     assert Enum.max(steps([])) == 31
 
     # The second spike (step 71) does not break again: an action is taken once a run.
-    TrainViz.Control.request("fb", :resume)
+    Tycho.Control.request("fb", :resume)
     Task.await(training, 60_000)
     assert Enum.max(steps([])) == 80
     refute_received {:break, _}
 
-    TrainViz.stop(:flight_break)
-    TrainViz.stop(:flight_act)
-    TrainViz.Control.reset("fb")
+    Tycho.stop(:flight_break)
+    Tycho.stop(:flight_act)
+    Tycho.Control.reset("fb")
   end
 
   defp steps(acc) do
@@ -176,23 +176,23 @@ defmodule TrainViz.FlightTest do
       Axon.Loop.trainer(model(), :mean_squared_error, :adam, log: 0)
 
     assert_raise ArgumentError, ~r/factor/, fn ->
-      TrainViz.Axon.attach(loop, flight: [factor: 0.5])
+      Tycho.Axon.attach(loop, flight: [factor: 0.5])
     end
 
-    assert_raise ArgumentError, ~r/keep/, fn -> TrainViz.Axon.attach(loop, flight: [keep: 0]) end
+    assert_raise ArgumentError, ~r/keep/, fn -> Tycho.Axon.attach(loop, flight: [keep: 0]) end
 
     assert_raise ArgumentError, ~r/flight: expects/, fn ->
-      TrainViz.Axon.attach(loop, flight: 3)
+      Tycho.Axon.attach(loop, flight: 3)
     end
   end
 end
 
-defmodule TrainViz.Kino.FlightTest do
+defmodule Tycho.Kino.FlightTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
 
-  alias TrainViz.FlightTest, as: F
+  alias Tycho.FlightTest, as: F
 
   setup :configure_livebook_bridge
 
@@ -202,7 +202,7 @@ defmodule TrainViz.Kino.FlightTest do
       log: 0,
       seed: 0
     )
-    |> TrainViz.Axon.attach(attach)
+    |> Tycho.Axon.attach(attach)
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 2)
   end
 
@@ -210,7 +210,7 @@ defmodule TrainViz.Kino.FlightTest do
     {_x, _y, train} = F.data()
 
     widget =
-      TrainViz.Kino.Flight.new(
+      Tycho.Kino.Flight.new(
         run: "kf",
         model: F.model(),
         loss: :mean_squared_error,
@@ -218,7 +218,7 @@ defmodule TrainViz.Kino.FlightTest do
       )
 
     assert %{spikes: [], live: true, model: true, run: "kf"} = connect(widget)
-    train([run: "kf", flight: [keep: 1]], TrainViz.Flight.batches(train))
+    train([run: "kf", flight: [keep: 1]], Tycho.Flight.batches(train))
 
     assert_broadcast_event(
       widget,
@@ -237,18 +237,18 @@ defmodule TrainViz.Kino.FlightTest do
     assert %{step: 71, kept: false, explain: %{text: text}} = second
     assert text =~ "keep"
 
-    TrainViz.stop(:kino_flight_test)
+    Tycho.stop(:kino_flight_test)
   end
 
   test "the spikes of a recording, and the options it refuses" do
     {_x, _y, train} = F.data()
-    dir = Path.join(System.tmp_dir!(), "train_viz_kino_flight_test")
+    dir = Path.join(System.tmp_dir!(), "tycho_kino_flight_test")
     File.rm_rf!(dir)
-    path = Path.join(dir, "k.tvr")
-    train([run: "kr", flight: true, record: path], TrainViz.Flight.batches(train))
+    path = Path.join(dir, "k.tycho")
+    train([run: "kr", flight: true, record: path], Tycho.Flight.batches(train))
 
     widget =
-      TrainViz.Kino.Flight.new(recording: path, model: F.model(), loss: :mean_squared_error)
+      Tycho.Kino.Flight.new(recording: path, model: F.model(), loss: :mean_squared_error)
 
     assert %{live: false, spikes: [_, _]} = connect(widget)
 
@@ -260,16 +260,16 @@ defmodule TrainViz.Kino.FlightTest do
     )
 
     # Only the spikes of the run asked; none without model, nothing taken apart.
-    assert %{spikes: []} = connect(TrainViz.Kino.Flight.new(recording: path, run: "other"))
+    assert %{spikes: []} = connect(Tycho.Kino.Flight.new(recording: path, run: "other"))
 
     assert %{spikes: [%{explain: %{state: "model"}}, _], model: false} =
-             connect(TrainViz.Kino.Flight.new(recording: path))
+             connect(Tycho.Kino.Flight.new(recording: path))
 
     assert_raise ArgumentError, ~r/go together/, fn ->
-      TrainViz.Kino.Flight.new(model: F.model())
+      Tycho.Kino.Flight.new(model: F.model())
     end
 
-    assert_raise ArgumentError, ~r/recording:/, fn -> TrainViz.Kino.Flight.new(recording: 3) end
+    assert_raise ArgumentError, ~r/recording:/, fn -> Tycho.Kino.Flight.new(recording: 3) end
     File.rm_rf!(dir)
   end
 
@@ -299,7 +299,7 @@ defmodule TrainViz.Kino.FlightTest do
       layers: [%{name: "0", norm: 0.5}, %{name: "2", norm: 2.0}]
     }
 
-    widget = TrainViz.Kino.Flight.new(run: "pyfl", id: :kino_flight_python)
+    widget = Tycho.Kino.Flight.new(run: "pyfl", id: :kino_flight_python)
     assert %{spikes: [], model: false} = connect(widget)
 
     for {step, flight} <- [
@@ -308,7 +308,7 @@ defmodule TrainViz.Kino.FlightTest do
           {50, %{index: 9}},
           {60, nil}
         ] do
-      TrainViz.emit(%{"loss" => 9.0}, %{
+      Tycho.emit(%{"loss" => 9.0}, %{
         type: :spike,
         run: "pyfl",
         epoch: 0,
@@ -343,7 +343,7 @@ defmodule TrainViz.Kino.FlightTest do
 
     # explain/4 (with Axon) says the same of them, and explain/2 limits as it does.
     spike =
-      TrainViz.Flight.spike(%{"loss" => 9.0}, %{
+      Tycho.Flight.spike(%{"loss" => 9.0}, %{
         step: 31,
         epoch: 0,
         median: 1.0,
@@ -351,18 +351,18 @@ defmodule TrainViz.Kino.FlightTest do
         flight: %{explained: explained}
       })
 
-    assert TrainViz.Flight.explain(spike, F.model(), :mean_squared_error).text =~ "example 41"
-    assert [%{index: 41}] = TrainViz.Flight.explain(spike, limit: 1).examples
-    assert_raise ArgumentError, ~r/limit/, fn -> TrainViz.Flight.explain(spike, limit: 0) end
+    assert Tycho.Flight.explain(spike, F.model(), :mean_squared_error).text =~ "example 41"
+    assert [%{index: 41}] = Tycho.Flight.explain(spike, limit: 1).examples
+    assert_raise ArgumentError, ~r/limit/, fn -> Tycho.Flight.explain(spike, limit: 0) end
 
-    TrainViz.stop(:kino_flight_python)
+    Tycho.stop(:kino_flight_python)
 
     # Without a model, a kept Axon spike asks for one, while one beyond keep says why.
-    axon = TrainViz.Kino.Flight.new(run: "axfl", id: :kino_flight_axon)
+    axon = Tycho.Kino.Flight.new(run: "axfl", id: :kino_flight_axon)
     kept = %{batch: {Nx.tensor([[1.0]]), Nx.tensor([[1.0]])}, index: 0, model_state: %{}}
 
     for {step, flight} <- [{31, kept}, {40, nil}] do
-      TrainViz.emit(%{"loss" => 9.0}, %{
+      Tycho.emit(%{"loss" => 9.0}, %{
         type: :spike,
         run: "axfl",
         epoch: 0,
@@ -379,7 +379,7 @@ defmodule TrainViz.Kino.FlightTest do
     assert %{spikes: [%{explain: %{state: "model"}}, %{explain: %{state: "none"}}]} =
              connect(axon)
 
-    TrainViz.stop(:kino_flight_axon)
+    Tycho.stop(:kino_flight_axon)
   end
 
   test "targets given as class indices are shown by their names" do
@@ -402,7 +402,7 @@ defmodule TrainViz.Kino.FlightTest do
       Axon.Losses.categorical_cross_entropy(y, p, sparse: true, reduction: :mean)
     end
 
-    r = TrainViz.Flight.explain(spike, model, loss, classes: [:a, :b, :c])
+    r = Tycho.Flight.explain(spike, model, loss, classes: [:a, :b, :c])
     assert Enum.all?(r.examples, &(&1.target in ~w(a b c) and &1.prediction in ~w(a b c)))
     assert Enum.find(r.examples, &(&1.row == 2)).target == "c"
     assert_in_delta Enum.sum(Enum.map(r.examples, & &1.share)), 1.0, 1.0e-3

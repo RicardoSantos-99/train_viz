@@ -1,15 +1,15 @@
-defmodule TrainViz.MixProject do
+defmodule Tycho.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :train_viz,
+      app: :tycho,
       version: "0.1.0",
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "Live visualization of neural network training in Elixir (Nx, Axon, Kino).",
-      name: "TrainViz",
+      name: "Tycho",
       docs: docs()
     ]
   end
@@ -41,42 +41,42 @@ defmodule TrainViz.MixProject do
       extras: Enum.map(@guides, &"guides/#{&1}.md"),
       groups_for_extras: [Guides: ~r{guides/}],
       groups_for_modules: [
-        Widgets: [~r/^TrainViz\.Kino/, TrainViz.Selection],
+        Widgets: [~r/^Tycho\.Kino/, Tycho.Selection],
         Training: [
-          TrainViz.Axon,
-          TrainViz.Control,
-          TrainViz.Checkpoint,
-          TrainViz.Fork,
-          TrainViz.WhatIf,
-          TrainViz.Genetic,
-          TrainViz.Topology
+          Tycho.Axon,
+          Tycho.Control,
+          Tycho.Checkpoint,
+          Tycho.Fork,
+          Tycho.WhatIf,
+          Tycho.Genetic,
+          Tycho.Topology
         ],
         Analysis: [
-          TrainViz.Attention,
-          TrainViz.Attribution,
-          TrainViz.Blocks,
-          TrainViz.Calibration,
-          TrainViz.Conv,
-          TrainViz.Data,
-          TrainViz.Diagnosis,
-          TrainViz.Embeddings,
-          TrainViz.Examples,
-          TrainViz.Flight,
-          TrainViz.Health,
-          TrainViz.Image,
-          TrainViz.Landscape,
-          TrainViz.LRFinder,
-          TrainViz.Manifold,
-          TrainViz.Performance,
-          TrainViz.Race,
-          TrainViz.Regression,
-          TrainViz.Search,
-          TrainViz.Seeds,
-          TrainViz.Sharpness,
-          TrainViz.Slices
+          Tycho.Attention,
+          Tycho.Attribution,
+          Tycho.Blocks,
+          Tycho.Calibration,
+          Tycho.Conv,
+          Tycho.Data,
+          Tycho.Diagnosis,
+          Tycho.Embeddings,
+          Tycho.Examples,
+          Tycho.Flight,
+          Tycho.Health,
+          Tycho.Image,
+          Tycho.Landscape,
+          Tycho.LRFinder,
+          Tycho.Manifold,
+          Tycho.Performance,
+          Tycho.Race,
+          Tycho.Regression,
+          Tycho.Search,
+          Tycho.Seeds,
+          Tycho.Sharpness,
+          Tycho.Slices
         ],
-        Runs: [TrainViz.Run, TrainViz.Runs, TrainViz.Recorder, TrainViz.Remote, TrainViz.Python],
-        "Outside Livebook": [TrainViz.Report, TrainViz.Terminal]
+        Runs: [Tycho.Run, Tycho.Runs, Tycho.Recorder, Tycho.Remote, Tycho.Python],
+        "Outside Livebook": [Tycho.Report, Tycho.Terminal]
       ]
     ]
   end

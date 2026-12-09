@@ -1,7 +1,7 @@
-defmodule TrainViz.Kino.GraphTest do
+defmodule Tycho.Kino.GraphTest do
   use ExUnit.Case, async: true
   import Kino.Test
-  alias TrainViz.Kino.Graph
+  alias Tycho.Kino.Graph
 
   setup :configure_livebook_bridge
 
@@ -34,10 +34,10 @@ defmodule TrainViz.Kino.GraphTest do
 
   test "widget receives epoch events without breaking" do
     widget = Graph.new(id: :test_graph)
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: %{"dense_0" => dense(2, 1)}})
-    TrainViz.emit(%{loss: 1.0}, %{type: :step, step: 1})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: %{"dense_0" => dense(2, 1)}})
+    Tycho.emit(%{loss: 1.0}, %{type: :step, step: 1})
     assert Process.alive?(widget.pid)
-    TrainViz.stop(:test_graph)
+    Tycho.stop(:test_graph)
   end
 
   test "widget from an Axon model, with samples" do
@@ -45,14 +45,14 @@ defmodule TrainViz.Kino.GraphTest do
     x = Nx.iota({5, 2}, type: :f32)
     widget = Graph.new(model, id: :test_graph_model, samples: x, labels: Nx.iota({5, 1}))
 
-    TrainViz.emit(%{}, %{
+    Tycho.emit(%{}, %{
       type: :epoch,
       epoch: 0,
       params: %{"dense_0" => dense(2, 3), "dense_1" => dense(3, 1)}
     })
 
     assert Process.alive?(widget.pid)
-    TrainViz.stop(:test_graph_model)
+    Tycho.stop(:test_graph_model)
   end
 
   test "validates the style options" do
@@ -77,7 +77,7 @@ defmodule TrainViz.Kino.GraphTest do
       Graph.new(model, id: :test_style, shape: :hexagon)
     end
 
-    TrainViz.stop(:test_style)
+    Tycho.stop(:test_style)
   end
 
   test "validates the heatmap options" do
@@ -93,7 +93,7 @@ defmodule TrainViz.Kino.GraphTest do
       Graph.new(model, id: :test_map, axes: {1, 1})
     end
 
-    TrainViz.stop(:test_map)
+    Tycho.stop(:test_map)
   end
 
   describe "views" do
@@ -111,7 +111,7 @@ defmodule TrainViz.Kino.GraphTest do
       assert [%{op: "input"}, %{name: "dense_0", ops: ["dense", "tanh"]}, %{name: "dense_1"}] =
                opts.map.nodes
 
-      TrainViz.stop(:test_views)
+      Tycho.stop(:test_views)
     end
 
     test "a model that is not a chain has only the map" do
@@ -138,20 +138,20 @@ defmodule TrainViz.Kino.GraphTest do
         "dense_0" => dense(4, 2)
       }
 
-      TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: params})
+      Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: params})
       assert_broadcast_event(widget, "stats", %{epoch: 0, layers: %{"conv_0" => first}})
       refute Map.has_key?(first, :update)
       # The histogram is of the kernel: 3 × 3 × 1 × 4 weights.
       assert first.hist.counts |> Enum.sum() == 36
 
       moved = put_in(params, ["conv_0", "kernel"], Nx.broadcast(0.55, {3, 3, 1, 4}))
-      TrainViz.emit(%{}, %{type: :epoch, epoch: 1, params: moved})
+      Tycho.emit(%{}, %{type: :epoch, epoch: 1, params: moved})
       assert_broadcast_event(widget, "stats", %{epoch: 1, layers: %{"conv_0" => second}})
       assert_in_delta second.update, 0.1, 0.01
 
-      TrainViz.emit(%{}, %{type: :start})
+      Tycho.emit(%{}, %{type: :start})
       assert_broadcast_event(widget, "reset", _)
-      TrainViz.stop(:test_conv)
+      Tycho.stop(:test_conv)
     end
 
     test "a model with branches keeps both parents of an addition" do
@@ -163,7 +163,7 @@ defmodule TrainViz.Kino.GraphTest do
       ids = Map.new(map.nodes, &{&1.name, &1.id})
       add = Enum.find(map.nodes, &(&1.name == "block.residual"))
       assert Enum.sort(add.parents) == Enum.sort([ids["x"], ids["block.dense"]])
-      TrainViz.stop(:test_add)
+      Tycho.stop(:test_add)
     end
 
     test "an image flattened into a chain draws as the image" do
@@ -183,7 +183,7 @@ defmodule TrainViz.Kino.GraphTest do
       assert opts.topology.input == %{name: "x", units: 16, image: [4, 4, 1]}
       assert length(opts.samples) == 6
       assert length(hd(opts.samples)) == 16
-      TrainViz.stop(:test_image)
+      Tycho.stop(:test_image)
     end
 
     test "an image given for flat inputs" do
@@ -195,7 +195,7 @@ defmodule TrainViz.Kino.GraphTest do
         Graph.new(model, id: :test_flat_image, image: {2, 2})
       end
 
-      TrainViz.stop(:test_flat_image)
+      Tycho.stop(:test_flat_image)
     end
 
     test "the view option" do
@@ -214,20 +214,20 @@ defmodule TrainViz.Kino.GraphTest do
         Graph.new(conv, id: :test_view, view: :neurons)
       end
 
-      TrainViz.stop(:test_view)
+      Tycho.stop(:test_view)
     end
 
     test "a recorded run's model: topology, architecture or both" do
-      topology = TrainViz.Topology.new(2, [{3, :relu}, {1, :sigmoid}])
+      topology = Tycho.Topology.new(2, [{3, :relu}, {1, :sigmoid}])
       %{opts: opts} = connect(Graph.new(%{topology: topology, architecture: nil}, id: :test_rec))
       assert opts.neurons
       assert length(opts.map.nodes) == 3
 
-      arch = TrainViz.Architecture.from_topology(topology)
+      arch = Tycho.Architecture.from_topology(topology)
       %{opts: opts} = connect(Graph.new(%{topology: nil, architecture: arch}, id: :test_rec))
       assert opts.neurons == false
       assert opts.map == arch
-      TrainViz.stop(:test_rec)
+      Tycho.stop(:test_rec)
     end
   end
 end

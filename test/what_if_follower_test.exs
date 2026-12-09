@@ -1,10 +1,10 @@
-defmodule TrainViz.WhatIfFollowerTest do
+defmodule Tycho.WhatIfFollowerTest do
   # Experiments followed from events, and asked of a training that branches itself (as
   # the Python package's Run does with train= and state=), without Python.
   use ExUnit.Case, async: false
 
-  alias TrainViz.WhatIf
-  alias TrainViz.WhatIf.Follower
+  alias Tycho.WhatIf
+  alias Tycho.WhatIf.Follower
 
   @opts [at: nil, epochs: 2, seeds: [1, 2, 3]]
 
@@ -97,20 +97,20 @@ defmodule TrainViz.WhatIfFollowerTest do
              "big=1e+16, dropout=0.5, mode=fast, n=3"
   end
 
-  test "the process: asks through TrainViz.Control, and waits for the training" do
+  test "the process: asks through Tycho.Control, and waits for the training" do
     follower = WhatIf.follow(run: "fb", id: :what_if_follower_test)
-    on_exit(fn -> TrainViz.Control.reset("fb") end)
+    on_exit(fn -> Tycho.Control.reset("fb") end)
 
     assert_raise ArgumentError, ~r/fb is not training/, fn ->
       WhatIf.ask(follower, learning_rate: 0.05)
     end
 
-    TrainViz.emit(%{}, %{type: :start, run: "fb", epoch: 0, branchable: true, hyperparams: %{}})
+    Tycho.emit(%{}, %{type: :start, run: "fb", epoch: 0, branchable: true, hyperparams: %{}})
 
     e = WhatIf.ask(follower, [lr: 0.05], seeds: 2, epochs: 1)
     assert e.change == %{learning_rate: 0.05} and e.seeds == [1, 2]
 
-    assert [{:what_if, request}] = TrainViz.Control.take_changes("fb")
+    assert [{:what_if, request}] = Tycho.Control.take_changes("fb")
 
     assert request == %{
              ref: e.asked,
@@ -134,7 +134,7 @@ defmodule TrainViz.WhatIfFollowerTest do
     assert Task.yield(waiting, 0) == nil
 
     # The training ends before it ran it.
-    TrainViz.emit(%{}, %{type: :done, run: "fb", status: :completed, epoch: 3})
+    Tycho.emit(%{}, %{type: :done, run: "fb", status: :completed, epoch: 3})
     r = Task.await(waiting)
     assert r.status == :missed and r.text =~ "fb ended before the end of the current epoch"
 

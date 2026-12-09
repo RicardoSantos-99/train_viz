@@ -1,7 +1,7 @@
-defmodule TrainViz.PerformanceTest do
+defmodule Tycho.PerformanceTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Performance
+  alias Tycho.Performance
 
   defp step(step, compute, data, overhead \\ 0.0, steps \\ 10),
     do: %{
@@ -60,7 +60,7 @@ defmodule TrainViz.PerformanceTest do
     p = Performance.observe(p, epoch(1, %{}))
     assert ids(p) |> hd() == "compute"
 
-    # TrainViz's own events.
+    # Tycho's own events.
     p = Performance.observe(p, epoch(2, %{compute: 1.0, data: 0.0, overhead: 0.3, seconds: 1.3}))
     assert hd(ids(p)) == "overhead"
 
@@ -85,7 +85,7 @@ defmodule TrainViz.PerformanceTest do
       test = self()
       id = {:perf_test, make_ref()}
 
-      :telemetry.attach(id, [:train_viz, :event], &__MODULE__.forward/4, test)
+      :telemetry.attach(id, [:tycho, :event], &__MODULE__.forward/4, test)
       on_exit(fn -> :telemetry.detach(id) end)
       :ok
     end
@@ -107,7 +107,7 @@ defmodule TrainViz.PerformanceTest do
 
       model
       |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
-      |> TrainViz.Axon.attach(
+      |> Tycho.Axon.attach(
         every: 5,
         model: model,
         loss: :binary_cross_entropy,
@@ -135,7 +135,7 @@ defmodule TrainViz.PerformanceTest do
       # Off on request.
       model
       |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
-      |> TrainViz.Axon.attach(every: 5, timing: false)
+      |> Tycho.Axon.attach(every: 5, timing: false)
       |> Axon.Loop.run(
         Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(y, 20)),
         Axon.ModelState.empty(),
@@ -160,13 +160,13 @@ defmodule TrainViz.PerformanceTest do
     setup :configure_livebook_bridge
 
     test "shows the summary as events come" do
-      widget = TrainViz.Kino.Performance.new(batch_size: 8, id: :perf_widget_test)
+      widget = Tycho.Kino.Performance.new(batch_size: 8, id: :perf_widget_test)
       assert %{status: "waiting", summary: %{rate: nil}} = connect(widget)
 
-      TrainViz.emit(%{}, %{type: :start, epochs: 1})
+      Tycho.emit(%{}, %{type: :start, epochs: 1})
       assert_broadcast_event(widget, "state", %{status: "running"}, 2000)
 
-      TrainViz.emit(%{}, step(10, 0.1, 0.3))
+      Tycho.emit(%{}, step(10, 0.1, 0.3))
 
       assert_broadcast_event(
         widget,
@@ -177,7 +177,7 @@ defmodule TrainViz.PerformanceTest do
 
       assert_in_delta rate, 25.0, 1.0e-9
 
-      TrainViz.emit(%{}, epoch(0, %{validation: 0.5}))
+      Tycho.emit(%{}, epoch(0, %{validation: 0.5}))
       assert_broadcast_event(widget, "state", %{epochs: [%{validation: 0.5}]}, 2000)
     end
   end

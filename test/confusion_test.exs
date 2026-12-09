@@ -1,12 +1,12 @@
-defmodule TrainViz.Kino.ConfusionTest do
+defmodule Tycho.Kino.ConfusionTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Kino.Confusion
+  alias Tycho.Kino.Confusion
 
   defp dense(i, o),
     do: %{"kernel" => Nx.iota({i, o}, type: :f32), "bias" => Nx.iota({o}, type: :f32)}
 
   test "classes from indices, {n, 1} and one-hot; anything else is refused" do
-    labels = &TrainViz.Examples.labels!/1
+    labels = &Tycho.Examples.labels!/1
     assert labels.(Nx.tensor([0, 2, 1])) == [0, 2, 1]
     assert labels.(Nx.tensor([[0.0], [1.0]])) == [0, 1]
     assert labels.(Nx.tensor([[0, 0, 1], [1, 0, 0], [0, 1, 0]])) == [2, 0, 1]
@@ -33,14 +33,14 @@ defmodule TrainViz.Kino.ConfusionTest do
     y = Nx.iota({8, 1}) |> Nx.remainder(2)
     w = Confusion.new(model, x, y, id: :test_confusion, classes: ["no", "yes"])
 
-    TrainViz.emit(%{}, %{
+    Tycho.emit(%{}, %{
       type: :epoch,
       epoch: 0,
       params: %{"dense_0" => dense(2, 3), "dense_1" => dense(3, 1)}
     })
 
     assert Process.alive?(w.pid)
-    TrainViz.stop(:test_confusion)
+    Tycho.stop(:test_confusion)
   end
 
   test "several classes with one-hot" do
@@ -49,7 +49,7 @@ defmodule TrainViz.Kino.ConfusionTest do
     y = Nx.equal(Nx.new_axis(Nx.tensor([0, 1, 2, 0, 1, 2]), 1), Nx.iota({1, 3}))
     w = Confusion.new(model, x, y, id: :test_confusion_multi, max_samples: 4)
     assert Process.alive?(w.pid)
-    TrainViz.stop(:test_confusion_multi)
+    Tycho.stop(:test_confusion_multi)
   end
 
   test "validates the shape of x" do

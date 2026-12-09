@@ -1,6 +1,6 @@
-defmodule TrainViz.Kino.HistogramsTest do
+defmodule Tycho.Kino.HistogramsTest do
   use ExUnit.Case, async: false
-  alias TrainViz.Kino.Histograms
+  alias Tycho.Kino.Histograms
 
   defp dense(i, o),
     do: %{"kernel" => Nx.iota({i, o}, type: :f32), "bias" => Nx.iota({o}, type: :f32)}
@@ -9,16 +9,16 @@ defmodule TrainViz.Kino.HistogramsTest do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :relu) |> Axon.dense(1)
     w = Histograms.new(model, samples: Nx.iota({5, 2}, type: :f32), id: :test_hist)
     params = %{"dense_0" => dense(2, 3), "dense_1" => dense(3, 1)}
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: params, gradients: params})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: params, gradients: params})
     assert Process.alive?(w.pid)
-    TrainViz.stop(:test_hist)
+    Tycho.stop(:test_hist)
   end
 
   test "without a model, and sample validation" do
     w = Histograms.new(id: :test_hist_no_model)
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: %{"a" => dense(2, 2)}})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: %{"a" => dense(2, 2)}})
     assert Process.alive?(w.pid)
-    TrainViz.stop(:test_hist_no_model)
+    Tycho.stop(:test_hist_no_model)
 
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1)
 
@@ -46,7 +46,7 @@ defmodule TrainViz.Kino.HistogramsTest do
   end
 
   test "activations find dead and saturated neurons" do
-    topo = TrainViz.Topology.new(1, [{2, :relu}, {1, :sigmoid}])
+    topo = Tycho.Topology.new(1, [{2, :relu}, {1, :sigmoid}])
 
     params = %{
       "dense_0" => %{"kernel" => Nx.tensor([[1.0, -1.0]]), "bias" => Nx.tensor([0.0, 0.0])},
@@ -122,6 +122,6 @@ defmodule TrainViz.Kino.HistogramsTest do
 
     w = Histograms.new(model, samples: Nx.iota({2, 4, 4, 1}), id: :test_hist_conv)
     assert Process.alive?(w.pid)
-    TrainViz.stop(:test_hist_conv)
+    Tycho.stop(:test_hist_conv)
   end
 end

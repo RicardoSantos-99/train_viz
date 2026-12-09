@@ -1,6 +1,6 @@
-defmodule TrainViz.LRFinderTest do
+defmodule Tycho.LRFinderTest do
   use ExUnit.Case, async: false
-  alias TrainViz.LRFinder
+  alias Tycho.LRFinder
 
   test "suggest picks the steepest descent before the minimum" do
     lrs = for i <- 0..40, do: 1.0e-5 * :math.pow(10, i / 8)
@@ -26,7 +26,7 @@ defmodule TrainViz.LRFinderTest do
 
   test "runs on a real model, emits events and stops when the loss explodes" do
     parent = self()
-    TrainViz.listen(:test_lr, fn m, meta -> send(parent, {meta.type, m, meta}) end)
+    Tycho.listen(:test_lr, fn m, meta -> send(parent, {meta.type, m, meta}) end)
 
     {x, _} = Nx.Random.uniform(Nx.Random.key(0), -1.0, 1.0, shape: {256, 2})
     y = x[[.., 0]] |> Nx.greater(0) |> Nx.as_type(:f32) |> Nx.new_axis(1)
@@ -56,15 +56,15 @@ defmodule TrainViz.LRFinderTest do
     assert_in_delta lr0, 1.0e-4, 1.0e-9
     assert_received {:lr_range_done, _, %{result: ^r}}
 
-    TrainViz.stop(:test_lr)
+    Tycho.stop(:test_lr)
   end
 
   test "the chart widget takes the events" do
-    chart = TrainViz.Kino.lr_finder(id: :test_lr_chart)
-    TrainViz.emit(%{}, %{type: :lr_range_start})
-    TrainViz.emit(%{"lr" => 0.1, "loss" => 1.0, "smooth" => 1.0}, %{type: :lr_range})
-    TrainViz.emit(%{}, %{type: :lr_range_done, result: %{suggestion: 0.01, min_loss: 0.002}})
+    chart = Tycho.Kino.lr_finder(id: :test_lr_chart)
+    Tycho.emit(%{}, %{type: :lr_range_start})
+    Tycho.emit(%{"lr" => 0.1, "loss" => 1.0, "smooth" => 1.0}, %{type: :lr_range})
+    Tycho.emit(%{}, %{type: :lr_range_done, result: %{suggestion: 0.01, min_loss: 0.002}})
     assert %Kino.JS.Live{} = chart
-    TrainViz.stop(:test_lr_chart)
+    Tycho.stop(:test_lr_chart)
   end
 end

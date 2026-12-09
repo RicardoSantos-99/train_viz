@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -37,7 +37,7 @@ to start everyone from another point, or move a learning-rate slider: the race r
 again. The buttons switch the function.
 
 ```elixir
-TrainViz.Kino.Race.new(
+Tycho.Kino.Race.new(
   :rosenbrock,
   [sgd: 1.0e-3, momentum: 1.0e-3, nesterov: 1.0e-3, rmsprop: 0.01, adam: 0.05],
   steps: 1000
@@ -66,7 +66,7 @@ A bowl covered in bumps, with a local minimum in every dip; the global minimum i
 (0, 0).
 
 ```elixir
-TrainViz.Kino.Race.new(:rastrigin, sgd: 0.002, momentum: 0.002, rmsprop: 0.05, adam: 0.1)
+Tycho.Kino.Race.new(:rastrigin, sgd: 0.002, momentum: 0.002, rmsprop: 0.05, adam: 0.1)
 ```
 
 Everyone stops in the first dip, around (4, 3), with `f ≈ 25`; RMSprop keeps bouncing
@@ -85,7 +85,7 @@ because of the optimizer.
 The start is almost on the ridge, 0.001 away from it.
 
 ```elixir
-TrainViz.Kino.Race.new(:saddle, sgd: 0.01, momentum: 0.01, rmsprop: 0.01, adam: 0.01)
+Tycho.Kino.Race.new(:saddle, sgd: 0.01, momentum: 0.01, rmsprop: 0.01, adam: 0.01)
 ```
 
 **SGD** and **momentum** slide along the ridge down to the pass. There the gradient along
@@ -106,7 +106,7 @@ the loss barely moves, then a drop. In high dimension those plateaus are usually
 Four minima, all with `f = 0`. The start is near the middle.
 
 ```elixir
-TrainViz.Kino.Race.new(:himmelblau, sgd: 0.01, momentum: 0.01, rmsprop: 0.05, adam: 0.1)
+Tycho.Kino.Race.new(:himmelblau, sgd: 0.01, momentum: 0.01, rmsprop: 0.05, adam: 0.1)
 ```
 
 SGD and momentum go to the bottom left minimum, (−3.78, −3.28); RMSprop and Adam to the
@@ -122,7 +122,7 @@ along `y` than along `x`, like a network whose weights have very different scale
 
 ```elixir
 narrow =
-  TrainViz.Race.function(
+  Tycho.Race.function(
     fn x, y -> Nx.add(Nx.pow(x, 2), Nx.multiply(20, Nx.pow(y, 2))) end,
     x: {-2, 2},
     y: {-2, 2},
@@ -131,7 +131,7 @@ narrow =
     name: "narrow bowl"
   )
 
-TrainViz.Kino.Race.new(narrow, [sgd: 0.045, momentum: 0.01, adam: 0.05], steps: 150)
+Tycho.Kino.Race.new(narrow, [sgd: 0.045, momentum: 0.01, adam: 0.05], steps: 150)
 ```
 
 SGD, at a learning rate just under the one where it diverges along `y` (0.05), zigzags
@@ -147,10 +147,10 @@ growing while the swings along `y` cancel out, arrives even sooner.
 
 ## Without the widget
 
-`TrainViz.Race.run/3` gives the same race as data.
+`Tycho.Race.run/3` gives the same race as data.
 
 ```elixir
-race = TrainViz.Race.run(:rosenbrock, [sgd: 1.0e-3, nesterov: 1.0e-3], steps: 1000)
+race = Tycho.Race.run(:rosenbrock, [sgd: 1.0e-3, nesterov: 1.0e-3], steps: 1000)
 
 for r <- race.runs, do: {r.name, r.status, r.at, r.final}
 ```

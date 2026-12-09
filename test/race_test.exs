@@ -1,7 +1,7 @@
-defmodule TrainViz.RaceTest do
+defmodule Tycho.RaceTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.Race
+  alias Tycho.Race
 
   defp bowl do
     Race.function(fn x, y -> Nx.add(Nx.pow(x, 2), Nx.pow(y, 2)) end,
@@ -98,7 +98,7 @@ defmodule TrainViz.RaceTest do
   end
 end
 
-defmodule TrainViz.Kino.RaceTest do
+defmodule Tycho.Kino.RaceTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -106,7 +106,7 @@ defmodule TrainViz.Kino.RaceTest do
   setup :configure_livebook_bridge
 
   test "runs the race, and again on each change" do
-    widget = TrainViz.Kino.Race.new(:himmelblau, [sgd: 0.01, adam: 0.1], steps: 50)
+    widget = Tycho.Kino.Race.new(:himmelblau, [sgd: 0.01, adam: 0.1], steps: 50)
     _ = connect(widget)
 
     assert_broadcast_event(

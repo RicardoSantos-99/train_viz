@@ -1,7 +1,7 @@
-defmodule TrainViz.CalibrationTest do
+defmodule Tycho.CalibrationTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Calibration
+  alias Tycho.Calibration
 
   # True probabilities q of class 1, and labels drawn from them: `honest` is calibrated.
   defp honest(n \\ 3000) do
@@ -120,7 +120,7 @@ defmodule TrainViz.CalibrationTest do
     |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
       log: 0
     )
-    |> TrainViz.Axon.attach(run: "cal")
+    |> Tycho.Axon.attach(run: "cal")
     |> Axon.Loop.run(
       Stream.zip(Nx.to_batched(x, 30), Nx.to_batched(Nx.new_axis(y, 1), 30)),
       Axon.ModelState.empty(),
@@ -149,7 +149,7 @@ defmodule TrainViz.CalibrationTest do
   end
 end
 
-defmodule TrainViz.Kino.CalibrationTest do
+defmodule Tycho.Kino.CalibrationTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -162,7 +162,7 @@ defmodule TrainViz.Kino.CalibrationTest do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :softmax)
 
     widget =
-      TrainViz.Kino.Calibration.new(model, x, y,
+      Tycho.Kino.Calibration.new(model, x, y,
         classes: ["left", "right", "never"],
         id: :calibration_widget
       )
@@ -177,7 +177,7 @@ defmodule TrainViz.Kino.CalibrationTest do
       Polaris.Optimizers.adam(learning_rate: 0.1),
       log: 0
     )
-    |> TrainViz.Axon.attach(run: "calw")
+    |> Tycho.Axon.attach(run: "calw")
     |> Axon.Loop.run(
       Stream.zip(
         Nx.to_batched(x, 20),
@@ -197,18 +197,18 @@ defmodule TrainViz.Kino.CalibrationTest do
     assert [count, right, _mean] = Enum.find(e.top, fn [c | _] -> c > 0 end)
     assert right <= count
 
-    assert connect(TrainViz.Kino.Calibration.new(model, x, y, class: 1, id: :cal_class)).class ==
+    assert connect(Tycho.Kino.Calibration.new(model, x, y, class: 1, id: :cal_class)).class ==
              1
 
-    TrainViz.stop(:cal_class)
+    Tycho.stop(:cal_class)
 
     assert_raise ArgumentError, ~r/class: must be/, fn ->
-      TrainViz.Kino.Calibration.new(model, x, y, class: "dog")
+      Tycho.Kino.Calibration.new(model, x, y, class: "dog")
     end
 
-    TrainViz.emit(%{}, %{type: :start, run: "calw"})
+    Tycho.emit(%{}, %{type: :start, run: "calw"})
     assert_broadcast_event(widget, "reset", %{}, 1000)
 
-    TrainViz.stop(:calibration_widget)
+    Tycho.stop(:calibration_widget)
   end
 end

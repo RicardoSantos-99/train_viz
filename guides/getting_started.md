@@ -1,6 +1,6 @@
 # Getting started
 
-TrainViz draws a neural network's training while it happens, in Livebook. Training
+Tycho draws a neural network's training while it happens, in Livebook. Training
 *emits* events; widgets *listen* to them. The two sides only meet through
 `:telemetry`, so the same widgets work for an `Axon.Loop`, a hand-written loop or a
 genetic algorithm.
@@ -11,13 +11,13 @@ In a Livebook notebook:
 
 ```elixir
 Mix.install([
-  {:train_viz, path: "/path/to/train_viz"},
+  {:tycho, path: "/path/to/tycho"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
 ```
 
-`:axon` and `:kino_vega_lite` are optional dependencies of TrainViz: code that only
+`:axon` and `:kino_vega_lite` are optional dependencies of Tycho: code that only
 emits events needs neither. It is tested with Nx 0.13 and Axon 0.8, and with Nx 1.1
 and Axon 0.9.
 
@@ -42,25 +42,25 @@ Widgets only see the events that come after they are rendered, so they go in cel
 **before** the cell that trains:
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 ```elixir
-TrainViz.Kino.Decision.new(model, x, y, classes: ["outside", "inside"])
+Tycho.Kino.Decision.new(model, x, y, classes: ["outside", "inside"])
 ```
 
 ```elixir
 model
 |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach()
+|> Tycho.Axon.attach()
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
 ```
 
 The loss falls while the decision map closes into a circle: about 99% right after 30
 epochs, in a couple of seconds without EXLA.
 
-`TrainViz.Axon.attach/2` adds handlers to the loop. Every 10 iterations (`every:`) it
+`Tycho.Axon.attach/2` adds handlers to the loop. Every 10 iterations (`every:`) it
 emits a step event with the loss and metrics; at the end of each epoch an epoch event
 with the metrics and the weights; and a start and a done event around the training.
 Most widgets need nothing else.
@@ -71,17 +71,17 @@ Pass a held-out set to get validation metrics every epoch. The curves then show 
 against validation, with a marker on the best epoch:
 
 ```elixir
-|> TrainViz.Axon.attach(model: model, loss: :binary_cross_entropy, validation: {x_val, y_val})
+|> Tycho.Axon.attach(model: model, loss: :binary_cross_entropy, validation: {x_val, y_val})
 ```
 
 ## Several trainings in one notebook
 
 Give each training a name with `run:`. Widgets created with the same `run:` only listen
-to that training; `TrainViz.Kino.Compare` listens to all of them and overlays their
+to that training; `Tycho.Kino.Compare` listens to all of them and overlays their
 curves:
 
 ```elixir
-|> TrainViz.Axon.attach(run: "adam 0.01", hyperparams: [lr: 0.01])
+|> Tycho.Axon.attach(run: "adam 0.01", hyperparams: [lr: 0.01])
 ```
 
 Two widgets of the same kind on different runs (say `Kino.curves(run: "adam")` and
@@ -90,8 +90,8 @@ replaces the earlier one, so re-evaluating a cell does not draw twice.
 
 ## Pausing and stopping
 
-`TrainViz.Kino.Progress` shows where the training is, with **Pause** and **Stop**
-buttons. They go through `TrainViz.Control`, which the adapter checks on every
+`Tycho.Kino.Progress` shows where the training is, with **Pause** and **Stop**
+buttons. They go through `Tycho.Control`, which the adapter checks on every
 iteration.
 
 ## Large data and GPUs
@@ -118,9 +118,9 @@ GPU memory. Convolutional networks are slow on the default backend: use EXLA
 ## Axon 0.9
 
 Axon 0.9 changed `Axon.Loop.run/4`: it returns the loop state instead of the model
-state, and fires no event when the loop returns. TrainViz still sends its `:done` event
-after the last epoch and when `TrainViz.Control` stops the run. If something else halts
-the loop, such as `Axon.Loop.early_stop/3`, run it with `TrainViz.Axon.run/4` instead
+state, and fires no event when the loop returns. Tycho still sends its `:done` event
+after the last epoch and when `Tycho.Control` stops the run. If something else halts
+the loop, such as `Axon.Loop.early_stop/3`, run it with `Tycho.Axon.run/4` instead
 of `Axon.Loop.run/4` to get the event.
 
 ## Next

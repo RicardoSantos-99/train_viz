@@ -5,7 +5,7 @@ The simplest way: let the adapter record every training to a folder.
 ```elixir
 model
 |> Axon.Loop.trainer(:categorical_cross_entropy, :adam)
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   run: "adam 0.01",
   hyperparams: [optimizer: :adam, lr: 0.01],
   record: [path: "runs", note: "first try", tags: [:baseline], data: x_train]
@@ -13,18 +13,18 @@ model
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 10)
 ```
 
-`record: "runs"` writes one file per training in that folder (`runs/adam-0.01-<time>.tvr`);
-`record: "runs/adam.tvr"` writes to that file. The keyword form also takes `params: false`
+`record: "runs"` writes one file per training in that folder (`runs/adam-0.01-<time>.tycho`);
+`record: "runs/adam.tycho"` writes to that file. The keyword form also takes `params: false`
 (metrics only, much smaller files) and `git: false`. By hand, for any training:
 
 ```elixir
-rec = TrainViz.record("runs/adam.tvr", run: "adam", model: model)
-# ... train with TrainViz.Axon.attach(run: "adam") ...
+rec = Tycho.record("runs/adam.tycho", run: "adam", model: model)
+# ... train with Tycho.Axon.attach(run: "adam") ...
 ```
 
 The recorder is a listener like any widget: it saves every event of the run (steps,
 epochs with their weights and gradients, generations) with its time, and stops by
-itself at the run's `:done` event (`until: :stop` waits for `TrainViz.Recorder.stop/1`
+itself at the run's `:done` event (`until: :stop` waits for `Tycho.Recorder.stop/1`
 instead). `params: false` keeps only the metrics, for much smaller files. Recording to
 an existing file appends to it.
 
@@ -32,19 +32,19 @@ an existing file appends to it.
 
 A recording starts with what is needed to understand it weeks later: the
 hyperparameters, the model's layers, a fingerprint and the shapes of the data (`data:`,
-the same fingerprint `TrainViz.Selection` uses, so two runs on the same data are seen
-as such), the backend and compiler, the versions of Elixir, OTP, Nx, Axon and TrainViz,
+the same fingerprint `Tycho.Selection` uses, so two runs on the same data are seen
+as such), the backend and compiler, the versions of Elixir, OTP, Nx, Axon and Tycho,
 the git commit and whether the tree was dirty, the start time, a note and tags. When the
 recorder stops it adds a summary of each run: status, duration, epochs, the history of
 epoch metrics, the final and best ones, and what the events hold.
 
 ```elixir
-TrainViz.Runs.list("runs")
-#=> [%TrainViz.Run{name: "adam 0.01", status: :completed, epochs: 10,
+Tycho.Runs.list("runs")
+#=> [%Tycho.Run{name: "adam 0.01", status: :completed, epochs: 10,
 #     metrics: %{"loss" => 0.08, ...}, best: %{"loss" => {0.07, 8}, ...}, ...}, ...]
 
-TrainViz.Runs.list("runs", status: :completed, tag: "baseline", hyperparams: [optimizer: :adam])
-|> TrainViz.Runs.differences()
+Tycho.Runs.list("runs", status: :completed, tag: "baseline", hyperparams: [optimizer: :adam])
+|> Tycho.Runs.differences()
 #=> %{"lr" => [0.01, 0.1]}
 ```
 
@@ -59,14 +59,14 @@ A note, tags and artifacts (checkpoints, reports, exported configurations, by pa
 be added later; they are appended to the file, never rewriting it:
 
 ```elixir
-TrainViz.Runs.annotate(run, note: "best so far", tags: ["baseline"])
-TrainViz.Runs.annotate(run, artifact: {:checkpoint, "checkpoints/adam.nx"})
+Tycho.Runs.annotate(run, note: "best so far", tags: ["baseline"])
+Tycho.Runs.annotate(run, artifact: {:checkpoint, "checkpoints/adam.nx"})
 ```
 
 ## The runs table
 
 ```elixir
-TrainViz.Kino.Runs.new("runs")
+Tycho.Kino.Runs.new("runs")
 ```
 
 A table of the runs to sort and filter, with the hyperparameters that differ between
@@ -74,29 +74,29 @@ them and their best metrics. Pick runs to overlay their curves and see where the
 configurations differ; click one for everything it carries, and edit its note and tags.
 **Open** shows it in every widget its events allow (curves, Health, Histograms,
 GradientFlow, Performance, Generations, the graph), without choosing them by hand;
-**Compare** sets the picked runs side by side in `TrainViz.Kino.Compare`.
+**Compare** sets the picked runs side by side in `Tycho.Kino.Compare`.
 
 ## Replay
 
 Another day, in another notebook:
 
 ```elixir
-TrainViz.Kino.Compare.new()
+Tycho.Kino.Compare.new()
 ```
 
 ```elixir
-TrainViz.replay("runs/*.tvr")
+Tycho.replay("runs/*.tycho")
 ```
 
 The widgets redraw as if the training were happening: curves, comparisons, the loss
 landscape, the graph. `speed: 1` reproduces the original pace (`speed: 10`, ten times
 faster); the default is everything at once. `as: "adam (yesterday)"` replays under
-another name, to set it next to today's run. `TrainViz.Runs.replay/2` does the same for
-runs from `TrainViz.Runs.list/2`, and `TrainViz.Runs.events/1` (or
-`TrainViz.Recorder.read/1`, for a whole file) gives the events for your own analysis.
+another name, to set it next to today's run. `Tycho.Runs.replay/2` does the same for
+runs from `Tycho.Runs.list/2`, and `Tycho.Runs.events/1` (or
+`Tycho.Recorder.read/1`, for a whole file) gives the events for your own analysis.
 
 On Axon 0.9, a run halted by `Axon.Loop.early_stop/3` only ends with a `:done` event
-when it is run with `TrainViz.Axon.run/4`: use it, or `until: :stop`.
+when it is run with `Tycho.Axon.run/4`: use it, or `until: :stop`.
 
 Notebook: `compare_runs.livemd` (five configurations of the same XOR, recorded to a
 folder, listed in the runs table and replayed).

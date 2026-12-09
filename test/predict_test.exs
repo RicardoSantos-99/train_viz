@@ -1,9 +1,9 @@
-defmodule TrainViz.PredictTest do
+defmodule Tycho.PredictTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Predict
+  alias Tycho.Predict
 
   test "a topology's sigmoid output becomes two probabilities" do
-    topo = TrainViz.Topology.new(2, [{1, :sigmoid}])
+    topo = Tycho.Topology.new(2, [{1, :sigmoid}])
     params = %{"dense_0" => %{"kernel" => Nx.tensor([[1.0], [-1.0]]), "bias" => Nx.tensor([0.0])}}
     probs = Predict.build(topo).(params, Nx.tensor([[1.0, 0.0], [0.0, 1.0]]))
 
@@ -54,12 +54,12 @@ defmodule TrainViz.PredictTest do
   end
 
   test "the confusion snapshot rounds probabilities and picks the class" do
-    snap = TrainViz.Kino.Confusion.snapshot(3, Nx.tensor([[0.12345, 0.87655], [0.9, 0.1]]))
+    snap = Tycho.Kino.Confusion.snapshot(3, Nx.tensor([[0.12345, 0.87655], [0.9, 0.1]]))
     assert snap == %{epoch: 3, pred: [1, 0], probs: [[0.123, 0.877], [0.9, 0.1]]}
   end
 
   test "History thins the older half and keeps the first snapshot" do
-    h = Enum.reduce(1..10, [], &TrainViz.History.push(&2, &1, 8))
+    h = Enum.reduce(1..10, [], &Tycho.History.push(&2, &1, 8))
     chrono = Enum.reverse(h)
     assert hd(chrono) == 1
     assert List.last(chrono) == 10

@@ -5,7 +5,7 @@
 set -e
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-for f in lib/train_viz/kino/*.js; do
+for f in lib/tycho/kino/*.js; do
   name=$(basename "$f" .js)
   sed 's#"\./\([a-z0-9_]*\)\.js"#"./\1.mjs"#' "$f" > "$dir/$name.mjs"
 done

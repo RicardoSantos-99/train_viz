@@ -1,7 +1,7 @@
-defmodule TrainViz.ExamplesTest do
+defmodule Tycho.ExamplesTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Examples
+  alias Tycho.Examples
 
   test "observe: probability of the label, margin, prediction, confidence" do
     probs = Nx.tensor([[0.7, 0.2, 0.1], [0.1, 0.3, 0.6]])
@@ -114,7 +114,7 @@ defmodule TrainViz.ExamplesTest do
     |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.05),
       log: 0
     )
-    |> TrainViz.Axon.attach(run: "examples test")
+    |> Tycho.Axon.attach(run: "examples test")
     |> Axon.Loop.run(
       Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(y, 20)),
       Axon.ModelState.empty(),
@@ -133,11 +133,11 @@ defmodule TrainViz.ExamplesTest do
   end
 
   test "examples observed elsewhere: emit/3 and track/1 without a model" do
-    tracker = TrainViz.Examples.track(run: "elsewhere", id: :examples_elsewhere)
+    tracker = Tycho.Examples.track(run: "elsewhere", id: :examples_elsewhere)
     probs = Nx.tensor([[0.9, 0.1], [0.3, 0.7], [0.6, 0.4]])
 
     for epoch <- 0..2 do
-      TrainViz.Examples.emit(probs, Nx.tensor([0, 1, 1]),
+      Tycho.Examples.emit(probs, Nx.tensor([0, 1, 1]),
         run: "elsewhere",
         epoch: epoch,
         index: [7, 8, 9]
@@ -145,42 +145,42 @@ defmodule TrainViz.ExamplesTest do
     end
 
     # Another run, and a malformed event: not followed.
-    TrainViz.Examples.emit(probs, Nx.tensor([1, 1, 1]), run: "other", epoch: 3)
+    Tycho.Examples.emit(probs, Nx.tensor([1, 1, 1]), run: "other", epoch: 3)
 
-    TrainViz.emit(%{}, %{
+    Tycho.emit(%{}, %{
       type: :examples,
       run: "elsewhere",
       examples: %{label: [0], p: [0.5, 0.5]}
     })
 
-    result = TrainViz.Examples.result(tracker)
+    result = Tycho.Examples.result(tracker)
     assert result.epochs == [0, 1, 2]
     assert Enum.map(result.examples, & &1.index) == [7, 8, 9]
     assert Enum.map(result.examples, & &1.label) == [0, 1, 1]
     assert Enum.find(result.examples, &(&1.index == 9)).right == false
 
     # Other examples start over.
-    TrainViz.Examples.emit(Nx.tensor([[0.2, 0.8]]), Nx.tensor([[0.0, 1.0]]),
+    Tycho.Examples.emit(Nx.tensor([[0.2, 0.8]]), Nx.tensor([[0.0, 1.0]]),
       run: "elsewhere",
       epoch: 3
     )
 
     assert %{epochs: [3], examples: [%{index: 0, label: 1, right: true}]} =
-             TrainViz.Examples.result(tracker)
+             Tycho.Examples.result(tracker)
 
     assert_raise ArgumentError, ~r/probs: expected \{2, classes\}/, fn ->
-      TrainViz.Examples.emit(probs, Nx.tensor([0, 1]))
+      Tycho.Examples.emit(probs, Nx.tensor([0, 1]))
     end
 
     assert_raise ArgumentError, ~r/index:/, fn ->
-      TrainViz.Examples.emit(probs, Nx.tensor([0, 1, 1]), index: [1])
+      Tycho.Examples.emit(probs, Nx.tensor([0, 1, 1]), index: [1])
     end
 
-    TrainViz.Examples.stop(tracker)
+    Tycho.Examples.stop(tracker)
   end
 end
 
-defmodule TrainViz.Kino.ExamplesTest do
+defmodule Tycho.Kino.ExamplesTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -195,7 +195,7 @@ defmodule TrainViz.Kino.ExamplesTest do
     y = Nx.iota({30}) |> Nx.remainder(3)
 
     widget =
-      TrainViz.Kino.Examples.new(model, x, y,
+      Tycho.Kino.Examples.new(model, x, y,
         samples: 12,
         classes: ["a", "b", "c"],
         features: ["left", "right"],
@@ -208,9 +208,9 @@ defmodule TrainViz.Kino.ExamplesTest do
     assert Enum.map(data.classes, & &1.name) == ["a", "b", "c"]
     assert data.columns == [] and data.stats == nil
 
-    TrainViz.emit(%{}, %{type: :start})
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 1, params: state.data})
+    Tycho.emit(%{}, %{type: :start})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 1, params: state.data})
 
     assert_broadcast_event(widget, "update", %{columns: [first, _], stats: stats}, 2000)
     assert first.epoch == 0 and length(first.p) == 12
@@ -221,6 +221,6 @@ defmodule TrainViz.Kino.ExamplesTest do
     data = connect(widget)
     assert length(data.columns) == 2 and data.stats.epochs == 2
 
-    TrainViz.stop(:examples_widget_test)
+    Tycho.stop(:examples_widget_test)
   end
 end

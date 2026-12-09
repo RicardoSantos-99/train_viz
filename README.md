@@ -1,9 +1,13 @@
-# TrainViz
+# Tycho
 
 Live visualization of neural network training in Elixir, in Livebook, and outside it:
 in the terminal and in a report to open in any browser.
 
-Training only **emits events** (`TrainViz.emit/2`, through `:telemetry`) and widgets only
+Named after Tycho Brahe, who watched the sky so closely, and recorded it so well, that
+Kepler found its laws in his records. (Until December 2026 it was called TrainViz: its
+`.tvr` recordings still read.)
+
+Training only **emits events** (`Tycho.emit/2`, through `:telemetry`) and widgets only
 **listen**. That way the same visualizer works for a hand-written perceptron, for an
 `Axon.Loop` and for genetic algorithms.
 
@@ -13,7 +17,7 @@ In Livebook, with `path:` pointing at a clone of this repository:
 
 ```elixir
 Mix.install([
-  {:train_viz, path: "/path/to/train_viz"},
+  {:tycho, path: "/path/to/tycho"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -37,18 +41,18 @@ data = Stream.zip(Nx.to_batched(x, 50), Nx.to_batched(y, 50))
 Widgets go **before** the training: they only see the runs that start after them.
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 ```elixir
-TrainViz.Kino.Decision.new(model, x, y, classes: ["outside", "inside"])
+Tycho.Kino.Decision.new(model, x, y, classes: ["outside", "inside"])
 ```
 
 ```elixir
 model
 |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach()
+|> Tycho.Axon.attach()
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
 ```
 
@@ -64,7 +68,7 @@ Each question has a guide (`guides/`, also in `mix docs`) and at least one noteb
 
 Guide: [`guides/before_training.md`](guides/before_training.md).
 
-* `TrainViz.Kino.Data` and `TrainViz.Data`: a look at the data before training: class
+* `Tycho.Kino.Data` and `Tycho.Data`: a look at the data before training: class
   balance in train and test, per-feature statistics and histograms, NaN, constant
   features, scales, outliers, duplicates (and those whose labels disagree), test rows
   copied from training, train/test drift; for images, the pixel range and the mean image
@@ -76,33 +80,33 @@ Guide: [`guides/before_training.md`](guides/before_training.md).
 
 Guide: [`guides/is_it_learning.md`](guides/is_it_learning.md).
 
-* `TrainViz.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N
+* `Tycho.Axon.attach/2`: hooks an `Axon.Loop` up to the visualizers, emitting every N
   steps. With `validation: {x, y}` it also evaluates a held-out set every epoch; the
   `validation_*` metrics go into the loop state too, so `Axon.Loop.early_stop/3` can use them.
-* `TrainViz.Kino.curves/1`: live metric curves by step and, with validation, train ×
+* `Tycho.Kino.curves/1`: live metric curves by step and, with validation, train ×
   validation by epoch with the best epoch marked (overfitting at a glance).
-* `TrainViz.Kino.Progress`: epoch out of total, steps per second, elapsed and remaining
-  time, latest metrics, and **Pause** / **Stop** buttons (`TrainViz.Control`).
-* `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
+* `Tycho.Kino.Progress`: epoch out of total, steps per second, elapsed and remaining
+  time, latest metrics, and **Pause** / **Stop** buttons (`Tycho.Control`).
+* `Tycho.Kino.Compare`: several runs overlaid, one color per run, with
   TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
   last and best value of each metric.
-* `TrainViz.Kino.Graph`: the network, two ways. **Neurons**, for dense networks: every
+* `Tycho.Kino.Graph`: the network, two ways. **Neurons**, for dense networks: every
   unit and its strongest connections, a sample run through the network with the
   weights of any epoch, wide layers as grids, an image input drawn as the image (and
   you can draw on it), per-neuron heatmaps for two inputs. **Map**, for any Axon model
   (convolutions, residual connections, attention): one block per layer, dotted names
   grouped into boxes you open and close, each layer colored by how much it moves, its
-  numbers and weight histogram on a click. See the options in `TrainViz.Kino.Graph`.
-* `TrainViz.Kino.Decision`: a large decision map for any dense network: the class chosen
+  numbers and weight histogram on a click. See the options in `Tycho.Kino.Graph`.
+* `Tycho.Kino.Decision`: a large decision map for any dense network: the class chosen
   at each point, a smooth boundary, samples with errors highlighted, a readout under the
   mouse.
-* `TrainViz.Kino.boundary/3`: decision boundary of a linear classifier in 2D.
+* `Tycho.Kino.boundary/3`: decision boundary of a linear classifier in 2D.
 
 ### Is it generalizing?
 
 Guide: [`guides/generalizing.md`](guides/generalizing.md).
 
-* `TrainViz.Kino.Confusion`: confusion matrix every epoch, with precision, recall and F1
+* `Tycho.Kino.Confusion`: confusion matrix every epoch, with precision, recall and F1
   per class; click a cell to see its examples, most confident errors first. Predictions
   run on the server with Nx, so any Axon classifier works (convolutional too).
 
@@ -110,25 +114,25 @@ Guide: [`guides/generalizing.md`](guides/generalizing.md).
 
 Guide: [`guides/something_broken.md`](guides/something_broken.md).
 
-* `TrainViz.Kino.Diagnosis` and `TrainViz.diagnose/2`: everything every analysis found,
+* `Tycho.Kino.Diagnosis` and `Tycho.diagnose/2`: everything every analysis found,
   in one list, most serious first: the health checks and the timing, computed from the
   training's events, and what calibration, slices and the data check report, each with
   its source, its epoch and the widget that shows it. The reported findings are events:
   a recording keeps them, the HTML report opens with them, the terminal prints them.
 
-* `TrainViz.Kino.Health`: a panel of training problems as they appear (NaN, divergence,
+* `Tycho.Kino.Health`: a panel of training problems as they appear (NaN, divergence,
   spikes, noisy loss, plateau, overfitting, exploding/vanishing gradients, dead ReLUs,
   updates too big, frozen layers), each with when it started and what to try; `halt_on:`
-  stops the run on the chosen ones. The rules live in `TrainViz.Health`, usable outside
+  stops the run on the chosen ones. The rules live in `Tycho.Health`, usable outside
   Livebook.
-* `TrainViz.Kino.Histograms`: per-layer distributions every epoch: weights (now × start
+* `Tycho.Kino.Histograms`: per-layer distributions every epoch: weights (now × start
   and percentiles over time), gradients and activations, with dead and saturated neurons.
   Statistics are computed on the server, so it works for any size of layer, convolutions
   included.
-* `TrainViz.Kino.GradientFlow`: the gradient of every layer, epoch by epoch, as a
+* `Tycho.Kino.GradientFlow`: the gradient of every layer, epoch by epoch, as a
   heatmap on a log scale, and the relative weight update per layer: vanishing,
   exploding and dead gradients show where and since when.
-* `TrainViz.Kino.Flight`: a flight recorder for loss spikes (`flight: true` in the
+* `Tycho.Kino.Flight`: a flight recorder for loss spikes (`flight: true` in the
   adapter). A step whose loss jumps keeps its batch and the weights before it, and the
   widget takes it apart: each example's share of the step's gradient (one long bar:
   one example carried the spike), its loss, target and prediction, and the layers the
@@ -140,9 +144,9 @@ Guide: [`guides/something_broken.md`](guides/something_broken.md).
 
 Guide: [`guides/is_it_fast_enough.md`](guides/is_it_fast_enough.md).
 
-* `TrainViz.Kino.Performance` and `TrainViz.Performance`: where the time of a training
+* `Tycho.Kino.Performance` and `Tycho.Performance`: where the time of a training
   goes, from timings the Axon adapter takes at every step: the steps themselves, waiting
-  for the next batch, TrainViz's own events, validation, gradients and weight copies
+  for the next batch, Tycho's own events, validation, gradients and weight copies
   after each epoch; steps and samples per second, compile time, memory, and the
   bottleneck named with what to try.
 
@@ -152,43 +156,43 @@ Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_opti
 [`guides/hyperparameters.md`](guides/hyperparameters.md),
 [`guides/is_the_difference_real.md`](guides/is_the_difference_real.md).
 
-* `TrainViz.LRFinder.run/3` and `TrainViz.Kino.lr_finder/1`: the learning-rate range
+* `Tycho.LRFinder.run/3` and `Tycho.Kino.lr_finder/1`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
   with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
   is smaller). Works with any Polaris optimizer.
-* `TrainViz.Race.run/3` and `TrainViz.Kino.Race`: an optimizer race on a 2D function
+* `Tycho.Race.run/3` and `Tycho.Kino.Race`: an optimizer race on a 2D function
   (Rosenbrock, Himmelblau, Rastrigin, Beale, a saddle, or your own), with Polaris's
   optimizers and `Nx.Defn` gradients. Each run is judged: reached a minimum (and when),
   stuck in a local minimum or at a saddle, diverged, or still moving. The widget animates
   the balls on a map or in 3D; click to move the start, slide each learning rate, switch
   the function.
-* `TrainViz.Search.run/3` and `TrainViz.Kino.Search`: hyperparameter search. Ranges on
+* `Tycho.Search.run/3` and `Tycho.Kino.Search`: hyperparameter search. Ranges on
   a linear or log scale and choices, sampled at random (Monte Carlo), by Latin hypercube
   or Halton; trials in parallel; the median stopping rule stops the bad ones early. The
   widget draws each trial as it runs, colored by rank: in 3D (one hyperparameter per
   axis), as parallel coordinates or as one slice per hyperparameter, with the trials
   table, a rough importance of each hyperparameter, and each trial's curve on click.
-* `TrainViz.Seeds.run/3` and `TrainViz.Kino.Seeds`: is the difference real, or luck of
+* `Tycho.Seeds.run/3` and `Tycho.Kino.Seeds`: is the difference real, or luck of
   the seed? Each configuration trained over several seeds (in parallel; with the same
   seed, the same initial weights and batches, so the comparison is seed by seed). A
   plain verdict ("adam 0.04 is better than sgd in 20 of 20 seeds, by 0.131 to 0.185 of
   validation_loss", or "within the seeds' noise"), with bootstrap intervals, the sign
   test, divergences and time per run. The widget draws the curves as a mean with a
   band, the final values as distributions and each seed's gain; a seed clicked is
-  picked out everywhere. `TrainViz.Seeds.from_runs/2` compares recorded runs.
+  picked out everywhere. `Tycho.Seeds.from_runs/2` compares recorded runs.
 
 ### What if I had changed it at epoch 30?
 
 Guide: [`guides/what_if.md`](guides/what_if.md).
 
-* `TrainViz.Fork` and `TrainViz.Kino.Fork`: forks of a running training. At the end of
+* `Tycho.Fork` and `Tycho.Kino.Fork`: forks of a running training. At the end of
   an epoch its state (weights, optimizer's state, step count) is copied into new
   processes, each with one change (a learning rate, an optimizer, anything the loop is
   built from), which train on side by side and are drawn live, each line starting where
   it forked. A rule (`keep: [best: 2, after: 5]`) or a button stops the ones behind;
   a branch can fork again. Each branch is a run of its own, recorded with where it came
   from.
-* `TrainViz.WhatIf` and `TrainViz.Kino.WhatIf`: did the change help, or was it chance?
+* `Tycho.WhatIf` and `Tycho.Kino.WhatIf`: did the change help, or was it chance?
   A change is tried in a few branches and as many **placebo** branches start from the
   same state without it, paired by seed (same batches, same dropout masks). The placebo
   draws how far chance alone takes the training from that point; the verdict is the
@@ -197,14 +201,14 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
   counted against the pairs with their roles swapped (what chance alone moves). A
   training in Python asks its own (`run.what_if`), or is asked from the widget and from
   breakpoints when given its epoch function; `new(run: name)` follows them, and
-  `TrainViz.WhatIf.recorded/2` reads them from a recording.
-* Live changes (`TrainViz.Control.change/2`): the learning rate of a running Axon
+  `Tycho.WhatIf.recorded/2` reads them from a recording.
+* Live changes (`Tycho.Control.change/2`): the learning rate of a running Axon
   training, read from and written to the optimizer's state, with a slider in
-  `TrainViz.Kino.Progress`; a checkpoint now. Each change is an event of the run.
-* `TrainViz.Checkpoint`: `checkpoint: true` keeps the best epoch (or every few, or on
+  `Tycho.Kino.Progress`; a checkpoint now. Each change is an event of the run.
+* `Tycho.Checkpoint`: `checkpoint: true` keeps the best epoch (or every few, or on
   request) in the recording, with the whole training state; `load/2` it to predict,
   `resume/2` to train on from it.
-* Findings that act (`TrainViz.Diagnosis.act/2`, or `on:` in `TrainViz.Kino.Diagnosis`):
+* Findings that act (`Tycho.Diagnosis.act/2`, or `on:` in `Tycho.Kino.Diagnosis`):
   keep a checkpoint, lower the learning rate or stop when a finding appears.
   **Breakpoints**: `:break` stops the training at the end of the epoch where the
   finding appears (right after the step, for a loss spike), with a checkpoint, and says
@@ -216,19 +220,19 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
 
 Guide: [`guides/how_is_it_learning.md`](guides/how_is_it_learning.md).
 
-* `TrainViz.Kino.Landscape`: the loss surface around the training and the path of each
+* `Tycho.Kino.Landscape`: the loss surface around the training and the path of each
   run on it, in 2D (colors and contour lines) or 3D (drag to turn), with an epoch slider.
   The plane is the PCA of the training (the path shows almost undistorted) or two
   filter-normalized random directions (the neighborhood of a minimum). Several runs
-  share the plane, so optimizers can be compared. `TrainViz.Landscape` does the
+  share the plane, so optimizers can be compared. `Tycho.Landscape` does the
   computation, usable outside Livebook.
-* `TrainViz.Kino.Embeddings`: what each layer does with the data. The activations of a
+* `Tycho.Kino.Embeddings`: what each layer does with the data. The activations of a
   sample of inputs, projected to 2D or 3D with PCA and colored by class, epoch by epoch,
   with a slider and ▶; under it, how well a straight cut separates the classes in that
-  layer (a linear probe). Any Axon model, convolutional too. `TrainViz.Embeddings` does
+  layer (a linear probe). Any Axon model, convolutional too. `Tycho.Embeddings` does
   the computation. With `projections: [:tsne, :umap]`, t-SNE and UMAP layouts too
-  (`TrainViz.Manifold`, in plain Elixir), which keep neighborhoods that PCA flattens.
-* `TrainViz.Kino.Sharpness` and `TrainViz.Sharpness`: how sharp the minimum each run
+  (`Tycho.Manifold`, in plain Elixir), which keep neighborhoods that PCA flattens.
+* `Tycho.Kino.Sharpness` and `Tycho.Sharpness`: how sharp the minimum each run
   ended in is. The final weights pushed in filter-normalized random directions at
   growing radii: loss × radius per run with a band over the directions, the *reach*
   (how far before the loss rises by 0.1), and the directions as spokes in 3D.
@@ -242,52 +246,52 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
 [`guides/can_its_confidence_be_trusted.md`](guides/can_its_confidence_be_trusted.md),
 [`guides/when_the_target_is_a_number.md`](guides/when_the_target_is_a_number.md).
 
-* `TrainViz.Kino.Slices` and `TrainViz.Slices`: for whom it fails. The error by group
+* `Tycho.Kino.Slices` and `Tycho.Slices`: for whom it fails. The error by group
   (by class, by range of a feature, by any label per row), at each epoch and over the
   epochs, with its uncertainty; the slices where the errors concentrate, found without
   being told the groups and said in words ("class = >50K and not occupation:
   Exec-managerial: 2.7× the average"); a group that gets worse while the average improves.
-* `TrainViz.Kino.Calibration` and `TrainViz.Calibration`: whether a classifier's
+* `Tycho.Kino.Calibration` and `Tycho.Calibration`: whether a classifier's
   confidence can be taken at its word. The reliability diagram (the share right by
   confidence, against the diagonal), the confidence of right and wrong answers, ECE,
   NLL and Brier by epoch, the epoch from which the confidence outgrew the correctness,
   and the temperature that would fix it without changing an answer (`temperature/3`,
   `scale/2`). Top label or one class at a time.
 
-* `TrainViz.Kino.Regression` and `TrainViz.Regression`: when the target is a number.
+* `Tycho.Kino.Regression` and `Tycho.Regression`: when the target is a number.
   Predicted × actual, residuals against the prediction and against any feature (with
   their mean in bins), their histogram, R², RMSE, MAE and bias, by epoch with a slider;
   the largest errors and the examples whose error grew; `inverse:` to measure a log or
   standardized target in its own units.
-* `TrainViz.Kino.Examples` and `TrainViz.Examples`: the training examples the network
+* `Tycho.Kino.Examples` and `Tycho.Examples`: the training examples the network
   finds hard. Each one is followed epoch by epoch and sorted: probably mislabeled (area
   under the margin), never learned, forgotten, unstable (forgetting events), easy,
   learned. A data map (confidence × variability), one tab per category with each
   example's curve, and `indices/2` and `rows/2` to act on them. On spirals with 10% of the
   labels flipped, eight or nine in ten of the suspects were flipped. Without an Axon
-  model, it follows the predictions a training sends itself (`TrainViz.Examples.emit/3`,
+  model, it follows the predictions a training sends itself (`Tycho.Examples.emit/3`,
   or `run.examples` from Python).
-* `TrainViz.Kino.Samples`: what the model produces, epoch by epoch, from a function of
+* `Tycho.Kino.Samples`: what the model produces, epoch by epoch, from a function of
   the weights: text, answers marked right or wrong against the expected ones, or images,
   one epoch at a time or as a timeline.
-* `TrainViz.Kino.Attribution` and `TrainViz.Attribution`: which inputs pushed one
+* `Tycho.Kino.Attribution` and `Tycho.Attribution`: which inputs pushed one
   prediction. Integrated gradients (checked for completeness), gradient × input or the
   plain gradient, for the class you pick, drawn over the image or as signed bars per
   feature, at any epoch.
-* `TrainViz.Kino.Conv` and `TrainViz.Conv`: inside a convolutional network. The filters
+* `Tycho.Kino.Conv` and `Tycho.Conv`: inside a convolutional network. The filters
   of every convolution as small pictures (red positive, blue negative), epoch by epoch
   with a slider, or as the change since the start; click one for its size over the
   epochs. The feature maps of each spatial layer for an example you pick, with the
   prediction at that epoch; a clicked filter is outlined in the maps it makes.
-* `TrainViz.Kino.Attention` and `TrainViz.Attention`: the attention weights of a
+* `Tycho.Kino.Attention` and `Tycho.Attention`: the attention weights of a
   transformer for one input, every head of every layer, the mean of the heads and the
   rollout; any map large with its tokens, as a matrix or as lines. From weights you have
-  (a Bumblebee output, with `TrainViz.Attention.tokens/2` for the labels) or live while
+  (a Bumblebee output, with `Tycho.Attention.tokens/2` for the labels) or live while
   training, with an epoch slider.
-* Inputs as images (`TrainViz.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
+* Inputs as images (`Tycho.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
   channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
   (`image: {h, w}` for flat rows), with no dependency.
-* Linked widgets (`TrainViz.Selection`): Embeddings, Confusion, Examples and
+* Linked widgets (`Tycho.Selection`): Embeddings, Confusion, Examples and
   Attribution given the same data follow each other. Click a point, an example of a
   confusion cell or a row of the hard examples, and the others pick the same row:
   Examples opens it, Confusion outlines it in its cell, Embeddings circles it and
@@ -298,26 +302,26 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
 
 Guide: [`guides/from_python.md`](guides/from_python.md).
 
-* `TrainViz.Python` and the `train_viz` Python package (in `priv/python`, no
+* `Tycho.Python` and the `tycho` Python package (in `priv/python`, no
   dependencies): a training in PyTorch, Lightning or the Hugging Face Trainer sends the
   events of an Axon training (start, steps, epochs with their metrics, end). Inside
-  Livebook, from a Python cell through Pythonx (`train_viz.Run(name, pid=tv)`); on
-  another machine, by writing a recording that `TrainViz.Remote.tail/2` follows
+  Livebook, from a Python cell through Pythonx (`tycho.Run(name, pid=tv)`); on
+  another machine, by writing a recording that `Tycho.Remote.tail/2` follows
   (`path=`). Every widget that draws metrics draws it; a recording, the runs table and
   the report take it as any run.
 * Pause, Stop and the learning rate go back: `run.step` waits while paused and returns
   `False` once stopped; the optimizer's `param_groups` (and a scheduler's base rates)
-  take a new rate. The end of an epoch waits for TrainViz's decision on it, so a
-  breakpoint pauses the training right there. `train_viz.lightning.TrainVizCallback` and
-  `train_viz.hf.TrainVizCallback` do it all for Lightning and the Hugging Face Trainer.
+  take a new rate. The end of an epoch waits for Tycho's decision on it, so a
+  breakpoint pauses the training right there. `tycho.lightning.TychoCallback` and
+  `tycho.hf.TychoCallback` do it all for Lightning and the Hugging Face Trainer.
 * The examples it gets wrong: `run.examples(labels, probs=...)` each epoch sends four
   numbers per example of a fixed sample (the probability of its label, its margin, the
-  class predicted and its probability), and `TrainViz.Kino.Examples.new/1` sorts them
+  class predicted and its probability), and `Tycho.Kino.Examples.new/1` sorts them
   as it does for Axon models: probably mislabeled, never learned, forgotten, easy.
 * What if, against chance: `run.what_if(change, epoch, state)` tries a change in a few
   branches against as many placebo branches from the same point, seeded in pairs (same
   batches, same dropout), and puts the training back as it was afterwards;
-  `TrainViz.Kino.WhatIf.new(run: name)` gives the verdict as for an Axon training. With
+  `Tycho.Kino.WhatIf.new(run: name)` gives the verdict as for an Axon training. With
   `run.start(train=epoch, state={...})`, the widget (**What if?**, **Continue with
   it**) and the breakpoints ask it while it trains. The callbacks of Lightning and the
   Hugging Face Trainer are asked with nothing more: each branch is a trainer of its own,
@@ -331,41 +335,41 @@ Guides: [`guides/without_axon.md`](guides/without_axon.md),
 [`guides/outside_livebook.md`](guides/outside_livebook.md),
 [`guides/training_elsewhere.md`](guides/training_elsewhere.md).
 
-* `TrainViz.Terminal.start/1`: a training's progress in the terminal, for scripts and
+* `Tycho.Terminal.start/1`: a training's progress in the terminal, for scripts and
   servers: a line per epoch with the metrics, a sparkline of the loss and the time left,
-  a progress bar during the epoch, the problems `TrainViz.Health` finds as they appear.
-* `TrainViz.Report.write/3`: a run as one self-contained HTML file (header, final and
+  a progress bar during the epoch, the problems `Tycho.Health` finds as they appear.
+* `Tycho.Report.write/3`: a run as one self-contained HTML file (header, final and
   best metrics, curves by epoch and by step, and the widgets its events allow: Health,
   Performance, histograms, gradient flow, the network), opening offline in any browser.
   `examples/mnist.exs` trains MNIST from a script, with both.
 
-* `run:` in `TrainViz.Axon.attach/2` and in the widgets keeps trainings apart in the same
+* `run:` in `Tycho.Axon.attach/2` and in the widgets keeps trainings apart in the same
   notebook; `hyperparams:` records each one's configuration.
-* `record:` in `TrainViz.Axon.attach/2` (or `TrainViz.record/2`): every training saved to
+* `record:` in `Tycho.Axon.attach/2` (or `Tycho.record/2`): every training saved to
   a folder with what describes it: hyperparameters, model, data fingerprint, backend,
   versions, git commit, note, tags, and at the end its status, duration, final and best
-  metrics. `TrainViz.Runs` lists them (filters by status, tag, name, hyperparameter),
+  metrics. `Tycho.Runs` lists them (filters by status, tag, name, hyperparameter),
   shows where their configurations differ, annotates them and replays them;
-  `TrainViz.Kino.Runs` is the table: sort, filter, overlay curves, and open a run in
-  every widget its events allow. `TrainViz.replay/2` plays any recording back, at the
+  `Tycho.Kino.Runs` is the table: sort, filter, overlay curves, and open a run in
+  every widget its events allow. `Tycho.replay/2` plays any recording back, at the
   original pace or instantly.
-* `TrainViz.Remote`: a training on another machine, drawn by the widgets here as if it
+* `Tycho.Remote`: a training on another machine, drawn by the widgets here as if it
   ran here. `follow/2` connects to its node and receives its events (the metrics; the
   weights only when asked, or only some layers), or reads its recording there as it
   grows; `tail/2` reads a recording from a shared folder. Opened late, it still gets the
   history from the recording; a dropped connection is retried. Pause and Stop
-  (`TrainViz.Control`, the buttons of `TrainViz.Kino.Progress`) go back through the node
+  (`Tycho.Control`, the buttons of `Tycho.Kino.Progress`) go back through the node
   or through a file next to the recording.
-* `TrainViz.Topology.new/2`: describes a network without Axon; every widget accepts it in
+* `Tycho.Topology.new/2`: describes a network without Axon; every widget accepts it in
   place of a model.
-* `TrainViz.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`
+* `Tycho.Genetic`: emitter for genetic algorithms and neuroevolution. `generation/3`
   emits the population's fitness and the best individual's weights, so every widget
   works; `size/1`, `to_params/2` and `predict/3` treat a genome as a network's weights.
-* `TrainViz.Kino.Generations`: the population generation by generation: every
+* `Tycho.Kino.Generations`: the population generation by generation: every
   individual, quartiles, best, mean, worst, record, the generation's histogram and gene
   diversity.
 * Large models: beyond 16 layers, Histograms draws one panel per block of layers and
-  Health names blocks in its alerts (`TrainViz.Blocks`: Bumblebee-style names such as
+  Health names blocks in its alerts (`Tycho.Blocks`: Bumblebee-style names such as
   `encoder.blocks.3.ffn.output` are grouped by block, others in consecutive runs).
 
 ## Notebooks
@@ -484,7 +488,7 @@ sections of *What it answers*; start with `guides/getting_started.md`.
 Tested with Nx 0.13 and Axon 0.8 (the versions in `mix.lock`) and with Nx 1.1 and
 Axon 0.9 (the newest releases); the CI workflow (`.github/workflows/ci.yml`) runs both. On Axon 0.9,
 `Axon.Loop.run/4` returns the loop state, and a loop halted by another handler (such as
-`Axon.Loop.early_stop/3`) needs `TrainViz.Axon.run/4` to send the `:done` event. The
+`Axon.Loop.early_stop/3`) needs `Tycho.Axon.run/4` to send the `:done` event. The
 notebooks pin Axon 0.8.
 
 Without EXLA the analyses run on `Nx.BinaryBackend`; the matrix products they need
@@ -517,4 +521,4 @@ python3 -m unittest discover -s priv/python/tests
 sh scripts/check_bare.sh
 ```
 
-checks that TrainViz compiles, without a warning, with none of its optional dependencies.
+checks that Tycho compiles, without a warning, with none of its optional dependencies.

@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -78,32 +78,32 @@ Every widget only sees the trainings that happen after it is rendered, so they a
 first. The curves:
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 The filters and the feature maps, for twelve test digits:
 
 ```elixir
-TrainViz.Kino.Conv.new(model, x_test, y: y_test, classes: digits)
+Tycho.Kino.Conv.new(model, x_test, y: y_test, classes: digits)
 ```
 
 The test set's confusion matrix (click a cell to see its digits):
 
 ```elixir
-TrainViz.Kino.Confusion.new(model, x_test, y_test, classes: digits)
+Tycho.Kino.Confusion.new(model, x_test, y_test, classes: digits)
 ```
 
 The examples of the training set the network finds hard:
 
 ```elixir
-TrainViz.Kino.Examples.new(model, x, y, samples: 1000, classes: digits)
+Tycho.Kino.Examples.new(model, x, y, samples: 1000, classes: digits)
 ```
 
 And how three layers arrange the test digits (hover a point to see its digit, click it
 to pick it in the other widgets):
 
 ```elixir
-TrainViz.Kino.Embeddings.new(model, x_test, y_test,
+Tycho.Kino.Embeddings.new(model, x_test, y_test,
   samples: 500,
   classes: digits,
   layers: ["input", "max_pool_1", "relu_2"],
@@ -115,7 +115,7 @@ And which pixels pushed each prediction (pick a digit; blue pushed toward the cl
 red away from it):
 
 ```elixir
-TrainViz.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
+Tycho.Kino.Attribution.new(model, x_test, y: y_test, classes: digits)
 ```
 
 ## Training
@@ -126,7 +126,7 @@ model
   log: 0
 )
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   model: model,
   loss: :categorical_cross_entropy,
   validation: {x_test, y_test}
@@ -228,7 +228,7 @@ its map is speckled over the stroke. After the first epoch it is already confide
 and the map has settled on the strokes.
 
 **Linked.** The confusion matrix, the embeddings and the attributions were all given
-`x_test`, so they are linked (`TrainViz.Selection`): a digit picked in one is picked in
+`x_test`, so they are linked (`Tycho.Selection`): a digit picked in one is picked in
 the others. Open an off-diagonal cell of the confusion matrix, say the 9s read as 7s,
 and click one of its digits: *Why this prediction* adds it to its row of digits and
 shows which pixels made it a 7, and the embeddings circle its point, or say that it is

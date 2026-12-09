@@ -1,11 +1,11 @@
-defmodule TrainViz.GeneticTest do
+defmodule Tycho.GeneticTest do
   use ExUnit.Case, async: false
-  alias TrainViz.{Genetic, Topology}
+  alias Tycho.{Genetic, Topology}
 
   setup do
     parent = self()
-    TrainViz.listen(:test_genetic, fn m, meta -> send(parent, {:event, m, meta}) end)
-    on_exit(fn -> TrainViz.stop(:test_genetic) end)
+    Tycho.listen(:test_genetic, fn m, meta -> send(parent, {:event, m, meta}) end)
+    on_exit(fn -> Tycho.stop(:test_genetic) end)
   end
 
   defp model do

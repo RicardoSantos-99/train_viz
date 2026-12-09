@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -25,7 +25,7 @@ are one of the few places where a transformer's working can be read directly.
 Here a transformer small enough to train in a minute learns one job: reverse a sequence
 of eight digits (`3 1 4 1 5 9 2 6` → `6 2 9 5 1 4 1 3`). To write the digit at position
 *i*, the network has to fetch the digit at position 7 − *i*. If attention does that, the
-maps should end up as an anti-diagonal. `TrainViz.Kino.Attention` shows whether they do,
+maps should end up as an anti-diagonal. `Tycho.Kino.Attention` shows whether they do,
 epoch by epoch.
 
 ## The data
@@ -125,11 +125,11 @@ The curves, and the attention for six test sequences (the buttons above the maps
 one; the tokens are the digits):
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 ```elixir
-TrainViz.Kino.Attention.new(attention_model, x_test[0..5], tokens: Nx.to_list(x_test[0..5]))
+Tycho.Kino.Attention.new(attention_model, x_test[0..5], tokens: Nx.to_list(x_test[0..5]))
 ```
 
 ## Training
@@ -143,7 +143,7 @@ model
 |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3),
   log: 0
 )
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   model: model,
   loss: :categorical_cross_entropy,
   validation: {x_test, y_test},

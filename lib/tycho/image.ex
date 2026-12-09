@@ -1,0 +1,103 @@
+defmodule Tycho.Image do
+  @moduledoc """
+  Inputs as pictures: each example of `x` becomes a small image the widgets draw in the
+  browser, with no dependency.
+
+  The layout of one example is read from `x`'s shape:
+
+    * `{n, h, w}` — grayscale;
+    * `{n, h, w, c}` with `c` 1 or 3 — channels last (Axon's default);
+    * `{n, c, h, w}` with `c` 1 or 3 — channels first (as `Scidata.MNIST` gives);
+    * anything else — give it: `image: {h, w}` or `{h, w, c}` for rows of `h · w · c`
+      values (channels last).
+
+  Values are scaled to 0–255 with the minimum and maximum of all of `x`, so examples
+  compare: a faint digit stays faint.
+  """
+
+  @doc """
+  `{h, w, c, order}` for the examples of `x`, `order` being `:last` or `:first`; `image`
+  overrides the guess. Raises when the shape is not an image.
+  """
+  def layout(x, image \\ nil)
+
+  def layout(x, nil) do
+    case Nx.shape(x) do
+      {_, h, w} -> {h, w, 1, :last}
+      {_, h, w, c} when c in [1, 3] -> {h, w, c, :last}
+      {_, c, h, w} when c in [1, 3] -> {h, w, c, :first}
+      shape -> raise ArgumentError, "cannot read #{inspect(shape)} as images; pass image: {h, w}"
+    end
+  end
+
+  def layout(x, {h, w}), do: layout(x, {h, w, 1})
+
+  def layout(x, {h, w, c}) when c in [1, 3] do
+    per = x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
+
+    if per != h * w * c,
+      do:
+        raise(
+          ArgumentError,
+          "image: #{inspect({h, w, c})} needs #{h * w * c} values per example, got #{per}"
+        )
+
+    {h, w, c, :last}
+  end
+
+  def layout(_x, true),
+    do: raise(ArgumentError, "image: true is only valid where the layout is guessed")
+
+  @doc """
+  The examples of `x` as `%{w, h, c, data}`, `data` being one base64 string of
+  `h · w · c` bytes (row by row, channels last) per example.
+  """
+  def encode(x, layout \\ nil) do
+    {h, w, c, order} =
+      if is_tuple(layout) and tuple_size(layout) == 4, do: layout, else: layout(x, layout)
+
+    n = Nx.axis_size(x, 0)
+    x = Nx.as_type(x, :f32)
+    lo = x |> Nx.reduce_min() |> Nx.to_number()
+    hi = x |> Nx.reduce_max() |> Nx.to_number()
+    span = if hi > lo, do: hi - lo, else: 1.0
+
+    images =
+      case order do
+        :first -> x |> Nx.reshape({n, c, h, w}) |> Nx.transpose(axes: [0, 2, 3, 1])
+        :last -> Nx.reshape(x, {n, h, w, c})
+      end
+
+    bytes =
+      images
+      |> Nx.subtract(lo)
+      |> Nx.multiply(255 / span)
+      |> Nx.round()
+      |> Nx.clip(0, 255)
+      |> Nx.as_type(:u8)
+      |> Nx.backend_copy(Nx.BinaryBackend)
+      |> Nx.to_binary()
+
+    size = h * w * c
+    data = for i <- 0..(n - 1)//1, do: bytes |> binary_part(i * size, size) |> Base.encode64()
+    %{w: w, h: h, c: c, data: data}
+  end
+
+  @doc false
+  # The `:image` option of a widget: nil (images when x looks like images: one axis or
+  # more besides the batch and the guess works), false (none), true (guess, or raise) or
+  # a layout.
+  def option(x, nil) do
+    if Nx.rank(x) >= 3 do
+      try do
+        encode(x)
+      rescue
+        ArgumentError -> nil
+      end
+    end
+  end
+
+  def option(_x, false), do: nil
+  def option(x, true), do: encode(x)
+  def option(x, layout), do: encode(x, layout)
+end

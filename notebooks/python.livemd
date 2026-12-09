@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:pythonx, "~> 0.4.12"},
   {:req, "~> 0.5"},
   {:kino_vega_lite, "~> 0.1"}
@@ -22,14 +22,14 @@ dependencies = [
 
 ## The question
 
-Most neural networks are trained in Python. Can TrainViz's widgets draw a training
+Most neural networks are trained in Python. Can Tycho's widgets draw a training
 written in PyTorch, and pause it, stop it or change its learning rate while it runs?
 And can it ask, as for an Axon training, whether a change would have helped or whether
 that was chance, or which examples made the loss jump?
 
 Here the training is in Python cells (Livebook runs them with Pythonx, in the same
-operating system process as Elixir). The `train_viz` Python package, in this library's
-`priv/python`, sends its events to an Elixir process; from there they are TrainViz
+operating system process as Elixir). The `tycho` Python package, in this library's
+`priv/python`, sends its events to an Elixir process; from there they are Tycho
 events like those of an Axon training.
 
 The data: the median house value of California districts (1990 census; Pace and Barry,
@@ -65,34 +65,34 @@ of one run (with Pause, Stop and a slider for the learning rate), and every run
 compared.
 
 ```elixir
-tv = TrainViz.Python.listen()
-TrainViz.Kino.Progress.new(run: "adam")
+tv = Tycho.Python.listen()
+Tycho.Kino.Progress.new(run: "adam")
 ```
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss"])
+Tycho.Kino.Compare.new(metrics: ["loss"])
 ```
 
-The runs are also recorded, as any run of TrainViz: the runs table and the HTML report
+The runs are also recorded, as any run of Tycho: the runs table and the HTML report
 read them afterwards.
 
 ```elixir
 dir = Path.join(System.tmp_dir!(), "python_runs")
 File.rm_rf!(dir)
-TrainViz.record(Path.join(dir, "python.tvr"), until: :stop)
+Tycho.record(Path.join(dir, "python.tycho"), until: :stop)
 ```
 
 ## The training, in PyTorch
 
 A network with two hidden layers of 64 units on standardized inputs, written as usual
-in PyTorch. Three lines are TrainViz's: the `Run` (given `tv`, the Elixir process
+in PyTorch. Three lines are Tycho's: the `Run` (given `tv`, the Elixir process
 above), `run.step` after each batch and `run.epoch` after each epoch. `run.step`
 returns `False` once Stop is pressed, and waits while the run is paused.
 
 ```python
 import time
 import torch
-import train_viz
+import tycho
 
 torch.manual_seed(0)
 x, y = torch.tensor(x_train), torch.tensor(y_train)
@@ -108,7 +108,7 @@ def train(name, optimizer_for, epochs=30, batch=32):
         torch.nn.Linear(64, 1),
     )
     optimizer = optimizer_for(model.parameters())
-    run = train_viz.Run(name, pid=tv, hyperparams={"optimizer": type(optimizer).__name__})
+    run = tycho.Run(name, pid=tv, hyperparams={"optimizer": type(optimizer).__name__})
     run.start(epochs=epochs, steps_per_epoch=len(x) // batch, optimizer=optimizer)
     for epoch in range(epochs):
         order = torch.randperm(len(x))
@@ -151,11 +151,11 @@ the batches alone gives another curve. `run.what_if` tries the change in a few b
 and as many placebo branches go on without it, all from the same point; a treatment and
 the placebo of its seed are seeded alike (the same batches in the same order, the same
 dropout), so that only the change differs between them, and the placebos show how far
-chance alone goes. The verdict is TrainViz's, as for an Axon training
+chance alone goes. The verdict is Tycho's, as for an Axon training
 (`notebooks/what_if.livemd`):
 
 ```elixir
-TrainViz.Kino.WhatIf.new(run: "adam, asked")
+Tycho.Kino.WhatIf.new(run: "adam, asked")
 ```
 
 For the branches to train too, an epoch of the training is a function of the run it
@@ -192,7 +192,7 @@ def epoch(run, batch=32):
         return {"validation_loss": torch.nn.functional.mse_loss(model(xv), yv)}
 
 
-run = train_viz.Run("adam, asked", pid=tv, hyperparams={"optimizer": "Adam"})
+run = tycho.Run("adam, asked", pid=tv, hyperparams={"optimizer": "Adam"})
 run.start(epochs=12, steps_per_epoch=len(x) // 32, optimizer=optimizer)
 change = {"learning_rate": 3e-4}
 state = {"model": model, "optimizer": optimizer}
@@ -237,16 +237,16 @@ showed the finding:
 <!-- livebook:{"force_markdown":true} -->
 
 ```elixir
-follower = TrainViz.WhatIf.follow(run: "adam, while it trains")
+follower = Tycho.WhatIf.follow(run: "adam, while it trains")
 
-TrainViz.Diagnosis.act(
+Tycho.Diagnosis.act(
   %{"overfitting" => [:break, {:what_if, follower, [weight_decay: 1.0e-4]}]},
   run: "adam, while it trains"
 )
 ```
 
 ```elixir
-TrainViz.Kino.WhatIf.new(
+Tycho.Kino.WhatIf.new(
   run: "adam, while it trains",
   changes: [[learning_rate: 3.0e-4], [weight_decay: 1.0e-4]],
   epochs: 3
@@ -261,7 +261,7 @@ would be read by `epoch` from `run.change`, the change a branch trains with.
 torch.manual_seed(0)
 model = net()
 optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
-run = train_viz.Run("adam, while it trains", pid=tv, hyperparams={"optimizer": "Adam"})
+run = tycho.Run("adam, while it trains", pid=tv, hyperparams={"optimizer": "Adam"})
 run.start(epochs=12, steps_per_epoch=len(x) // 32, optimizer=optimizer,
           train=epoch, state={"model": model, "optimizer": optimizer})
 for e in range(12):
@@ -292,16 +292,16 @@ step is taken apart from the weights it started from; `keep` is how many spikes 
 taken apart (5 by default).
 
 ```elixir
-TrainViz.Kino.Flight.new(run: "adam, typos")
+Tycho.Kino.Flight.new(run: "adam, typos")
 ```
 
 A breakpoint on the finding would pause the training right after the step that jumped
-(the training waits for TrainViz's decision before its next step):
+(the training waits for Tycho's decision before its next step):
 
 <!-- livebook:{"force_markdown":true} -->
 
 ```elixir
-TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "adam, typos")
+Tycho.Diagnosis.act(%{"loss_spike" => :break}, run: "adam, typos")
 ```
 
 ```python
@@ -313,7 +313,7 @@ torch.manual_seed(0)
 model = net()
 optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
 mse = torch.nn.functional.mse_loss
-run = train_viz.Run("adam, typos", pid=tv, hyperparams={"optimizer": "Adam"})
+run = tycho.Run("adam, typos", pid=tv, hyperparams={"optimizer": "Adam"})
 run.start(epochs=3, steps_per_epoch=len(x) // 32, optimizer=optimizer,
           flight={"model": model, "loss": mse, "keep": 10})
 for e in range(3):
@@ -367,20 +367,20 @@ should: it is in the data.
 The runs are in the recording, as any run, and the branches with where they came from:
 
 ```elixir
-TrainViz.Kino.Runs.new(dir)
+Tycho.Kino.Runs.new(dir)
 ```
 
 The experiments are read again from it, with the same verdicts:
 
 ```elixir
-for r <- TrainViz.WhatIf.recorded(dir), do: {r.n, r.verdict, r.interval}
+for r <- Tycho.WhatIf.recorded(dir), do: {r.n, r.verdict, r.interval}
 ```
 
 ## Elsewhere
 
 On a machine without Livebook (a GPU server, a cluster), the same `Run` writes a
-recording instead, `train_viz.Run("adam", path="/shared/runs/adam.tvr")`, which a
-notebook follows with `TrainViz.Remote.tail/2`; Pause, Stop and the learning rate come
-back through `/shared/runs/adam.tvr.control`. `train_viz.lightning.TrainVizCallback`
-and `train_viz.hf.TrainVizCallback` do it for Lightning and the Hugging Face Trainer.
+recording instead, `tycho.Run("adam", path="/shared/runs/adam.tycho")`, which a
+notebook follows with `Tycho.Remote.tail/2`; Pause, Stop and the learning rate come
+back through `/shared/runs/adam.tycho.control`. `tycho.lightning.TychoCallback`
+and `tycho.hf.TychoCallback` do it for Lightning and the Hugging Face Trainer.
 See `guides/from_python.md`.

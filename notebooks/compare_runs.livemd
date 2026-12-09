@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -33,7 +33,7 @@ model =
 
 # Every run is also recorded to this folder (`record:` below), to be listed and
 # replayed at the end of the notebook.
-runs_dir = Path.join(System.tmp_dir!(), "train_viz_runs")
+runs_dir = Path.join(System.tmp_dir!(), "tycho_runs")
 File.rm_rf!(runs_dir)
 
 train = fn optimizer, lr ->
@@ -48,7 +48,7 @@ train = fn optimizer, lr ->
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, opt, log: 0)
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     every: 4,
     run: name,
     hyperparams: [optimizer: optimizer, lr: lr],
@@ -65,7 +65,7 @@ TensorBoard); the faint one behind it is the raw value of each step. The table b
 the last and the best value of each metric per run, updated at the end of every epoch.
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"], smoothing: 0.6)
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"], smoothing: 0.6)
 ```
 
 ## The trainings
@@ -108,25 +108,25 @@ The dashboard above listens to every run, so we stop it before replaying; otherw
 would get every point twice.
 
 ```elixir
-TrainViz.stop(:train_viz_compare)
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"], id: :replayed)
+Tycho.stop(:tycho_compare)
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"], id: :replayed)
 ```
 
 `speed: 3` replays three times faster than the original training; `:instant` (the
 default) loads everything at once.
 
 ```elixir
-TrainViz.replay(Path.join(runs_dir, "*.tvr"), speed: 3)
+Tycho.replay(Path.join(runs_dir, "*.tycho"), speed: 3)
 ```
 
 ## Every run in the folder
 
-`TrainViz.Runs.list/2` reads the folder without the events: each run with its status,
+`Tycho.Runs.list/2` reads the folder without the events: each run with its status,
 duration, final and best metrics and hyperparameters. Filters pick some of them, and
 `differences/1` says where their configurations differ.
 
 ```elixir
-runs = TrainViz.Runs.list(runs_dir)
+runs = Tycho.Runs.list(runs_dir)
 
 for run <- runs do
   {run.name, run.status, run.epochs, Float.round(run.metrics["loss"], 4),
@@ -136,8 +136,8 @@ end
 
 ```elixir
 runs_dir
-|> TrainViz.Runs.list(hyperparams: [optimizer: :adam])
-|> TrainViz.Runs.differences()
+|> Tycho.Runs.list(hyperparams: [optimizer: :adam])
+|> Tycho.Runs.differences()
 ```
 
 The same as a table. Sort by a column, filter by name or tag, tick runs to overlay their
@@ -146,17 +146,17 @@ carries and to edit its note and tags. **Open** replays a run below the table in
 widgets its events allow; **Compare** sets the ticked runs side by side.
 
 ```elixir
-TrainViz.stop(:replayed)
-TrainViz.Kino.Runs.new(runs_dir)
+Tycho.stop(:replayed)
+Tycho.Kino.Runs.new(runs_dir)
 ```
 
-`TrainViz.Runs.events/1` gives a run's raw events, for any analysis of your own:
+`Tycho.Runs.events/1` gives a run's raw events, for any analysis of your own:
 
 ```elixir
-[best | _] = TrainViz.Runs.list(runs_dir, name: "adam 0.1")
+[best | _] = Tycho.Runs.list(runs_dir, name: "adam 0.1")
 
 best
-|> TrainViz.Runs.events()
+|> Tycho.Runs.events()
 |> Enum.filter(&(&1.metadata.type == :epoch))
 |> Enum.map(&{&1.metadata.epoch, Float.round(&1.measurements["loss"], 4)})
 ```

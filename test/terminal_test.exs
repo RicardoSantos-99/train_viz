@@ -1,7 +1,7 @@
-defmodule TrainViz.TerminalTest do
+defmodule Tycho.TerminalTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Terminal
+  alias Tycho.Terminal
 
   setup do
     {:ok, device} = StringIO.open("")
@@ -14,7 +14,7 @@ defmodule TrainViz.TerminalTest do
   defp run(name, losses, opts \\ []) do
     hyper = [lr: 0.1]
 
-    TrainViz.emit(%{}, %{
+    Tycho.emit(%{}, %{
       type: :start,
       run: name,
       epochs: 3,
@@ -23,27 +23,27 @@ defmodule TrainViz.TerminalTest do
     })
 
     for {loss, e} <- Enum.with_index(losses) do
-      TrainViz.emit(%{"loss" => loss}, %{type: :step, run: name, epoch: e, step: e * 4 + 2})
+      Tycho.emit(%{"loss" => loss}, %{type: :step, run: name, epoch: e, step: e * 4 + 2})
 
-      TrainViz.emit(
+      Tycho.emit(
         %{"loss" => loss, "accuracy" => 1 - loss, "validation_loss" => loss + 0.05},
         %{type: :epoch, run: name, epoch: e, step: e * 4 + 4}
       )
     end
 
     status = Keyword.get(opts, :status, :completed)
-    TrainViz.emit(%{}, %{type: :done, run: name, status: status, epoch: length(losses) - 1})
+    Tycho.emit(%{}, %{type: :done, run: name, status: status, epoch: length(losses) - 1})
   end
 
   test "a line per change made while it trains", %{device: device} do
     {:ok, _} = Terminal.start(id: :terminal_test, device: device, color: false, progress: false)
-    TrainViz.emit(%{}, %{type: :start, run: "lr", epochs: 3})
+    Tycho.emit(%{}, %{type: :start, run: "lr", epochs: 3})
     at = %{type: :change, run: "lr", epoch: 1, step: 9}
-    TrainViz.emit(%{}, Map.merge(at, %{change: :learning_rate, value: 5.0e-4, previous: 1.0e-3}))
-    TrainViz.emit(%{}, Map.merge(at, %{change: :checkpoint, reason: "overfitting"}))
-    TrainViz.emit(%{}, Map.merge(at, %{change: :learning_rate, error: "cannot change"}))
-    TrainViz.emit(%{}, Map.merge(at, %{change: :fork, variants: [[a: 1], [a: 2]]}))
-    TrainViz.emit(%{}, Map.merge(at, %{change: :something_new}))
+    Tycho.emit(%{}, Map.merge(at, %{change: :learning_rate, value: 5.0e-4, previous: 1.0e-3}))
+    Tycho.emit(%{}, Map.merge(at, %{change: :checkpoint, reason: "overfitting"}))
+    Tycho.emit(%{}, Map.merge(at, %{change: :learning_rate, error: "cannot change"}))
+    Tycho.emit(%{}, Map.merge(at, %{change: :fork, variants: [[a: 1], [a: 2]]}))
+    Tycho.emit(%{}, Map.merge(at, %{change: :something_new}))
 
     assert output(device) |> String.split("\n", trim: true) |> tl() == [
              "↳ learning rate 0.001 → 0.0005  epoch 2, step 9",
@@ -84,11 +84,11 @@ defmodule TrainViz.TerminalTest do
     run("a", [0.5])
     assert output(device) == ""
 
-    TrainViz.emit(%{}, %{type: :start, run: "b", epochs: 2})
-    TrainViz.emit(%{"loss" => 0.5}, %{type: :step, run: "b", epoch: 0, step: 1})
-    TrainViz.emit(%{"loss" => :nan}, %{type: :step, run: "b", epoch: 0, step: 2})
-    TrainViz.emit(%{"loss" => 0.4}, %{type: :epoch, run: "b", epoch: 0, step: 2})
-    TrainViz.emit(%{}, %{type: :done, run: "b", status: :halted, epoch: 0})
+    Tycho.emit(%{}, %{type: :start, run: "b", epochs: 2})
+    Tycho.emit(%{"loss" => 0.5}, %{type: :step, run: "b", epoch: 0, step: 1})
+    Tycho.emit(%{"loss" => :nan}, %{type: :step, run: "b", epoch: 0, step: 2})
+    Tycho.emit(%{"loss" => 0.4}, %{type: :epoch, run: "b", epoch: 0, step: 2})
+    Tycho.emit(%{}, %{type: :done, run: "b", status: :halted, epoch: 0})
 
     out = output(device)
     # The bar, redrawn in place.

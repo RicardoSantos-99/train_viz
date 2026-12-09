@@ -1,10 +1,10 @@
-defmodule TrainViz.SelectionTest do
+defmodule Tycho.SelectionTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
 
-  alias TrainViz.Selection
-  alias TrainViz.Kino.{Attribution, Confusion, Embeddings, Examples}
+  alias Tycho.Selection
+  alias Tycho.Kino.{Attribution, Confusion, Embeddings, Examples}
 
   setup :configure_livebook_bridge
 
@@ -38,7 +38,7 @@ defmodule TrainViz.SelectionTest do
         send(me, :ready)
 
         receive do
-          {:train_viz_select, row} -> send(me, {:got, self(), row})
+          {:tycho_select, row} -> send(me, {:got, self(), row})
         end
       end)
     end
@@ -52,7 +52,7 @@ defmodule TrainViz.SelectionTest do
     Selection.publish(:one, 7)
     assert_receive {:got, ^a, 7}
     refute_receive {:got, ^b, _}, 50
-    refute_received {:train_viz_select, _}
+    refute_received {:tycho_select, _}
 
     Selection.publish(nil, 1)
     :telemetry.detach({Selection, self()})

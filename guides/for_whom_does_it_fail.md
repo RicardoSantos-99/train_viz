@@ -7,14 +7,14 @@ region, one kind of customer. And an average can improve while one group gets wo
 ## The error by group
 
 ```elixir
-TrainViz.Kino.Slices.new(model, x_val, y_val,
+Tycho.Kino.Slices.new(model, x_val, y_val,
   by: [:class, {:feature, "age"}, {"region", regions}],
   features: feature_names
 )
 ```
 
 Rendered before the training, it predicts `x_val` at the end of every epoch (from the
-weights in the epoch events of `TrainViz.Axon.attach/2`) and measures the error on each
+weights in the epoch events of `Tycho.Axon.attach/2`) and measures the error on each
 group: the share wrong for a classifier, the mean absolute error for a regression.
 
 * **The error by group** at the epoch shown: a bar per group, with ± two standard errors
@@ -71,10 +71,10 @@ error by quartile of the target.
 
 ```elixir
 probs = Axon.predict(model, state, x_test)
-TrainViz.Slices.find(probs, y_test, x_test, features: names).findings
+Tycho.Slices.find(probs, y_test, x_test, features: names).findings
 ```
 
-`TrainViz.Slices.track/4` does the same as the widget without Kino, for a script or a
+`Tycho.Slices.track/4` does the same as the widget without Kino, for a script or a
 test.
 
 ## What to do with a group served worse
@@ -85,7 +85,7 @@ test.
   calling it unfair.
 * **A feature the model cannot use there**: a pattern specific to the group, which a
   feature combining two others may capture.
-* **Noisier labels there**: `TrainViz.Kino.Examples` shows the examples it is most
+* **Noisier labels there**: `Tycho.Kino.Examples` shows the examples it is most
   confidently wrong about.
 * **It got worse while the average improved**: the training trades it for the others;
   stop at the epoch it was best, or weight it.
@@ -93,21 +93,21 @@ test.
 ## One diagnosis
 
 ```elixir
-TrainViz.Kino.Diagnosis.new(run: "income")
+Tycho.Kino.Diagnosis.new(run: "income")
 ```
 
 Every analysis that finds something says it in the same shape (an id, a level, a title,
-a detail, often a hint). `TrainViz.Kino.Diagnosis` gathers them in one list, most serious
+a detail, often a hint). `Tycho.Kino.Diagnosis` gathers them in one list, most serious
 first, each with where it comes from, as of which epoch, and which widget shows it:
 
 * the health checks and the timing, which it computes from the training's events;
 * calibration and slices, which report theirs at every epoch, as events;
-* anything reported with `TrainViz.Diagnosis.report/3`, such as the data check before
-  training: `TrainViz.Diagnosis.report(:data, TrainViz.Data.check(x, y).findings, run:
+* anything reported with `Tycho.Diagnosis.report/3`, such as the data check before
+  training: `Tycho.Diagnosis.report(:data, Tycho.Data.check(x, y).findings, run:
   "income")`.
 
-The reported findings are events, so a recording keeps them, `TrainViz.diagnose("run.tvr")`
+The reported findings are events, so a recording keeps them, `Tycho.diagnose("run.tycho")`
 reads the diagnosis back from the file, the HTML report opens with it, and the terminal
-(`TrainViz.Terminal`) prints the new ones as they appear.
+(`Tycho.Terminal`) prints the new ones as they appear.
 
 `notebooks/slices.livemd` shows all of this on the 1994 US census.

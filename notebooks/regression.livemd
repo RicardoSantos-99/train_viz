@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -57,12 +57,12 @@ y_all = Nx.tensor(Enum.map(rows, &elem(&1, 1)))
 
 ## Before training
 
-`TrainViz.Kino.Data` sees that the target is a number (not a few class indices) and
+`Tycho.Kino.Data` sees that the target is a number (not a few class indices) and
 adds a **Target** tab: its distribution in train and validation, its statistics, the
 values far from the others, and each feature's correlation with it.
 
 ```elixir
-TrainViz.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: features)
+Tycho.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: features)
 ```
 
 Three things stand out:
@@ -91,7 +91,7 @@ would not exist for a house not yet sold:
 {noise, _key} = Nx.Random.normal(Nx.Random.key(1), 0.0, 0.03, shape: {16000})
 assessed = y_train |> Nx.multiply(Nx.add(1.0, noise)) |> Nx.new_axis(1)
 
-TrainViz.Data.check(Nx.concatenate([x_train, assessed], axis: 1), y_train,
+Tycho.Data.check(Nx.concatenate([x_train, assessed], axis: 1), y_train,
   features: features ++ ["assessed value"]
 ).findings
 |> hd()
@@ -124,7 +124,7 @@ Render the widget before training: it predicts the validation set at the end of 
 epoch.
 
 ```elixir
-TrainViz.Kino.Regression.new(model, xs_val, y_val,
+Tycho.Kino.Regression.new(model, xs_val, y_val,
   features: features,
   target: "value",
   run: "plain"
@@ -139,7 +139,7 @@ model
   seed: 0,
   log: 0
 )
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   run: "plain",
   model: model,
   loss: :mean_squared_error,
@@ -207,7 +207,7 @@ n_train = 15200
 ```
 
 ```elixir
-TrainViz.Kino.Regression.new(model, x2_val, Nx.log(y2_val),
+Tycho.Kino.Regression.new(model, x2_val, Nx.log(y2_val),
   features: features,
   target: "value",
   inverse: &Nx.exp/1,
@@ -223,7 +223,7 @@ model
   seed: 0,
   log: 0
 )
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   run: "log",
   model: model,
   loss: :mean_squared_error,
@@ -243,16 +243,16 @@ beyond the luck of the initial weights, train both over several seeds
 
 ## Without a notebook
 
-`TrainViz.Regression.track/4` follows the same during a training run from a script, and
-`TrainViz.Regression.result/1` returns the metrics per epoch, every example's
+`Tycho.Regression.track/4` follows the same during a training run from a script, and
+`Tycho.Regression.result/1` returns the metrics per epoch, every example's
 prediction history, and the lists:
 
 <!-- livebook:{"force_markdown":true} -->
 
 ```elixir
-tracker = TrainViz.Regression.track(model, xs_val, y_val)
+tracker = Tycho.Regression.track(model, xs_val, y_val)
 # ... train ...
-result = TrainViz.Regression.result(tracker)
+result = Tycho.Regression.result(tracker)
 List.last(result.metrics)   # %{r2: ..., rmse: ..., mae: ..., bias: ..., max_error: ...}
 result.worst                # rows of x_val, largest error first
 ```

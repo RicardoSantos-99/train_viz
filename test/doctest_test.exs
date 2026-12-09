@@ -1,12 +1,12 @@
-defmodule TrainViz.DoctestTest do
+defmodule Tycho.DoctestTest do
   use ExUnit.Case, async: false
 
-  doctest TrainViz
-  doctest TrainViz.Architecture
-  doctest TrainViz.Blocks
-  doctest TrainViz.Control
-  doctest TrainViz.Genetic
-  doctest TrainViz.Runs
-  doctest TrainViz.Search
-  doctest TrainViz.Topology
+  doctest Tycho
+  doctest Tycho.Architecture
+  doctest Tycho.Blocks
+  doctest Tycho.Control
+  doctest Tycho.Genetic
+  doctest Tycho.Runs
+  doctest Tycho.Search
+  doctest Tycho.Topology
 end

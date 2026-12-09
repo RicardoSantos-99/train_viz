@@ -5,19 +5,19 @@ The first question of every training. Four widgets answer it from different dist
 ## Curves
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 Every metric of the step events, by step: the loss and the training metrics. The loss
 is the mean of the last `every:` steps, not Axon's running average since the start of
 training, which lags far behind late in a run. With `validation:` in
-`TrainViz.Axon.attach/2`, a second chart per metric draws train against validation by
+`Tycho.Axon.attach/2`, a second chart per metric draws train against validation by
 epoch (see [Is it generalizing?](generalizing.md)).
 
 ## Progress
 
 ```elixir
-TrainViz.Kino.Progress.new()
+Tycho.Kino.Progress.new()
 ```
 
 Epoch out of total, steps per second, elapsed time, the time left, the latest metrics,
@@ -27,7 +27,7 @@ state, so nothing trained so far is lost.
 ## Comparing runs
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
 ```
 
 Then train several times, each with its own `run:` and `hyperparams:`:
@@ -36,7 +36,7 @@ Then train several times, each with its own `run:` and `hyperparams:`:
 for lr <- [0.001, 0.01, 0.1] do
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: lr), log: 0)
-  |> TrainViz.Axon.attach(run: "adam #{lr}", hyperparams: [lr: lr])
+  |> Tycho.Axon.attach(run: "adam #{lr}", hyperparams: [lr: lr])
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
 end
 ```
@@ -47,7 +47,7 @@ validation dashed when there is one, and a table with each run's last and best v
 ## The network as a graph
 
 ```elixir
-TrainViz.Kino.Graph.new(model, samples: x, labels: y)
+Tycho.Kino.Graph.new(model, samples: x, labels: y)
 ```
 
 Two views of the same network, redrawn every epoch.
@@ -70,19 +70,19 @@ layer far below the others barely learns, one far above may be unstable. Click o
 its numbers over the epochs and the histogram of its weights.
 
 ```elixir
-TrainViz.Kino.Graph.new(conv_model, view: :map)
+Tycho.Kino.Graph.new(conv_model, view: :map)
 ```
 
 ## The decision map
 
 ```elixir
-TrainViz.Kino.Decision.new(model, x, y, classes: ["no", "yes"])
+Tycho.Kino.Decision.new(model, x, y, classes: ["no", "yes"])
 ```
 
 For two inputs (or two chosen with `axes:`, the others on sliders): the class the network
 picks at every point of the plane, stronger where it is sure, with the samples on top
 and the ones it gets wrong outlined. An epoch slider goes back in time. For a single
-perceptron, `TrainViz.Kino.boundary/3` draws just its line.
+perceptron, `Tycho.Kino.boundary/3` draws just its line.
 
 Notebooks: `milestone1_perceptron.livemd`, `network_as_graph.livemd`,
 `game_agent.livemd`, `compare_runs.livemd`.

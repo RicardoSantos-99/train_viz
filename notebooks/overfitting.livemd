@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -51,14 +51,14 @@ The curves now come in two parts:
   with the best validation value, and the label counts how many epochs it has not improved.
 
 ```elixir
-TrainViz.Kino.curves(run: "big")
+Tycho.Kino.curves(run: "big")
 ```
 
 The decision map shows the training points. Watch the boundary bend to catch the
 flipped points, which is exactly what it should *not* do.
 
 ```elixir
-TrainViz.Kino.Decision.new(big, x_train, y_train, inputs: ["x1", "x2"], classes: ["outside", "inside"], run: "big")
+Tycho.Kino.Decision.new(big, x_train, y_train, inputs: ["x1", "x2"], classes: ["outside", "inside"], run: "big")
 ```
 
 ## Training
@@ -71,7 +71,7 @@ the same as the training ones (`accuracy` here).
 big
 |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   every: 5,
   run: "big",
   model: big,
@@ -105,7 +105,7 @@ In the comparison, the solid line is training and the dashed one is validation, 
 color of each run. The table also gets the last and best validation values.
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
 ```
 
 ```elixir
@@ -126,7 +126,7 @@ for {name, model} <- [{"big again", big}, {"big + dropout", dropout}, {"small", 
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     every: 5,
     run: name,
     params: false,
@@ -152,17 +152,17 @@ Usually:
 
 Since the validation metrics also go into the loop state, Axon's own handlers can use
 them. `early_stop` ends the training when `validation_loss` has not improved for
-`patience` epochs. It has to come **after** `TrainViz.Axon.attach`.
+`patience` epochs. It has to come **after** `Tycho.Axon.attach`.
 
 ```elixir
-TrainViz.Kino.curves(id: :early_stop_curves, run: "early stop")
+Tycho.Kino.curves(id: :early_stop_curves, run: "early stop")
 ```
 
 ```elixir
 big
 |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach(every: 5, run: "early stop", model: big, loss: :binary_cross_entropy, validation: {x_val, y_val})
+|> Tycho.Axon.attach(every: 5, run: "early stop", model: big, loss: :binary_cross_entropy, validation: {x_val, y_val})
 |> Axon.Loop.early_stop("validation_loss", patience: 15)
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 150)
 

@@ -1,7 +1,7 @@
-defmodule TrainViz.DataTest do
+defmodule Tycho.DataTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.Data
+  alias Tycho.Data
 
   # 400 rows of 5 features with planted problems: feature 2 constant, feature 3 on a
   # scale 10,000 times larger, two NaN in feature 4, one extreme value, 10 copied rows
@@ -112,7 +112,7 @@ defmodule TrainViz.DataTest do
 
     test "checks in the background, then sends the report" do
       {x, y, xt, yt} = planted()
-      widget = TrainViz.Kino.Data.new(x, y, test: {xt, yt}, features: ~w(a b c d e))
+      widget = Tycho.Kino.Data.new(x, y, test: {xt, yt}, features: ~w(a b c d e))
 
       assert_broadcast_event(widget, "report", %{status: "done"} = view, 5000)
       assert view.rows == 400 and view.test_rows == 100
@@ -133,7 +133,7 @@ defmodule TrainViz.DataTest do
     test "images: pictures of the rows and of the class means" do
       {x, _} = Nx.Random.uniform(Nx.Random.key(4), shape: {40, 5, 5})
       y = Nx.iota({40}) |> Nx.remainder(4)
-      widget = TrainViz.Kino.Data.new(x, y)
+      widget = Tycho.Kino.Data.new(x, y)
       assert_broadcast_event(widget, "report", %{status: "done"} = view, 5000)
       assert view.image and view.means.images.w == 5 and length(view.means.classes) == 4
       assert length(view.train.images.data) == length(view.train.rows)
@@ -142,24 +142,24 @@ defmodule TrainViz.DataTest do
 
     test "wrong arguments raise in the cell; an error in the check is shown" do
       assert_raise ArgumentError, ~r/at least 2 rows/, fn ->
-        TrainViz.Kino.Data.new(Nx.tensor([[1.0]]))
+        Tycho.Kino.Data.new(Nx.tensor([[1.0]]))
       end
 
       assert_raise ArgumentError, ~r/unknown option :tset \(did you mean :test\?\)/, fn ->
-        TrainViz.Kino.Data.new(Nx.iota({4, 2}), tset: Nx.iota({2, 2}))
+        Tycho.Kino.Data.new(Nx.iota({4, 2}), tset: Nx.iota({2, 2}))
       end
 
-      widget = TrainViz.Kino.Data.new(Nx.iota({4, 2}), test: Nx.iota({2, 3}))
+      widget = Tycho.Kino.Data.new(Nx.iota({4, 2}), test: Nx.iota({2, 3}))
       assert_broadcast_event(widget, "report", %{status: "error", message: msg}, 5000)
       assert msg =~ "different sizes"
     end
   end
 end
 
-defmodule TrainViz.DataTargetTest do
+defmodule Tycho.DataTargetTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.Data
+  alias Tycho.Data
 
   # A price from size and age; a cap at 5; a few typos; a leaky column.
   defp data(n, seed) do

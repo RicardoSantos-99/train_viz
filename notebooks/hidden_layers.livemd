@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -59,11 +59,11 @@ layer for the sample, projected to 2D (or 3D) with PCA.
   layer's values: how close the layer is to the straight cut the next layers need.
 
 ```elixir
-TrainViz.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
+Tycho.Kino.Embeddings.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
 ```
 
 ```elixir
-TrainViz.Kino.curves()
+Tycho.Kino.curves()
 ```
 
 ## Training
@@ -72,7 +72,7 @@ TrainViz.Kino.curves()
 model
 |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
 |> Axon.Loop.metric(:accuracy)
-|> TrainViz.Axon.attach()
+|> Tycho.Axon.attach()
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 90)
 
 :ok

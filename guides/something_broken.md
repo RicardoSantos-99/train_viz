@@ -6,19 +6,19 @@ die. Two widgets look for the signs.
 ## The health panel
 
 ```elixir
-TrainViz.Kino.Health.new(model: model, samples: x, halt_on: [:nan, :diverging])
+Tycho.Kino.Health.new(model: model, samples: x, halt_on: [:nan, :diverging])
 ```
 
 A list of problems as they appear, each with when it started, what was seen and what to
 try: NaN, divergence, spikes, a noisy loss, a plateau, overfitting, exploding or
 vanishing gradients, dead ReLUs, updates too big for the weights, layers that stopped
-changing. `halt_on:` stops the training (through `TrainViz.Control`) as soon as one of
+changing. `halt_on:` stops the training (through `Tycho.Control`) as soon as one of
 those alerts appears, so a broken run does not waste the afternoon.
 
 Some checks need more from the adapter:
 
 ```elixir
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   model: model,
   loss: :binary_cross_entropy,
   validation: {x_val, y_val},   # overfitting
@@ -27,12 +27,12 @@ Some checks need more from the adapter:
 ```
 
 `gradients:` computes the loss gradients on that fixed sample at the end of every
-epoch: keep it to a few hundred rows. The rules themselves are in `TrainViz.Health`.
+epoch: keep it to a few hundred rows. The rules themselves are in `Tycho.Health`.
 
 ## Gradient flow
 
 ```elixir
-TrainViz.Kino.GradientFlow.new(model)
+Tycho.Kino.GradientFlow.new(model)
 ```
 
 One row per layer, the input side at the top, one column per epoch, colored by the
@@ -51,7 +51,7 @@ optimizers such as Adam rescale every step, so a layer can keep moving on a grad
 ## Histograms
 
 ```elixir
-TrainViz.Kino.Histograms.new(model, samples: x)
+Tycho.Kino.Histograms.new(model, samples: x)
 ```
 
 Per layer, TensorBoard style: the histogram of the weights at the epoch shown against
@@ -71,26 +71,26 @@ first number; other names, such as Axon's `dense_0`, `dense_1`..., in consecutiv
 its group:
 
 ```elixir
-TrainViz.Kino.Histograms.new(group: &(&1 |> String.split(".") |> Enum.take(2) |> Enum.join(".")))
+Tycho.Kino.Histograms.new(group: &(&1 |> String.split(".") |> Enum.take(2) |> Enum.join(".")))
 ```
 
-The grouping is in `TrainViz.Blocks`.
+The grouping is in `Tycho.Blocks`.
 
 ## Loss spikes: which examples?
 
 ```elixir
-|> TrainViz.Axon.attach(run: "r", flight: true)
-|> Axon.Loop.run(TrainViz.Flight.batches(train), Axon.ModelState.empty(), epochs: 10)
+|> Tycho.Axon.attach(run: "r", flight: true)
+|> Axon.Loop.run(Tycho.Flight.batches(train), Axon.ModelState.empty(), epochs: 10)
 ```
 
 ```elixir
-TrainViz.Kino.Flight.new(run: "r", model: model, loss: :mean_squared_error)
+Tycho.Kino.Flight.new(run: "r", model: model, loss: :mean_squared_error)
 ```
 
 Health tells that the loss spiked; the flight recorder tells why. It measures the loss
 of every step, and when one is 4 times the median of the 50 before it (`factor:`,
 `window:`), it keeps the batch of that step and the weights it started from (the first
-5 spikes: `keep:`). `TrainViz.Flight.batches/1` is what lets it see the batch: it passes
+5 spikes: `keep:`). `Tycho.Flight.batches/1` is what lets it see the batch: it passes
 the data through unchanged, telling the training process which batch comes next.
 
 The widget then takes the step apart. The gradient of a step is the sum of its
@@ -104,7 +104,7 @@ first input values of each example.
 A spike is a finding of the diagnosis (`"loss_spike"`, source `flight`), so
 
 ```elixir
-TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "r")
+Tycho.Diagnosis.act(%{"loss_spike" => :break}, run: "r")
 ```
 
 pauses the training right after the step, with the weights it left.
@@ -115,14 +115,14 @@ A training in Python finds its spikes and takes them apart itself (`flight=` in
 ## Everything in one place
 
 Health is one analysis among several that find problems: the timing
-(`TrainViz.Performance`), calibration, slices, the data check. `TrainViz.Kino.Diagnosis`
+(`Tycho.Performance`), calibration, slices, the data check. `Tycho.Kino.Diagnosis`
 lists all of their findings together, most serious first, with where each comes from:
 
 ```elixir
-TrainViz.Kino.Diagnosis.new(run: "adam")
+Tycho.Kino.Diagnosis.new(run: "adam")
 ```
 
-and `TrainViz.diagnose("runs/adam.tvr")` reads the same from a recording. See
+and `Tycho.diagnose("runs/adam.tycho")` reads the same from a recording. See
 `guides/for_whom_does_it_fail.md`.
 
 Notebooks: `diagnostics.livemd` (a healthy training, a learning rate that is too high,

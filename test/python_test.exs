@@ -1,4 +1,4 @@
-defmodule TrainViz.PythonTest do
+defmodule Tycho.PythonTest do
   use ExUnit.Case, async: false
 
   @moduletag :python
@@ -6,7 +6,7 @@ defmodule TrainViz.PythonTest do
 
   import Kino.Test, only: [connect: 1, configure_livebook_bridge: 1]
 
-  alias TrainViz.{Control, Python, Remote}
+  alias Tycho.{Control, Python, Remote}
 
   setup :configure_livebook_bridge
 
@@ -14,12 +14,12 @@ defmodule TrainViz.PythonTest do
   @training """
   import sys, time
   sys.path.insert(0, sys.argv[1])
-  import train_viz
+  import tycho
 
   class Optimizer:
       param_groups = [{"lr": 0.01}]
 
-  run = train_viz.Run("py", path=sys.argv[2], every=2, hyperparams={"layers": 2}, git=False)
+  run = tycho.Run("py", path=sys.argv[2], every=2, hyperparams={"layers": 2}, git=False)
   run.start(epochs=4, steps_per_epoch=50, optimizer=Optimizer())
   stop = False
   for epoch in range(4):
@@ -44,20 +44,20 @@ defmodule TrainViz.PythonTest do
   end
 
   defp python(args) do
-    exe = Application.fetch_env!(:train_viz, :python)
+    exe = Application.fetch_env!(:tycho, :python)
     System.cmd(exe, args, stderr_to_stdout: true)
   end
 
   setup do
     test = self()
-    TrainViz.listen(:python_test, fn m, meta -> send(test, {:event, m, meta}) end)
-    on_exit(fn -> TrainViz.stop(:python_test) end)
+    Tycho.listen(:python_test, fn m, meta -> send(test, {:event, m, meta}) end)
+    on_exit(fn -> Tycho.stop(:python_test) end)
     :ok
   end
 
   test "a recording written in Python, followed here; its Stop and learning rate go back",
        %{tmp_dir: dir} do
-    path = Path.join(dir, "py.tvr")
+    path = Path.join(dir, "py.tycho")
     script = Path.join(dir, "train.py")
     File.write!(script, @training)
     task = Task.async(fn -> python([script, Python.path(), path]) end)
@@ -82,12 +82,12 @@ defmodule TrainViz.PythonTest do
     Remote.stop(tail)
 
     # Read back as any recording.
-    [run] = TrainViz.Runs.list(dir)
+    [run] = Tycho.Runs.list(dir)
     assert run.name == "py" and run.status == :halted and run.epochs >= 1
     assert %DateTime{} = run.started_at
     assert run.versions["python"] =~ ~r/^3\./
     assert :changes in run.has
-    assert TrainViz.Report.html(path) =~ "tv-report"
+    assert Tycho.Report.html(path) =~ "tv-report"
     Control.reset("py")
   end
 
@@ -97,9 +97,9 @@ defmodule TrainViz.PythonTest do
   @examples """
   import sys, json
   sys.path.insert(0, sys.argv[1])
-  import train_viz
+  import tycho
 
-  run = train_viz.Run("pyex", path=sys.argv[2], git=False)
+  run = tycho.Run("pyex", path=sys.argv[2], git=False)
   run.start(epochs=5)
   tables = json.loads(sys.argv[3])
   for epoch, probs in enumerate(tables):
@@ -109,7 +109,7 @@ defmodule TrainViz.PythonTest do
   """
 
   test "examples seen from Python are sorted as those predicted here", %{tmp_dir: dir} do
-    path = Path.join(dir, "ex.tvr")
+    path = Path.join(dir, "ex.tycho")
     script = Path.join(dir, "examples.py")
     File.write!(script, @examples)
 
@@ -131,11 +131,11 @@ defmodule TrainViz.PythonTest do
 
     assert {_, 0} = python([script, Python.path(), path, inspect(tables, limit: :infinity)])
 
-    tracker = TrainViz.Examples.track(run: "pyex", id: :python_examples)
-    widget = TrainViz.Kino.Examples.new(run: "pyex", id: :python_examples_widget)
-    TrainViz.replay(path)
+    tracker = Tycho.Examples.track(run: "pyex", id: :python_examples)
+    widget = Tycho.Kino.Examples.new(run: "pyex", id: :python_examples_widget)
+    Tycho.replay(path)
 
-    result = TrainViz.Examples.result(tracker)
+    result = Tycho.Examples.result(tracker)
     by_index = Map.new(result.examples, &{&1.index, &1})
     assert by_index[10].category == :easy
     assert by_index[11].category == :learned and by_index[11].learned_at == 3
@@ -151,9 +151,9 @@ defmodule TrainViz.PythonTest do
       tables
       |> Enum.with_index()
       |> Enum.map(fn {t, e} ->
-        TrainViz.Examples.observe(Nx.tensor(t), labels) |> Map.put(:epoch, e)
+        Tycho.Examples.observe(Nx.tensor(t), labels) |> Map.put(:epoch, e)
       end)
-      |> TrainViz.Examples.analyze(labels, [10, 11, 12, 13, 14, 15])
+      |> Tycho.Examples.analyze(labels, [10, 11, 12, 13, 14, 15])
 
     for {a, b} <- Enum.zip(result.examples, here.examples) do
       assert a.category == b.category and a.forgets == b.forgets
@@ -163,8 +163,8 @@ defmodule TrainViz.PythonTest do
     Process.sleep(400)
     assert %{n: 6, indices: [10 | _], labels: ^labels, stats: %{epochs: 5}} = connect(widget)
 
-    TrainViz.Examples.stop(tracker)
-    TrainViz.stop(:python_examples_widget)
+    Tycho.Examples.stop(tracker)
+    Tycho.stop(:python_examples_widget)
   end
 
   # A line fitted by SGD in plain Python; after epoch 1, what if the learning rate had
@@ -172,7 +172,7 @@ defmodule TrainViz.PythonTest do
   @what_if """
   import sys, random
   sys.path.insert(0, sys.argv[1])
-  import train_viz
+  import tycho
 
   random.seed(0)
   data = [(x / 50, 3 * x / 50 + 1 + random.gauss(0, 0.3)) for x in range(-100, 100)]
@@ -204,7 +204,7 @@ defmodule TrainViz.PythonTest do
               break
       return {"validation_loss": model.loss(validation)}
 
-  run = train_viz.Run("pywi", path=sys.argv[2], every=5, git=False)
+  run = tycho.Run("pywi", path=sys.argv[2], every=5, git=False)
   run.start(epochs=4, steps_per_epoch=10, optimizer=opt)
   for e in range(4):
       run.epoch(**epoch(run))
@@ -215,12 +215,12 @@ defmodule TrainViz.PythonTest do
   """
 
   test "what if, from Python: followed live, and read from its recording", %{tmp_dir: dir} do
-    path = Path.join(dir, "wi.tvr")
+    path = Path.join(dir, "wi.tycho")
     script = Path.join(dir, "what_if.py")
     File.write!(script, @what_if)
 
-    follower = TrainViz.WhatIf.follow(run: "pywi", id: :python_what_if)
-    widget = TrainViz.Kino.WhatIf.new(run: "pywi", id: :python_what_if_widget)
+    follower = Tycho.WhatIf.follow(run: "pywi", id: :python_what_if)
+    widget = Tycho.Kino.WhatIf.new(run: "pywi", id: :python_what_if_widget)
     tail = Remote.tail(path, poll: 30, id: :python_what_if_tail, from: :start)
 
     assert {out, 0} = python([script, Python.path(), path])
@@ -231,7 +231,7 @@ defmodule TrainViz.PythonTest do
 
     assert [%{id: "what_if_1", level: "good"}] = found.findings
 
-    r = TrainViz.WhatIf.await(follower, 1, 5_000)
+    r = Tycho.WhatIf.await(follower, 1, 5_000)
     assert r.status == :done and r.verdict == :helped and r.n == 3
     assert r.label == "learning_rate=0.05" and r.epoch == 1 and r.reached == 3
     assert r.metric == "validation_loss" and r.spread > 0
@@ -240,7 +240,7 @@ defmodule TrainViz.PythonTest do
     # A higher learning rate: no short-horizon warning, only the horizon's.
     assert [horizon] = r.warnings
     assert horizon =~ "not at the end of the training"
-    assert [%{status: :done}] = TrainViz.WhatIf.experiments(follower)
+    assert [%{status: :done}] = Tycho.WhatIf.experiments(follower)
 
     # The widget, without the buttons that ask.
     Process.sleep(700)
@@ -248,14 +248,14 @@ defmodule TrainViz.PythonTest do
     assert e.verdict == "helped" and length(e.pairs) == 3
 
     # Afterwards, from the recording; the training and its six branches, one session.
-    assert [recorded] = TrainViz.WhatIf.recorded(path)
+    assert [recorded] = Tycho.WhatIf.recorded(path)
 
     assert Map.take(recorded, [:verdict, :diff, :interval]) ==
              Map.take(r, [:verdict, :diff, :interval])
 
-    assert [] = TrainViz.WhatIf.recorded(path, run: "other")
+    assert [] = Tycho.WhatIf.recorded(path, run: "other")
 
-    runs = TrainViz.Runs.list(path)
+    runs = Tycho.Runs.list(path)
     assert length(runs) == 7 and length(Enum.uniq_by(runs, & &1.session)) == 1
     assert [base] = Enum.filter(runs, &(&1.name == "pywi"))
     assert base.status == :completed and base.epochs == 4
@@ -263,24 +263,24 @@ defmodule TrainViz.PythonTest do
 
     # Without train= and state=, it is asked where it trains.
     assert_raise ArgumentError, ~r/is not training/, fn ->
-      TrainViz.WhatIf.ask(follower, learning_rate: 1.0)
+      Tycho.WhatIf.ask(follower, learning_rate: 1.0)
     end
 
     assert_raise ArgumentError, ~r/needs the weights/, fn ->
-      TrainViz.WhatIf.examples(follower, 1, nil, nil, nil)
+      Tycho.WhatIf.examples(follower, 1, nil, nil, nil)
     end
 
     Remote.stop(tail)
-    TrainViz.WhatIf.stop(follower)
-    TrainViz.stop({TrainViz.Kino.WhatIf, "pywi"})
-    TrainViz.stop(:python_what_if_widget)
+    Tycho.WhatIf.stop(follower)
+    Tycho.stop({Tycho.Kino.WhatIf, "pywi"})
+    Tycho.stop(:python_what_if_widget)
   end
 
   # A training that branches itself when asked from here (train= and state=).
   @asked String.replace(
            @what_if,
            ~S"""
-           run = train_viz.Run("pywi", path=sys.argv[2], every=5, git=False)
+           run = tycho.Run("pywi", path=sys.argv[2], every=5, git=False)
            run.start(epochs=4, steps_per_epoch=10, optimizer=opt)
            for e in range(4):
                run.epoch(**epoch(run))
@@ -296,7 +296,7 @@ defmodule TrainViz.PythonTest do
                time.sleep(0.1)  # time to ask, between two epochs
                return epoch(run)
 
-           run = train_viz.Run("pyask", path=sys.argv[2], every=5, git=False)
+           run = tycho.Run("pyask", path=sys.argv[2], every=5, git=False)
            run.start(epochs=16, steps_per_epoch=10, optimizer=opt, train=slow,
                      state={"model": model, "optimizer": opt})
            for e in range(16):
@@ -310,14 +310,14 @@ defmodule TrainViz.PythonTest do
   test "what if, asked from here of a training in Python, and continued with",
        %{tmp_dir: dir} do
     assert @asked =~ "pyask"
-    path = Path.join(dir, "asked.tvr")
+    path = Path.join(dir, "asked.tycho")
     script = Path.join(dir, "asked.py")
     File.write!(script, @asked)
 
-    follower = TrainViz.WhatIf.follow(run: "pyask", id: :python_asked)
+    follower = Tycho.WhatIf.follow(run: "pyask", id: :python_asked)
 
     widget =
-      TrainViz.Kino.WhatIf.new(
+      Tycho.Kino.WhatIf.new(
         run: "pyask",
         changes: [[learning_rate: 0.05], [lr: 0.001]],
         id: :python_asked_widget
@@ -329,7 +329,7 @@ defmodule TrainViz.PythonTest do
     assert_receive {:event, _, %{type: :start, run: "pyask", branchable: true}}, 10_000
 
     # Asked from code: it waits for the end of an epoch, under its ref.
-    asked = TrainViz.WhatIf.ask(follower, [learning_rate: 0.05], seeds: 3)
+    asked = Tycho.WhatIf.ask(follower, [learning_rate: 0.05], seeds: 3)
     assert %{id: 1, treatment: [], placebo: [], asked: ref} = asked
     assert is_binary(ref)
 
@@ -341,12 +341,12 @@ defmodule TrainViz.PythonTest do
 
     Kino.Test.push_event(widget, "ask", %{"change" => 1, "epochs" => 1, "seeds" => 2})
 
-    r = TrainViz.WhatIf.await(follower, asked, 30_000)
+    r = Tycho.WhatIf.await(follower, asked, 30_000)
     assert r.status == :done and r.verdict == :helped and r.n == 3 and r.asked == ref
     assert r.id == 1 and r.label == "learning_rate=0.05" and r.epoch != nil
 
-    eventually(fn -> length(TrainViz.WhatIf.experiments(follower)) == 2 end)
-    lower = TrainViz.WhatIf.await(follower, 2, 30_000)
+    eventually(fn -> length(Tycho.WhatIf.experiments(follower)) == 2 end)
+    lower = Tycho.WhatIf.await(follower, 2, 30_000)
     assert lower.label == "learning_rate=0.001" and lower.n == 2 and lower.epochs == 1
 
     # Continue with it, from the widget: the training itself goes on with the change.
@@ -358,11 +358,11 @@ defmodule TrainViz.PythonTest do
     assert adopt.value == "learning_rate=0.05" and adopt.experiment == 1
 
     # Too late for epoch 0: the training says why.
-    late = TrainViz.WhatIf.ask(follower, [learning_rate: 0.02], at: 0)
+    late = Tycho.WhatIf.ask(follower, [learning_rate: 0.02], at: 0)
     assert {:ok, {out, 0}} = Task.yield(training, 60_000)
     assert out =~ "0.05 [('learning_rate', 0.05)]"
 
-    missed = TrainViz.WhatIf.await(follower, late, 5_000)
+    missed = Tycho.WhatIf.await(follower, late, 5_000)
     assert missed.status == :missed and missed.error =~ "epoch 0 had ended"
     assert missed.text =~ "pyask did not run it: epoch 0 had ended"
 
@@ -371,12 +371,12 @@ defmodule TrainViz.PythonTest do
     assert [%{id: 1, adopted: true}, %{id: 2, adopted: false} | _] = payload.experiments
 
     assert_raise ArgumentError, ~r/is not training/, fn ->
-      TrainViz.WhatIf.ask(follower, learning_rate: 1.0)
+      Tycho.WhatIf.ask(follower, learning_rate: 1.0)
     end
 
     Remote.stop(tail)
-    TrainViz.WhatIf.stop(follower)
-    TrainViz.stop(:python_asked_widget)
+    Tycho.WhatIf.stop(follower)
+    Tycho.stop(:python_asked_widget)
   end
 
   # A training whose loss jumps at step 30, with the flight recorder: it prints the step
@@ -384,9 +384,9 @@ defmodule TrainViz.PythonTest do
   @spikes """
   import sys, time
   sys.path.insert(0, sys.argv[1])
-  import train_viz
+  import tycho
 
-  run = train_viz.Run("pyspike", path=sys.argv[2], git=False)
+  run = tycho.Run("pyspike", path=sys.argv[2], git=False)
   run.start(epochs=2, steps_per_epoch=40, flight=True)
   took = {}
   for epoch in range(2):
@@ -403,11 +403,11 @@ defmodule TrainViz.PythonTest do
 
   test "a loss spike in Python: its finding breaks the training, its recording keeps it",
        %{tmp_dir: dir} do
-    path = Path.join(dir, "spikes.tvr")
+    path = Path.join(dir, "spikes.tycho")
     script = Path.join(dir, "spikes.py")
     File.write!(script, @spikes)
 
-    TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "pyspike", id: :python_spike_act)
+    Tycho.Diagnosis.act(%{"loss_spike" => :break}, run: "pyspike", id: :python_spike_act)
     tail = Remote.tail(path, poll: 30, id: :python_spike_tail, from: :start)
     training = Task.async(fn -> python([script, Python.path(), path]) end)
 
@@ -426,13 +426,13 @@ defmodule TrainViz.PythonTest do
     # after the step that jumped.
     assert String.trim(out) == "30"
     Remote.stop(tail)
-    TrainViz.stop(:python_spike_act)
+    Tycho.stop(:python_spike_act)
     Control.reset("pyspike")
 
-    assert [%{step: 30, loss: 9.0, flight: %{index: 29}} = read] = TrainViz.Flight.spikes(path)
-    assert TrainViz.Flight.explain(read).text =~ "did not take this step apart"
+    assert [%{step: 30, loss: 9.0, flight: %{index: 29}} = read] = Tycho.Flight.spikes(path)
+    assert Tycho.Flight.explain(read).text =~ "did not take this step apart"
 
-    widget = TrainViz.Kino.Flight.new(recording: path)
+    widget = Tycho.Kino.Flight.new(recording: path)
     assert %{live: false, spikes: [%{step: 30, explain: %{state: "none"}}]} = connect(widget)
   end
 
@@ -441,7 +441,7 @@ defmodule TrainViz.PythonTest do
 
     send(
       pid,
-      {:train_viz, :erlang.term_to_binary({0, %{}, %{type: :start, run: "lst", epochs: 2}})}
+      {:tycho, :erlang.term_to_binary({0, %{}, %{type: :start, run: "lst", epochs: 2}})}
     )
 
     assert_receive {:event, _, %{type: :start, run: "lst"}}, 1000
@@ -452,24 +452,24 @@ defmodule TrainViz.PythonTest do
         "-c",
         """
         import sys; sys.path.insert(0, sys.argv[1])
-        from train_viz.etf import encode, Atom as A
+        from tycho.etf import encode, Atom as A
         sys.stdout.write(encode((5, {"loss": 0.5}, {A("type"): A("step"), A("run"): "lst", A("step"): 1, A("epoch"): 0})).hex())
         """,
         Python.path()
       ])
 
-    send(pid, {:train_viz, Base.decode16!(data, case: :lower)})
+    send(pid, {:tycho, Base.decode16!(data, case: :lower)})
     assert_receive {:event, %{"loss" => 0.5}, %{type: :step, run: "lst", step: 1}}, 1000
 
     # Not an event, or an atom this node does not have: passed over.
-    send(pid, {:train_viz, "junk"})
+    send(pid, {:tycho, "junk"})
 
     unknown =
       <<131, 104, 3, 97, 0, 116, 0, 0, 0, 0, 116, 0, 0, 0, 1, 119, 4, "type", 119, 9,
         "zz_unseen">>
 
-    send(pid, {:train_viz, unknown})
-    send(pid, {:train_viz, :erlang.term_to_binary({9, %{}, %{type: :done, run: "lst"}})})
+    send(pid, {:tycho, unknown})
+    send(pid, {:tycho, :erlang.term_to_binary({9, %{}, %{type: :done, run: "lst"}})})
     assert_receive {:event, _, %{type: :done, run: "lst"}}, 1000
     refute_received {:event, _, %{type: :zz_unseen}}
 

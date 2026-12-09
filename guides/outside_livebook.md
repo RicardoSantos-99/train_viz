@@ -1,16 +1,16 @@
 # Outside Livebook
 
 Much training runs as a script (`mix run`, `elixir train.exs`) or on a server, where
-there is no notebook to draw in. TrainViz works there too: progress in the terminal
+there is no notebook to draw in. Tycho works there too: progress in the terminal
 while it trains, the run recorded to disk, and a report to open afterwards in any
 browser.
 
 ```elixir
-TrainViz.Terminal.start()
+Tycho.Terminal.start()
 
 model
 |> Axon.Loop.trainer(:categorical_cross_entropy, :adam)
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   run: "mnist",
   model: model,
   loss: :categorical_cross_entropy,
@@ -19,8 +19,8 @@ model
 )
 |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 5)
 
-[run | _] = TrainViz.Runs.list("runs", name: "mnist")
-TrainViz.Report.write(run, "mnist-report.html")
+[run | _] = Tycho.Runs.list("runs", name: "mnist")
+Tycho.Report.write(run, "mnist-report.html")
 ```
 
 `examples/mnist.exs` is this, complete: `elixir examples/mnist.exs` trains a small
@@ -28,9 +28,9 @@ convolutional network on MNIST with EXLA.
 
 ## In the terminal
 
-`TrainViz.Terminal.start/1` prints a line when a run starts (epochs, parameters,
+`Tycho.Terminal.start/1` prints a line when a run starts (epochs, parameters,
 hyperparameters), one per epoch with its metrics, a sparkline of the loss so far, the
-epoch's duration and the time left, the problems `TrainViz.Health` finds as they
+epoch's duration and the time left, the problems `Tycho.Health` finds as they
 appear (with what to try), and a last line with the run's status, duration and best
 metric:
 
@@ -48,7 +48,7 @@ writes elsewhere than the standard output.
 
 ## The report
 
-`TrainViz.Report.write/3` turns a run (or a recording's path) into one HTML file. It
+`Tycho.Report.write/3` turns a run (or a recording's path) into one HTML file. It
 holds the run's header (status, duration, hyperparameters, model, data fingerprint,
 backend, versions, git commit, note, tags), its final and best metrics, its curves by
 epoch (training and validation together) and by step, and then the analyses its events

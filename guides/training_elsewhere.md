@@ -1,7 +1,7 @@
 # A training on another machine
 
 The training runs on a GPU box, in a script or an `iex` session; the notebook runs on a
-laptop. `TrainViz.Remote` brings the training's events into the notebook, where every
+laptop. `Tycho.Remote` brings the training's events into the notebook, where every
 widget draws them as if the training ran there, and sends Pause and Stop back.
 
 ## Through a node
@@ -13,36 +13,36 @@ Start the training in a distributed node, with a cookie:
 elixir --name train@gpu-box.local --cookie secret train.exs
 ```
 
-`train.exs` is an ordinary training with `TrainViz.Axon.attach/2`. In the notebook
+`train.exs` is an ordinary training with `Tycho.Axon.attach/2`. In the notebook
 (whose Livebook runtime is a node too), render the widgets, then follow:
 
 ```elixir
-TrainViz.Kino.Progress.new()
-TrainViz.Kino.Health.new()
-TrainViz.Remote.follow(:"train@gpu-box.local", cookie: :secret)
+Tycho.Kino.Progress.new()
+Tycho.Kino.Health.new()
+Tycho.Remote.follow(:"train@gpu-box.local", cookie: :secret)
 ```
 
 A forwarder on the GPU box sends each event to the notebook, which emits it again. Both
 machines must reach each other (epmd on port 4369 and the distribution ports; an SSH
-tunnel or a VPN works), and both need the same TrainViz.
+tunnel or a VPN works), and both need the same Tycho.
 
 If the connection drops, the follower tries again every two seconds. Events in between
 are lost, unless the training is recorded (next section).
 
 ## Through a recording
 
-A recorded training (`record:` of `TrainViz.Axon.attach/2`, or `TrainViz.record/2`)
+A recorded training (`record:` of `Tycho.Axon.attach/2`, or `Tycho.record/2`)
 can be read while it is written. From a folder both machines see (NFS, sshfs, a synced
 folder):
 
 ```elixir
-TrainViz.Remote.tail("/mnt/gpu-box/runs/big.tvr")
+Tycho.Remote.tail("/mnt/gpu-box/runs/big.tycho")
 ```
 
 or through the node, with the path on the GPU box's disk:
 
 ```elixir
-TrainViz.Remote.follow(:"train@gpu-box.local", recording: "runs/big.tvr")
+Tycho.Remote.follow(:"train@gpu-box.local", recording: "runs/big.tycho")
 ```
 
 Reading starts at the beginning of the file's last recording session (`from: :start`
@@ -52,9 +52,9 @@ resumes where it left off.
 
 ## Pause and Stop
 
-Whatever calls `TrainViz.Control.request/2` reaches the followed trainings: the buttons
-of `TrainViz.Kino.Progress`, the automatic stop of `TrainViz.Kino.Health`, a
-`TrainViz.Search` ending a trial. Through a node, the request is applied there. Through
+Whatever calls `Tycho.Control.request/2` reaches the followed trainings: the buttons
+of `Tycho.Kino.Progress`, the automatic stop of `Tycho.Kino.Health`, a
+`Tycho.Search` ending a trial. Through a node, the request is applied there. Through
 a recording, it is written to `<path>.control`, next to the recording; the recorder on
 the GPU box reads that file every half second and applies it. The training sees it at
 its next step, as if the button had been pressed over there.
@@ -67,9 +67,9 @@ notebook's own node does not pause one with the same name on the GPU box.
 `:as` renames a followed run here, and the requests for the new name go to the original:
 
 ```elixir
-TrainViz.Remote.follow(:"train@gpu-a", run: "big", as: "big on A")
-TrainViz.Remote.follow(:"train@gpu-b", run: "big", as: "big on B")
-TrainViz.Kino.Compare.new()
+Tycho.Remote.follow(:"train@gpu-a", run: "big", as: "big on A")
+Tycho.Remote.follow(:"train@gpu-b", run: "big", as: "big on B")
+Tycho.Kino.Compare.new()
 ```
 
 Each event also carries `:remote`, the node or the path it came from.
@@ -93,10 +93,10 @@ weights out of the file (and off a shared folder). `tail/2` reads what is there,
 
 ## Where it stands
 
-`TrainViz.Remote.status/1` returns the source, whether it is connected, how many events
+`Tycho.Remote.status/1` returns the source, whether it is connected, how many events
 it has emitted, and the runs seen. Following the same node or path again replaces the
 previous follower, so re-evaluating a cell does not double the events;
-`TrainViz.Remote.stop/1` ends it.
+`Tycho.Remote.stop/1` ends it.
 
 `notebooks/remote.livemd` runs all of this on one computer: a second node plays the GPU
 box.

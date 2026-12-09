@@ -1,7 +1,7 @@
-defmodule TrainViz.LandscapeTest do
+defmodule Tycho.LandscapeTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.Landscape
+  alias Tycho.Landscape
 
   defp params(kernel, bias) do
     %{
@@ -184,7 +184,7 @@ defmodule TrainViz.LandscapeTest do
   end
 end
 
-defmodule TrainViz.Kino.LandscapeTest do
+defmodule Tycho.Kino.LandscapeTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -208,7 +208,7 @@ defmodule TrainViz.Kino.LandscapeTest do
 
   defp train(start, run, epochs) do
     meta = %{run: run}
-    TrainViz.emit(%{}, Map.merge(meta, %{type: :start, params: start.data}))
+    Tycho.emit(%{}, Map.merge(meta, %{type: :start, params: start.data}))
 
     Enum.reduce(0..(epochs - 1), start.data, fn epoch, params ->
       # A made-up walk: every weight drifts in its own direction.
@@ -220,7 +220,7 @@ defmodule TrainViz.Kino.LandscapeTest do
            end)}
         end)
 
-      TrainViz.emit(
+      Tycho.emit(
         %{"loss" => 1.0},
         Map.merge(meta, %{type: :epoch, epoch: epoch, params: params})
       )
@@ -228,7 +228,7 @@ defmodule TrainViz.Kino.LandscapeTest do
       params
     end)
 
-    TrainViz.emit(%{}, Map.merge(meta, %{type: :done, status: :completed}))
+    Tycho.emit(%{}, Map.merge(meta, %{type: :done, status: :completed}))
   end
 
   test "computes when a run ends, recomputes on request and follows new runs live" do
@@ -243,7 +243,7 @@ defmodule TrainViz.Kino.LandscapeTest do
     y = Nx.tensor([[1.0], [1.0], [0.0], [0.0]])
 
     widget =
-      TrainViz.Kino.Landscape.new(model, {x, y},
+      Tycho.Kino.Landscape.new(model, {x, y},
         loss: :binary_cross_entropy,
         resolution: 5,
         id: :landscape_test
@@ -273,14 +273,14 @@ defmodule TrainViz.Kino.LandscapeTest do
     assert data.plane == "random" and data.center == "b"
 
     # A run that starts after the surface exists is projected as it trains.
-    TrainViz.emit(%{}, %{type: :start, run: "c", params: start.data})
-    TrainViz.emit(%{}, %{type: :epoch, run: "c", epoch: 0, params: start.data})
+    Tycho.emit(%{}, %{type: :start, run: "c", params: start.data})
+    Tycho.emit(%{}, %{type: :epoch, run: "c", epoch: 0, params: start.data})
 
     data = wait_for(widget, fn d -> Enum.any?(d.result.runs, &(&1.run == "c")) end)
     c = Enum.find(data.result.runs, &(&1.run == "c"))
     assert Enum.map(c.points, & &1.epoch) == [nil, 0]
     assert data.status =~ "drawn live"
 
-    TrainViz.stop(:landscape_test)
+    Tycho.stop(:landscape_test)
   end
 end

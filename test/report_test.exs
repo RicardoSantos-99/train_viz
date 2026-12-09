@@ -1,15 +1,15 @@
-defmodule TrainViz.ReportTest do
+defmodule Tycho.ReportTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.{Report, Runs}
+  alias Tycho.{Report, Runs}
 
   @moduletag :tmp_dir
 
   # A run with weights, gradients, timing and validation, by hand.
   def record_run(dir, name \\ "adam") do
-    path = Path.join(dir, "#{name}.tvr")
-    topology = TrainViz.Topology.new(3, [{2, :tanh}])
-    TrainViz.record(path, run: name, model: topology, hyperparams: [lr: 0.1], note: "a <note>")
+    path = Path.join(dir, "#{name}.tycho")
+    topology = Tycho.Topology.new(3, [{2, :tanh}])
+    Tycho.record(path, run: name, model: topology, hyperparams: [lr: 0.1], note: "a <note>")
 
     params = %{
       "dense_0" => %{"kernel" => Nx.iota({3, 2}, type: :f32), "bias" => Nx.tensor([0.0, 0.1])}
@@ -17,17 +17,17 @@ defmodule TrainViz.ReportTest do
 
     timing = %{steps: 2, compute: 0.08, data: 0.01, overhead: 0.01, seconds: 0.1}
     base = %{run: name}
-    TrainViz.emit(%{}, Map.merge(base, %{type: :start, epochs: 3, params: params}))
+    Tycho.emit(%{}, Map.merge(base, %{type: :start, epochs: 3, params: params}))
 
     for e <- 0..2 do
       loss = 1.0 / (e + 1)
 
-      TrainViz.emit(
+      Tycho.emit(
         %{"loss" => loss},
         Map.merge(base, %{type: :step, step: e * 2 + 1, epoch: e, timing: timing})
       )
 
-      TrainViz.emit(
+      Tycho.emit(
         %{"loss" => loss, "validation_loss" => loss + 0.1, "accuracy" => 1 - loss / 2},
         Map.merge(base, %{
           type: :epoch,
@@ -40,7 +40,7 @@ defmodule TrainViz.ReportTest do
       )
     end
 
-    TrainViz.emit(%{}, Map.merge(base, %{type: :done, status: :completed, epoch: 2}))
+    Tycho.emit(%{}, Map.merge(base, %{type: :done, status: :completed, epoch: 2}))
     Process.sleep(50)
     path
   end
@@ -56,13 +56,13 @@ defmodule TrainViz.ReportTest do
 
     # Nothing else sees the report's replay of the run.
     me = self()
-    TrainViz.listen(:report_spy, fn _, meta -> send(me, {:spied, meta[:run]}) end)
+    Tycho.listen(:report_spy, fn _, meta -> send(me, {:spied, meta[:run]}) end)
     out = Report.write(run, Path.join(dir, "out/report.html"))
-    TrainViz.stop(:report_spy)
+    Tycho.stop(:report_spy)
     refute_received {:spied, _}
 
     html = File.read!(out)
-    assert html =~ "<!DOCTYPE html>" and html =~ "<title>adam · TrainViz report</title>"
+    assert html =~ "<!DOCTYPE html>" and html =~ "<title>adam · Tycho report</title>"
     # No network: every script is inline.
     refute html =~ ~r/<script[^>]+src=/
     # (the SVG namespace is a name, not a request)
@@ -85,12 +85,12 @@ defmodule TrainViz.ReportTest do
     assert Map.keys(modules["mains"]) |> Enum.sort() ==
              Enum.sort([
                "report",
-               "TrainViz.Kino.Diagnosis",
-               "TrainViz.Kino.Health",
-               "TrainViz.Kino.Performance",
-               "TrainViz.Kino.Histograms",
-               "TrainViz.Kino.GradientFlow",
-               "TrainViz.Kino.Graph"
+               "Tycho.Kino.Diagnosis",
+               "Tycho.Kino.Health",
+               "Tycho.Kino.Performance",
+               "Tycho.Kino.Histograms",
+               "Tycho.Kino.GradientFlow",
+               "Tycho.Kino.Graph"
              ])
 
     assert Map.has_key?(modules["files"], "ui.js") and Map.has_key?(modules["files"], "chart.js")
@@ -100,7 +100,7 @@ defmodule TrainViz.ReportTest do
     assert [_, _, _] = script(html, "tv-p-performance")["epochs"]
 
     # The widgets are gone afterwards.
-    refute Enum.any?(:telemetry.list_handlers([]), &match?({{TrainViz.Report, _}, _}, &1.id))
+    refute Enum.any?(:telemetry.list_handlers([]), &match?({{Tycho.Report, _}, _}, &1.id))
     assert File.exists?(path)
   end
 
@@ -109,11 +109,11 @@ defmodule TrainViz.ReportTest do
     path = record_run(dir, "b")
 
     File.write!(
-      Path.join(dir, "both.tvr"),
-      File.read!(Path.join(dir, "a.tvr")) <> File.read!(path)
+      Path.join(dir, "both.tycho"),
+      File.read!(Path.join(dir, "a.tycho")) <> File.read!(path)
     )
 
-    both = Path.join(dir, "both.tvr")
+    both = Path.join(dir, "both.tycho")
 
     assert script(Report.html(both), "tv-report")["title"] == "b"
     html = Report.html(both, run: "a", title: "Run A", analyses: [:health])
@@ -137,7 +137,7 @@ defmodule TrainViz.ReportTest do
   end
 
   test "JSON for the page" do
-    json = fn term -> term |> TrainViz.JSON.encode() |> IO.iodata_to_binary() end
+    json = fn term -> term |> Tycho.JSON.encode() |> IO.iodata_to_binary() end
 
     assert json.(%{a: [1, 2.5, nil, true], b: {:x, "y"}}) in [
              ~s({"a":[1,2.5,null,true],"b":["x","y"]}),

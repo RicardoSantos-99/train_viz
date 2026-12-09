@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -105,7 +105,7 @@ first guess that a look at the curves after a few epochs might question.
 The progress, with a slider for the learning rate and a button to keep a checkpoint:
 
 ```elixir
-TrainViz.Kino.Progress.new(run: "base")
+Tycho.Kino.Progress.new(run: "base")
 ```
 
 The diagnosis of the base run. With `on:`, a finding acts when it appears: if the
@@ -113,7 +113,7 @@ validation loss starts climbing while the training loss falls (overfitting), kee
 checkpoint.
 
 ```elixir
-TrainViz.Kino.Diagnosis.new(run: "base", on: %{"overfitting" => :checkpoint})
+Tycho.Kino.Diagnosis.new(run: "base", on: %{"overfitting" => :checkpoint})
 ```
 
 ## The forks
@@ -126,7 +126,7 @@ the two best by the validation loss go on, the other two are stopped.
 
 ```elixir
 fork =
-  TrainViz.Fork.start(
+  Tycho.Fork.start(
     run: "base",
     build: build,
     data: train,
@@ -134,7 +134,7 @@ fork =
     keep: [best: 2, by: "validation_loss", after: 5]
   )
 
-TrainViz.Fork.fork(
+Tycho.Fork.fork(
   fork,
   [[learning_rate: 1.0e-3], [learning_rate: 3.0e-4], [optimizer: :sgd, learning_rate: 1.0e-3]],
   at: 4
@@ -145,7 +145,7 @@ The branches, live. The buttons stop one, or keep one and stop the others; the b
 the bottom forks again, from any running branch, into the two variants given here.
 
 ```elixir
-TrainViz.Kino.Fork.new(fork,
+Tycho.Kino.Fork.new(fork,
   variants: [[[learning_rate: 3.0e-3], [optimizer: :sgd, learning_rate: 3.0e-4]]]
 )
 ```
@@ -154,10 +154,10 @@ TrainViz.Kino.Fork.new(fork,
 
 ```elixir
 build.(%{})
-|> TrainViz.Axon.attach([run: "base"] ++ attach)
+|> Tycho.Axon.attach([run: "base"] ++ attach)
 |> Axon.Loop.run(train, Axon.ModelState.empty(), epochs: 30)
 
-states = TrainViz.Fork.await(fork)
+states = Tycho.Fork.await(fork)
 Map.keys(states)
 ```
 
@@ -196,9 +196,9 @@ run that takes long enough to act on:
 <!-- livebook:{"force_markdown":true} -->
 
 ```elixir
-TrainViz.Control.change("base", {:learning_rate, 3.0e-4})
-TrainViz.Control.change("base", {:learning_rate_by, 0.5})
-TrainViz.Control.change("base", :checkpoint)
+Tycho.Control.change("base", {:learning_rate, 3.0e-4})
+Tycho.Control.change("base", {:learning_rate_by, 0.5})
+Tycho.Control.change("base", :checkpoint)
 ```
 
 Each change goes out as an event, listed in the progress widget with its epoch and step,
@@ -210,10 +210,10 @@ Every run kept its best epoch by the validation loss (`checkpoint: true`): each 
 improved, a `:checkpoint` event with the whole state, recorded with the run.
 
 ```elixir
-runs = TrainViz.Runs.list(dir)
+runs = Tycho.Runs.list(dir)
 
 for r <- runs do
-  ckpts = TrainViz.Checkpoint.list(r.path, run: r.name)
+  ckpts = Tycho.Checkpoint.list(r.path, run: r.name)
   best = Enum.filter(ckpts, &(&1.reason == :best)) |> List.last()
   {r.name, r.status, length(ckpts), best && best.epoch, best && elem(best.metric, 1)}
 end
@@ -224,10 +224,10 @@ The best checkpoint of all, loaded, predicts the validation set as it was then:
 ```elixir
 {winner, best} =
   runs
-  |> Enum.map(&{&1, TrainViz.Checkpoint.load(&1.path, run: &1.name)})
+  |> Enum.map(&{&1, Tycho.Checkpoint.load(&1.path, run: &1.name)})
   |> Enum.min_by(fn {_, c} -> elem(c.metric, 1) end)
 
-pred = Axon.predict(model, TrainViz.Checkpoint.model_state(best), x_val)
+pred = Axon.predict(model, Tycho.Checkpoint.model_state(best), x_val)
 rmse = pred |> Nx.subtract(y_val) |> Nx.pow(2) |> Nx.mean() |> Nx.sqrt() |> Nx.to_number()
 {winner.name, best.epoch, rmse * 100_000}
 ```
@@ -239,15 +239,15 @@ And training goes on from it: the same loop, from the epoch after the checkpoint
 its weights and its optimizer's state (its learning rate included: the checkpoint's).
 
 ```elixir
-TrainViz.Kino.Progress.new(run: "resumed")
+Tycho.Kino.Progress.new(run: "resumed")
 ```
 
 ```elixir
 variant = Map.new(winner.hyperparams)
 
 build.(variant)
-|> TrainViz.Axon.attach(Keyword.merge(attach, run: "resumed", checkpoint: false))
-|> TrainViz.Checkpoint.resume(best)
+|> Tycho.Axon.attach(Keyword.merge(attach, run: "resumed", checkpoint: false))
+|> Tycho.Checkpoint.resume(best)
 |> Axon.Loop.run(train, %{}, epochs: 10)
 
 :ok
@@ -262,7 +262,7 @@ The runs table has every branch as a run of its own; its details say where it fo
 from.
 
 ```elixir
-TrainViz.Kino.Runs.new(dir)
+Tycho.Kino.Runs.new(dir)
 ```
 
 ## In short

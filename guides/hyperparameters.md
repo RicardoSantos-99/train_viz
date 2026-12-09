@@ -1,7 +1,7 @@
 # Which hyperparameters?
 
 ```elixir
-TrainViz.Kino.Search.new()
+Tycho.Kino.Search.new()
 ```
 
 ```elixir
@@ -12,12 +12,12 @@ space = %{
 }
 
 result =
-  TrainViz.Search.run(
+  Tycho.Search.run(
     space,
     fn config, run ->
       model(config.units)
       |> Axon.Loop.trainer(:categorical_cross_entropy, optimizer(config), log: 0)
-      |> TrainViz.Axon.attach(
+      |> Tycho.Axon.attach(
         run: run,
         hyperparams: config,
         model: model(config.units),
@@ -33,7 +33,7 @@ result =
 result.best.config
 ```
 
-`TrainViz.Search.run/3` samples configurations from the space, trains each one under a
+`Tycho.Search.run/3` samples configurations from the space, trains each one under a
 run name of its own and keeps the best value of the metric (`"validation_loss"` when the
 trials report it). The samplers are `:random` (Monte Carlo, the default), `:latin`
 (Latin hypercube) and `:halton`; the last two cover the space more evenly with few

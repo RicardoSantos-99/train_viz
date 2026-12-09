@@ -1,7 +1,7 @@
-defmodule TrainViz.SlicesTest do
+defmodule Tycho.SlicesTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Slices
+  alias Tycho.Slices
 
   # Rows [age, inland, noise] and a class; the predictions wrong far more often where
   # age < 2.5 and inland = 1 (60%) than elsewhere (8%).
@@ -151,7 +151,7 @@ defmodule TrainViz.SlicesTest do
 
     me = self()
 
-    TrainViz.listen(:slices_spy, fn _, meta ->
+    Tycho.listen(:slices_spy, fn _, meta ->
       if meta[:type] == :findings, do: send(me, {:findings, meta})
     end)
 
@@ -166,7 +166,7 @@ defmodule TrainViz.SlicesTest do
     |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
       log: 0
     )
-    |> TrainViz.Axon.attach(run: "sl")
+    |> Tycho.Axon.attach(run: "sl")
     |> Axon.Loop.run(
       Stream.zip(
         Nx.to_batched(x, 40),
@@ -178,7 +178,7 @@ defmodule TrainViz.SlicesTest do
 
     result = Slices.result(tracker)
     Slices.stop(tracker)
-    TrainViz.stop(:slices_spy)
+    Tycho.stop(:slices_spy)
 
     assert result.epochs == [0, 1, 2] and result.last.n == 300
     assert [%{name: "class"}, %{name: "feature 0", labels: [_, _, _, _]}] = result.groupings
@@ -199,7 +199,7 @@ defmodule TrainViz.SlicesTest do
   end
 end
 
-defmodule TrainViz.Kino.SlicesTest do
+defmodule Tycho.Kino.SlicesTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -212,7 +212,7 @@ defmodule TrainViz.Kino.SlicesTest do
     model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(2, activation: :softmax)
 
     widget =
-      TrainViz.Kino.Slices.new(model, x, y,
+      Tycho.Kino.Slices.new(model, x, y,
         classes: ["left", "right"],
         features: ["u", "v"],
         by: [:class, {:feature, "v"}],
@@ -228,7 +228,7 @@ defmodule TrainViz.Kino.SlicesTest do
     |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
       log: 0
     )
-    |> TrainViz.Axon.attach(run: "slw")
+    |> Tycho.Axon.attach(run: "slw")
     |> Axon.Loop.run(
       Stream.zip(
         Nx.to_batched(x, 30),
@@ -248,11 +248,11 @@ defmodule TrainViz.Kino.SlicesTest do
     assert length(v) == 4
 
     assert_raise ArgumentError, ~r/unknown option/, fn ->
-      TrainViz.Kino.Slices.new(model, x, y, bins: 3)
+      Tycho.Kino.Slices.new(model, x, y, bins: 3)
     end
 
-    TrainViz.emit(%{}, %{type: :start, run: "slw"})
+    Tycho.emit(%{}, %{type: :start, run: "slw"})
     assert_broadcast_event(widget, "reset", %{}, 1000)
-    TrainViz.stop(:slices_widget)
+    Tycho.stop(:slices_widget)
   end
 end

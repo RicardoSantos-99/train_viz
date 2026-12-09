@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -22,7 +22,7 @@ writes, answers or draws, the most direct check is to look at what it produces, 
 after epoch: which answers come right first, which stay wrong, what a reconstruction
 looks like before it looks like anything.
 
-`TrainViz.Kino.Samples` takes a function of the weights that makes a few samples, runs
+`Tycho.Kino.Samples` takes a function of the weights that makes a few samples, runs
 it at the start and after every epoch, and keeps all of them: one epoch at a time with
 a slider, or all of them as a timeline.
 
@@ -72,7 +72,7 @@ autoencoder trained further down does not reach this widget.
 problems = Enum.take(test_pairs, 12)
 x_problems = inputs.(problems)
 
-TrainViz.Kino.Samples.new(fn state ->
+Tycho.Kino.Samples.new(fn state ->
   answers = Axon.predict(model, state, x_problems) |> Nx.argmax(axis: -1) |> Nx.to_list()
 
   Enum.zip_with(problems, answers, fn {a, b}, answer ->
@@ -85,7 +85,7 @@ end, run: "adder")
 state =
   model
   |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3), log: 0)
-  |> TrainViz.Axon.attach(every: 50, run: "adder")
+  |> Tycho.Axon.attach(every: 50, run: "adder")
   |> Axon.Loop.run(Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(y, 64)), Axon.ModelState.empty(), epochs: 20)
 
 :trained
@@ -139,7 +139,7 @@ autoencoder =
   |> Axon.dense(128, activation: :relu)
   |> Axon.dense(784, activation: :sigmoid)
 
-TrainViz.Kino.Samples.new(
+Tycho.Kino.Samples.new(
   fn state -> Axon.predict(autoencoder, state, shown) end,
   image: {28, 28},
   run: "autoencoder"
@@ -149,7 +149,7 @@ TrainViz.Kino.Samples.new(
 ```elixir
 autoencoder
 |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-3), log: 0)
-|> TrainViz.Axon.attach(every: 50, run: "autoencoder")
+|> Tycho.Axon.attach(every: 50, run: "autoencoder")
 |> Axon.Loop.run(Stream.zip(Nx.to_batched(digits_x, 128), Nx.to_batched(digits_x, 128)), Axon.ModelState.empty(), epochs: 10)
 
 :trained
@@ -163,7 +163,7 @@ After ten, the two 9s are still smudged: sixteen numbers do not keep every detai
 
 ## Using it
 
-`TrainViz.Kino.Samples.new(fn state -> ... end)`: the function gets the weights as `Axon.predict/4` takes them (or `fn state, epoch ->`).
+`Tycho.Kino.Samples.new(fn state -> ... end)`: the function gets the weights as `Axon.predict/4` takes them (or `fn state, epoch ->`).
 Return a string or a list of strings, `{input, output}` or `{input, output, expected}`
 tuples, a tensor of images, or anything else (inspected). It runs in the background:
 if an epoch ends while it is busy, that epoch is skipped. `every:` makes samples every

@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -76,7 +76,7 @@ model =
   |> Axon.dense(32, activation: :tanh)
   |> Axon.dense(3, activation: :softmax)
 
-TrainViz.Kino.Examples.new(model, x, y,
+Tycho.Kino.Examples.new(model, x, y,
   classes: ["arm 1", "arm 2", "arm 3"],
   features: ["x", "y"],
   run: "with wrong labels"
@@ -87,7 +87,7 @@ The same analysis, without Kino, to check the answer against the list of wrong l
 afterwards:
 
 ```elixir
-tracker = TrainViz.Examples.track(model, x, y, run: "with wrong labels")
+tracker = Tycho.Examples.track(model, x, y, run: "with wrong labels")
 ```
 
 ## Training
@@ -96,7 +96,7 @@ A Compare widget too, to set this training next to a second one later (it only s
 the trainings that happen after it is rendered).
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
 ```
 
 ```elixir
@@ -104,7 +104,7 @@ train = fn x, y, run ->
   model
   |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     run: run,
     model: model,
     loss: :categorical_cross_entropy,
@@ -147,10 +147,10 @@ everything similar to it says otherwise.
 ## Did it find them?
 
 ```elixir
-result = TrainViz.Examples.result(tracker)
-TrainViz.Examples.stop(tracker)
+result = Tycho.Examples.result(tracker)
+Tycho.Examples.stop(tracker)
 
-suspects = TrainViz.Examples.indices(result, :mislabeled)
+suspects = Tycho.Examples.indices(result, :mislabeled)
 found = Enum.count(suspects, &(&1 in flipped))
 
 %{
@@ -167,7 +167,7 @@ false alarms are real points on the border between two arms; the few misses are 
 labels that landed near a border, where the wrong arm is not far off.
 
 ```elixir
-result |> TrainViz.Examples.rows(category: :mislabeled) |> Kino.DataTable.new(name: "Suspects")
+result |> Tycho.Examples.rows(category: :mislabeled) |> Kino.DataTable.new(name: "Suspects")
 ```
 
 ## Cleaning, and training again
@@ -201,4 +201,4 @@ training, including the epochs before the memorization: such examples land in
 The *Easy* tab lists the examples learned in the first epochs and never forgotten.
 Toneva et al. (2019) found that a good part of them can be removed from the training
 set with little loss: the network does not need to see them again to keep them right.
-`TrainViz.Examples.indices(result, :easy)` gives their rows.
+`Tycho.Examples.indices(result, :easy)` gives their rows.

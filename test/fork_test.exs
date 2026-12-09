@@ -1,7 +1,7 @@
-defmodule TrainViz.CheckpointTest do
+defmodule Tycho.CheckpointTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Checkpoint
+  alias Tycho.Checkpoint
 
   @moduletag :tmp_dir
 
@@ -24,24 +24,24 @@ defmodule TrainViz.CheckpointTest do
   end
 
   defp events(path, run, type) do
-    for {_, m, %{type: ^type, run: ^run} = meta} <- TrainViz.Recorder.stream(path), do: {m, meta}
+    for {_, m, %{type: ^type, run: ^run} = meta} <- Tycho.Recorder.stream(path), do: {m, meta}
   end
 
   test "keeps the best epoch, every few, on request; loads and resumes one", %{tmp_dir: dir} do
     %{data: data, build: build} = setup_data()
-    path = Path.join(dir, "c.tvr")
-    TrainViz.record(path, run: "c")
+    path = Path.join(dir, "c.tycho")
+    Tycho.record(path, run: "c")
 
     build.(%{})
     |> Axon.Loop.handle_event(:iteration_completed, fn st ->
       if st.epoch == 1 and st.iteration == 1 do
-        TrainViz.Control.change("c", {:learning_rate_by, 0.5})
-        TrainViz.Control.change("c", :checkpoint)
+        Tycho.Control.change("c", {:learning_rate_by, 0.5})
+        Tycho.Control.change("c", :checkpoint)
       end
 
       {:continue, st}
     end)
-    |> TrainViz.Axon.attach(run: "c", checkpoint: [best: true, every: 2], every: 1)
+    |> Tycho.Axon.attach(run: "c", checkpoint: [best: true, every: 2], every: 1)
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 4)
 
     Process.sleep(100)
@@ -73,10 +73,10 @@ defmodule TrainViz.CheckpointTest do
     assert_in_delta lr, 5.0e-3, 1.0e-9
     assert_in_delta prev, 1.0e-2, 1.0e-9
 
-    [run] = TrainViz.Runs.list(dir)
+    [run] = Tycho.Runs.list(dir)
     assert :checkpoints in run.has and :changes in run.has
     # A report of it leaves the checkpoints out.
-    assert byte_size(TrainViz.Report.html(path)) < 200_000
+    assert byte_size(Tycho.Report.html(path)) < 200_000
 
     best = Checkpoint.load(path)
     assert best.epoch == 3
@@ -91,10 +91,10 @@ defmodule TrainViz.CheckpointTest do
                  end
 
     # Train on: the epochs after it, the loss going on from where it was.
-    TrainViz.record(path, run: "c2")
+    Tycho.record(path, run: "c2")
 
     build.(%{})
-    |> TrainViz.Axon.attach(run: "c2", every: 1)
+    |> Tycho.Axon.attach(run: "c2", every: 1)
     |> Checkpoint.resume(best)
     |> Axon.Loop.run(data, %{}, epochs: 2)
 
@@ -110,7 +110,7 @@ defmodule TrainViz.CheckpointTest do
     assert step.step > 4 * 4
 
     assert_raise ArgumentError, ~r/checkpoint:/, fn ->
-      TrainViz.Axon.attach(build.(%{}), checkpoint: [every: 0])
+      Tycho.Axon.attach(build.(%{}), checkpoint: [every: 0])
     end
   end
 
@@ -118,7 +118,7 @@ defmodule TrainViz.CheckpointTest do
     %{data: data, model: model} = setup_data()
     parent = self()
 
-    TrainViz.listen(:ckpt_refused, fn _, meta ->
+    Tycho.listen(:ckpt_refused, fn _, meta ->
       if meta[:type] == :change, do: send(parent, meta)
     end)
 
@@ -129,26 +129,26 @@ defmodule TrainViz.CheckpointTest do
       log: 0
     )
     |> Axon.Loop.handle_event(:iteration_completed, fn st ->
-      if st.iteration == 1, do: TrainViz.Control.change("refused", {:learning_rate, 0.1})
+      if st.iteration == 1, do: Tycho.Control.change("refused", {:learning_rate, 0.1})
       {:continue, st}
     end)
-    |> TrainViz.Axon.attach(run: "refused")
+    |> Tycho.Axon.attach(run: "refused")
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 1)
 
     assert_received %{change: :learning_rate, error: error}
     assert error =~ "schedule"
-    TrainViz.stop(:ckpt_refused)
+    Tycho.stop(:ckpt_refused)
 
     assert_raise ArgumentError, ~r/a change is/, fn ->
-      TrainViz.Control.change("x", {:learning_rate, -1})
+      Tycho.Control.change("x", {:learning_rate, -1})
     end
   end
 end
 
-defmodule TrainViz.ForkTest do
+defmodule Tycho.ForkTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Fork
+  alias Tycho.Fork
 
   @moduletag :tmp_dir
 
@@ -164,7 +164,7 @@ defmodule TrainViz.ForkTest do
   end
 
   test "branches train on from the base's state, each with its change", %{tmp_dir: dir} do
-    %{data: data, build: fast} = TrainViz.CheckpointTest.setup_data()
+    %{data: data, build: fast} = Tycho.CheckpointTest.setup_data()
     # The rule waits for every member of the group to reach its epoch: the base trains
     # long enough to still be running then, however slowly the branches start.
     build = slow(fast, 30)
@@ -182,7 +182,7 @@ defmodule TrainViz.ForkTest do
     assert names == ["base › learning_rate=0.1", "base › learning_rate=0.001", "base › opt=sgd"]
 
     build.(%{})
-    |> TrainViz.Axon.attach(run: "base", hyperparams: %{batch: 32}, every: 1)
+    |> Tycho.Axon.attach(run: "base", hyperparams: %{batch: 32}, every: 1)
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
 
     states = Fork.await(fork, 60_000)
@@ -214,7 +214,7 @@ defmodule TrainViz.ForkTest do
 
     # A branch is a run of its own, which says where it comes from.
     Process.sleep(100)
-    runs = TrainViz.Runs.list(dir)
+    runs = Tycho.Runs.list(dir)
     run = Enum.find(runs, &(&1.name == "base › learning_rate=0.1"))
     assert run.forked_from == %{run: "base", epoch: 1}
     assert run.hyperparams == %{batch: 32, learning_rate: 0.1}
@@ -224,7 +224,7 @@ defmodule TrainViz.ForkTest do
   end
 
   test "a new fork process of the same run replaces the previous one" do
-    %{data: data, build: build} = TrainViz.CheckpointTest.setup_data()
+    %{data: data, build: build} = Tycho.CheckpointTest.setup_data()
     first = Fork.start(run: "twice", build: build, data: data)
     Fork.fork(first, [[learning_rate: 0.1]], at: 0)
     second = Fork.start(run: "twice", build: build, data: data)
@@ -232,7 +232,7 @@ defmodule TrainViz.ForkTest do
     Fork.fork(second, [[learning_rate: 0.1]], at: 0)
 
     build.(%{})
-    |> TrainViz.Axon.attach(run: "twice")
+    |> Tycho.Axon.attach(run: "twice")
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 2)
 
     assert [_] = Map.keys(Fork.await(second, 30_000))
@@ -240,7 +240,7 @@ defmodule TrainViz.ForkTest do
   end
 
   test "keep one, stop the rest, fork a branch" do
-    %{data: data, build: build} = TrainViz.CheckpointTest.setup_data()
+    %{data: data, build: build} = Tycho.CheckpointTest.setup_data()
     build = slow(build, 30)
 
     fork = Fork.start(run: "k", build: build, data: data)
@@ -250,7 +250,7 @@ defmodule TrainViz.ForkTest do
     task =
       Task.async(fn ->
         build.(%{})
-        |> TrainViz.Axon.attach(run: "k")
+        |> Tycho.Axon.attach(run: "k")
         |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 30)
       end)
 
@@ -288,10 +288,10 @@ defmodule TrainViz.ForkTest do
   end
 end
 
-defmodule TrainViz.ActTest do
+defmodule Tycho.ActTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.Diagnosis
+  alias Tycho.Diagnosis
 
   defp findings(source, ids, epoch),
     do: %{
@@ -310,7 +310,7 @@ defmodule TrainViz.ActTest do
       })
 
     state = Diagnosis.new()
-    TrainViz.Control.reset("act")
+    Tycho.Control.reset("act")
 
     {state, acted} =
       Diagnosis.step_acting(
@@ -322,7 +322,7 @@ defmodule TrainViz.ActTest do
         findings("slices", ["got_worse"], 0)
       )
 
-    assert TrainViz.Control.take_changes("act") == [{:learning_rate_by, 0.5}]
+    assert Tycho.Control.take_changes("act") == [{:learning_rate_by, 0.5}]
 
     # Reported again: no second action. Another source with the same id: not mapped.
     {state, acted} =
@@ -338,7 +338,7 @@ defmodule TrainViz.ActTest do
         findings("calibration", ["overfitting", "got_worse"], 1)
       )
 
-    assert TrainViz.Control.take_changes("act") == [{:checkpoint, "overfitting"}]
+    assert Tycho.Control.take_changes("act") == [{:checkpoint, "overfitting"}]
 
     # A new training acts again.
     {state, _} =
@@ -353,59 +353,59 @@ defmodule TrainViz.ActTest do
       findings("slices", ["got_worse"], 0)
     )
 
-    assert TrainViz.Control.take_changes("act") == [{:learning_rate_by, 0.5}]
-    TrainViz.Control.reset("act")
+    assert Tycho.Control.take_changes("act") == [{:learning_rate_by, 0.5}]
+    Tycho.Control.reset("act")
 
     assert_raise ArgumentError, ~r/an action is/, fn -> Diagnosis.actions!(%{"x" => :explode}) end
   end
 
   test "act/2 listens, and stops the run on a critical finding" do
-    TrainViz.Control.reset("act2")
+    Tycho.Control.reset("act2")
     pid = Diagnosis.act(%{"nan" => :stop, "plateau" => fn _finding -> :ok end}, run: "act2")
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "act2"})
-    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 3, epoch: 1, run: "act2"})
+    Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "act2"})
+    Tycho.emit(%{"loss" => :nan}, %{type: :step, step: 3, epoch: 1, run: "act2"})
     Process.sleep(100)
-    assert TrainViz.Control.status("act2") == :stop
+    assert Tycho.Control.status("act2") == :stop
 
     # Acting again with the same id replaces it.
     Diagnosis.act(%{}, run: "act2")
     Process.sleep(50)
     refute Process.alive?(pid)
-    TrainViz.Control.reset("act2")
-    TrainViz.stop({Diagnosis, :act, "act2"})
+    Tycho.Control.reset("act2")
+    Tycho.stop({Diagnosis, :act, "act2"})
   end
 
   test "act/2 without run: each run on its own, as a base and its forks" do
-    Enum.each(["act base", "act fork"], &TrainViz.Control.reset/1)
+    Enum.each(["act base", "act fork"], &Tycho.Control.reset/1)
     pid = Diagnosis.act(%{"nan" => :stop}, id: :act_all)
 
     # A fork breaks: it stops, the base goes on. Then the base breaks too: it stops as
     # well (the finding acted on the fork, not yet on the base).
-    TrainViz.emit(%{}, %{type: :start, run: "act base", epochs: 5})
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "act base"})
-    TrainViz.emit(%{}, %{type: :start, run: "act fork", epochs: 5})
-    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 9, epoch: 1, run: "act fork"})
+    Tycho.emit(%{}, %{type: :start, run: "act base", epochs: 5})
+    Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, run: "act base"})
+    Tycho.emit(%{}, %{type: :start, run: "act fork", epochs: 5})
+    Tycho.emit(%{"loss" => :nan}, %{type: :step, step: 9, epoch: 1, run: "act fork"})
     Process.sleep(100)
-    assert TrainViz.Control.status("act fork") == :stop
-    assert TrainViz.Control.status("act base") == :run
+    assert Tycho.Control.status("act fork") == :stop
+    assert Tycho.Control.status("act base") == :run
 
-    TrainViz.emit(%{"loss" => 0.9}, %{type: :epoch, epoch: 1, run: "act base"})
-    TrainViz.emit(%{"loss" => :nan}, %{type: :step, step: 10, epoch: 2, run: "act base"})
+    Tycho.emit(%{"loss" => 0.9}, %{type: :epoch, epoch: 1, run: "act base"})
+    Tycho.emit(%{"loss" => :nan}, %{type: :step, step: 10, epoch: 2, run: "act base"})
     Process.sleep(100)
-    assert TrainViz.Control.status("act base") == :stop
+    assert Tycho.Control.status("act base") == :stop
 
     send(pid, :stop)
-    TrainViz.stop(:act_all)
-    Enum.each(["act base", "act fork"], &TrainViz.Control.reset/1)
+    Tycho.stop(:act_all)
+    Enum.each(["act base", "act fork"], &Tycho.Control.reset/1)
   end
 end
 
-defmodule TrainViz.Kino.ForkTest do
+defmodule Tycho.Kino.ForkTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
 
-  alias TrainViz.Kino.Progress
+  alias Tycho.Kino.Progress
 
   setup :configure_livebook_bridge
 
@@ -446,32 +446,32 @@ defmodule TrainViz.Kino.ForkTest do
   end
 
   test "Progress's slider and button ask the run" do
-    TrainViz.Control.reset("slider")
+    Tycho.Control.reset("slider")
     widget = Progress.new(run: "slider", id: :slider_progress)
     _ = connect(widget)
     push_event(widget, "learning_rate", %{"value" => 0.02})
     push_event(widget, "checkpoint", %{})
     Process.sleep(100)
-    assert TrainViz.Control.take_changes("slider") == [{:learning_rate, 0.02}, :checkpoint]
-    TrainViz.Control.reset("slider")
-    TrainViz.stop(:slider_progress)
+    assert Tycho.Control.take_changes("slider") == [{:learning_rate, 0.02}, :checkpoint]
+    Tycho.Control.reset("slider")
+    Tycho.stop(:slider_progress)
   end
 
   test "the fork widget follows the branches" do
-    %{data: data, build: build} = TrainViz.CheckpointTest.setup_data()
-    fork = TrainViz.Fork.start(run: "kf", build: build, data: data)
-    widget = TrainViz.Kino.Fork.new(fork, variants: [[[learning_rate: 0.1], [opt: :sgd]]])
+    %{data: data, build: build} = Tycho.CheckpointTest.setup_data()
+    fork = Tycho.Fork.start(run: "kf", build: build, data: data)
+    widget = Tycho.Kino.Fork.new(fork, variants: [[[learning_rate: 0.1], [opt: :sgd]]])
     payload = connect(widget)
     assert payload.variants == ["learning_rate=0.1 · opt=sgd"]
     assert [%{name: "kf", status: "waiting"}] = payload.branches
 
-    TrainViz.Fork.fork(fork, [[learning_rate: 0.1]], at: 0)
+    Tycho.Fork.fork(fork, [[learning_rate: 0.1]], at: 0)
 
     build.(%{})
-    |> TrainViz.Axon.attach(run: "kf")
+    |> Tycho.Axon.attach(run: "kf")
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
 
-    TrainViz.Fork.await(fork, 60_000)
+    Tycho.Fork.await(fork, 60_000)
 
     assert_broadcast_event(widget, "update", %{branches: [_, _]}, 3000)
     payload = connect(widget)
@@ -483,7 +483,7 @@ defmodule TrainViz.Kino.ForkTest do
              branch
 
     # Closed: it keeps the branches it showed, and a late click does nothing.
-    TrainViz.Fork.close(fork)
+    Tycho.Fork.close(fork)
     assert_broadcast_event(widget, "update", %{alive: false, branches: [_, _]}, 3000)
     push_event(widget, "stop", %{"name" => "kf"})
     assert %{alive: false, branches: [_, _]} = connect(widget)

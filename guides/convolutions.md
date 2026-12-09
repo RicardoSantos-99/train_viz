@@ -1,7 +1,7 @@
 # Inside a convolutional network
 
 ```elixir
-TrainViz.Kino.Conv.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to_string/1))
+Tycho.Kino.Conv.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to_string/1))
 ```
 
 **Filters.** One small picture per filter of every convolution (Axon's kernels are
@@ -17,17 +17,17 @@ its weights and its distance from the start over the epochs.
 spatial layer shows one map per channel, dark blue where that channel's filter found its
 pattern, at the epoch of the slider, with the network's prediction for the example.
 A convolution followed by an activation is shown after the activation. Clicking a filter
-outlines the maps it makes, and clicking a map, its filter. `TrainViz.Conv` is the
+outlines the maps it makes, and clicking a map, its filter. `Tycho.Conv` is the
 computation, usable without Kino.
 
 ## Images in the other widgets
 
-`TrainViz.Image` turns the examples of `x` into small pictures for the browser, with no
+`Tycho.Image` turns the examples of `x` into small pictures for the browser, with no
 dependency. The layout is read from the shape: `{n, h, w}` (grayscale), `{n, h, w, c}`
 (channels last, as Axon uses) or `{n, c, h, w}` (channels first, as `Scidata.MNIST`
 gives), with `c` 1 or 3. For flat rows, give it: `image: {28, 28}`. With images,
-`TrainViz.Kino.Examples` shows each example's picture, `TrainViz.Kino.Confusion` a
-gallery per cell and `TrainViz.Kino.Embeddings` the picture of the point under the
+`Tycho.Kino.Examples` shows each example's picture, `Tycho.Kino.Confusion` a
+gallery per cell and `Tycho.Kino.Embeddings` the picture of the point under the
 mouse. `image: false` turns them off.
 
 ## Use EXLA
@@ -37,7 +37,7 @@ few thousand MNIST digits takes seconds per epoch with EXLA and minutes without.
 
 ```elixir
 Mix.install([
-  {:train_viz, path: "/path/to/train_viz"},
+  {:tycho, path: "/path/to/tycho"},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   {:fine, "~> 0.1.0", override: true},

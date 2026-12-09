@@ -1,24 +1,24 @@
-defmodule TrainViz.RemoteTest do
+defmodule Tycho.RemoteTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
 
   setup :configure_livebook_bridge
 
-  alias TrainViz.{Control, Recorder, Remote}
+  alias Tycho.{Control, Recorder, Remote}
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "train_viz_remote_#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "tycho_remote_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     test = self()
 
     # Every event that came from elsewhere, to the test process.
-    TrainViz.listen(:remote_test, fn m, meta ->
+    Tycho.listen(:remote_test, fn m, meta ->
       if Map.has_key?(meta, :remote), do: send(test, {:got, m, meta})
     end)
 
     on_exit(fn ->
-      TrainViz.stop(:remote_test)
+      Tycho.stop(:remote_test)
       File.rm_rf!(dir)
     end)
 
@@ -39,20 +39,20 @@ defmodule TrainViz.RemoteTest do
   end
 
   test "follows a recording as it grows, and controls it through the file", %{dir: dir} do
-    path = Path.join(dir, "gpu.tvr")
+    path = Path.join(dir, "gpu.tycho")
 
     # Before the file exists, as when the notebook is opened first.
     tail = Remote.tail(path, as: "laptop", params: false, poll: 30)
-    rec = TrainViz.record(path, run: "gpu", until: :stop, git: false)
+    rec = Tycho.record(path, run: "gpu", until: :stop, git: false)
 
-    TrainViz.emit(%{}, %{type: :start, run: "gpu", epochs: 3})
-    TrainViz.emit(%{"loss" => 1.0}, epoch("gpu", 0))
+    Tycho.emit(%{}, %{type: :start, run: "gpu", epochs: 3})
+    Tycho.emit(%{"loss" => 1.0}, epoch("gpu", 0))
 
     assert_receive {:got, _, %{type: :start, run: "laptop", remote: ^path}}, 2000
     assert_receive {:got, %{"loss" => 1.0}, %{type: :epoch, params_count: 7} = meta}, 2000
     refute Map.has_key?(meta, :params)
 
-    # Pause pressed here, for the run as named here: through gpu.tvr.control, the
+    # Pause pressed here, for the run as named here: through gpu.tycho.control, the
     # recorder applies it where the training runs (the same node in this test).
     Control.reset("gpu")
     Control.request("laptop", :pause)
@@ -77,12 +77,12 @@ defmodule TrainViz.RemoteTest do
   end
 
   test "from the last session; a frame still being written waits", %{dir: dir} do
-    path = Path.join(dir, "two.tvr")
+    path = Path.join(dir, "two.tycho")
 
     for run <- ["old", "new"] do
-      rec = TrainViz.record(path, run: run, until: :stop, git: false)
-      TrainViz.emit(%{}, %{type: :start, run: run})
-      TrainViz.emit(%{"loss" => 0.5}, epoch(run, 0))
+      rec = Tycho.record(path, run: run, until: :stop, git: false)
+      Tycho.emit(%{}, %{type: :start, run: run})
+      Tycho.emit(%{"loss" => 0.5}, epoch(run, 0))
       Recorder.stop(rec)
     end
 
@@ -111,10 +111,10 @@ defmodule TrainViz.RemoteTest do
   end
 
   test "a recording replaced by a shorter one is read again from its start", %{dir: dir} do
-    path = Path.join(dir, "again.tvr")
-    rec = TrainViz.record(path, run: "first", until: :stop, git: false)
-    TrainViz.emit(%{}, %{type: :start, run: "first"})
-    for e <- 0..2, do: TrainViz.emit(%{"loss" => 1.0}, epoch("first", e))
+    path = Path.join(dir, "again.tycho")
+    rec = Tycho.record(path, run: "first", until: :stop, git: false)
+    Tycho.emit(%{}, %{type: :start, run: "first"})
+    for e <- 0..2, do: Tycho.emit(%{"loss" => 1.0}, epoch("first", e))
     Recorder.stop(rec)
 
     tail = Remote.tail(path, poll: 30)
@@ -124,8 +124,8 @@ defmodule TrainViz.RemoteTest do
     assert is_integer(at) and abs(System.os_time(:millisecond) - at) < 60_000
 
     File.rm!(path)
-    rec = TrainViz.record(path, run: "second", until: :stop, git: false)
-    TrainViz.emit(%{}, %{type: :start, run: "second"})
+    rec = Tycho.record(path, run: "second", until: :stop, git: false)
+    Tycho.emit(%{}, %{type: :start, run: "second"})
     Recorder.stop(rec)
     assert_receive {:got, _, %{type: :start, run: "second"}}, 2000
 
@@ -133,16 +133,16 @@ defmodule TrainViz.RemoteTest do
   end
 
   test "without the weights, a checkpoint comes without its state", %{dir: dir} do
-    path = Path.join(dir, "ckpt.tvr")
-    rec = TrainViz.record(path, run: "ck", until: :stop, git: false)
+    path = Path.join(dir, "ckpt.tycho")
+    rec = Tycho.record(path, run: "ck", until: :stop, git: false)
     tail = Remote.tail(path, poll: 30, id: :ckpt, params: false, as: "ck here")
-    here = Path.join(dir, "here.tvr")
-    copy = TrainViz.record(here, run: "ck here", until: :stop, git: false)
+    here = Path.join(dir, "here.tycho")
+    copy = Tycho.record(here, run: "ck here", until: :stop, git: false)
 
-    TrainViz.emit(%{}, %{type: :start, run: "ck"})
+    Tycho.emit(%{}, %{type: :start, run: "ck"})
     state = %{model_state: %{"dense" => %{"kernel" => Nx.tensor([1.0])}}}
 
-    TrainViz.emit(%{}, %{
+    Tycho.emit(%{}, %{
       type: :checkpoint,
       run: "ck",
       epoch: 0,
@@ -159,16 +159,16 @@ defmodule TrainViz.RemoteTest do
     Recorder.stop(rec)
 
     # The follower's recording has the event, not a checkpoint to load.
-    assert TrainViz.Checkpoint.list(here) == []
-    assert [%{epoch: 0}] = TrainViz.Checkpoint.list(path)
+    assert Tycho.Checkpoint.list(here) == []
+    assert [%{epoch: 0}] = Tycho.Checkpoint.list(path)
   end
 
   test "requests reach only the runs followed; a bad request is passed over", %{dir: dir} do
-    path = Path.join(dir, "only.tvr")
+    path = Path.join(dir, "only.tycho")
     control = path <> ".control"
-    rec = TrainViz.record(path, run: "far", until: :stop, git: false)
+    rec = Tycho.record(path, run: "far", until: :stop, git: false)
     tail = Remote.tail(path, poll: 30, id: :only)
-    TrainViz.emit(%{}, %{type: :start, run: "far"})
+    Tycho.emit(%{}, %{type: :start, run: "far"})
     assert_receive {:got, _, %{type: :start, run: "far"}}, 2000
 
     # A frame the recorder cannot read, then a good one: the good one still applies.
@@ -178,13 +178,18 @@ defmodule TrainViz.RemoteTest do
     Recorder.append_control(path, "far", :pause)
     wait_until(fn -> Control.status("far") == :pause end)
 
+    # A request as TrainViz (Tycho's name before) wrote it.
+    old = :erlang.term_to_binary({:train_viz_control, "far", :resume})
+    File.write!(control, [<<byte_size(old)::32>>, old], [:append])
+    wait_until(fn -> Control.status("far") == :run end)
+
     # A run of this node, never seen in the file, then the run followed: the follower
     # handles them in order, so once the second is written the first would be there.
     Control.request("near", :pause)
     Control.request("far", :resume)
-    wait_until(fn -> match?({[_, _, _], _}, Recorder.read_frames(control, 0)) end)
-    {[_, _, last], _} = Recorder.read_frames(control, 0)
-    assert :erlang.binary_to_term(last) == {:train_viz_control, "far", :resume}
+    wait_until(fn -> match?({[_, _, _, _], _}, Recorder.read_frames(control, 0)) end)
+    {[_, _, _, last], _} = Recorder.read_frames(control, 0)
+    assert :erlang.binary_to_term(last) == {:tycho_control, "far", :resume}
 
     assert %{runs: ["far"]} = Remote.status(:only)
     assert Remote.status(:nothing) == nil
@@ -196,18 +201,18 @@ defmodule TrainViz.RemoteTest do
   end
 
   test "a backlog read at once keeps the training's pace in Progress", %{dir: dir} do
-    path = Path.join(dir, "paced.tvr")
-    rec = TrainViz.record(path, run: "paced", until: :stop, git: false)
-    TrainViz.emit(%{}, %{type: :start, run: "paced", epochs: 10})
+    path = Path.join(dir, "paced.tycho")
+    rec = Tycho.record(path, run: "paced", until: :stop, git: false)
+    Tycho.emit(%{}, %{type: :start, run: "paced", epochs: 10})
 
     for e <- 0..2 do
       Process.sleep(300)
-      TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: e, run: "paced"})
+      Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: e, run: "paced"})
     end
 
     Recorder.stop(rec)
 
-    widget = TrainViz.Kino.Progress.new(run: "paced", id: :remote_progress)
+    widget = Tycho.Kino.Progress.new(run: "paced", id: :remote_progress)
     tail = Remote.tail(path, poll: 30)
     assert_receive {:got, _, %{type: :epoch, epoch: 2}}, 2000
     Process.sleep(100)
@@ -219,7 +224,7 @@ defmodule TrainViz.RemoteTest do
     assert_in_delta eta, 7 * 300, 600
 
     Remote.stop(tail)
-    TrainViz.stop(:remote_progress)
+    Tycho.stop(:remote_progress)
   end
 
   test "a node that is not there" do
@@ -235,16 +240,16 @@ defmodule TrainViz.RemoteTest do
     setup %{dir: dir} do
       {:ok, peer, node} =
         :peer.start_link(%{
-          name: :peer.random_name(~c"train_viz_gpu"),
+          name: :peer.random_name(~c"tycho_gpu"),
           host: ~c"127.0.0.1",
           longnames: true,
           args: [~c"-setcookie", Atom.to_charlist(Node.get_cookie())]
         })
 
       :ok = :erpc.call(node, :code, :add_paths, [:code.get_path()])
-      {:ok, _} = :erpc.call(node, Application, :ensure_all_started, [:train_viz])
+      {:ok, _} = :erpc.call(node, Application, :ensure_all_started, [:tycho])
       on_exit(fn -> catch_exit(:peer.stop(peer)) end)
-      {:ok, node: node, path: Path.join(dir, "node.tvr")}
+      {:ok, node: node, path: Path.join(dir, "node.tycho")}
     end
 
     test "live events, some layers, control, a dropped forwarder", %{node: node} do
@@ -252,8 +257,8 @@ defmodule TrainViz.RemoteTest do
       follower = Remote.follow(node, run: "gpu", params: ["d1"], id: :node_test, cookie: cookie)
       label = to_string(node)
 
-      :erpc.call(node, TrainViz, :emit, [%{"loss" => 0.5}, epoch("gpu", 0)])
-      :erpc.call(node, TrainViz, :emit, [%{"loss" => 9.0}, epoch("other", 0)])
+      :erpc.call(node, Tycho, :emit, [%{"loss" => 0.5}, epoch("gpu", 0)])
+      :erpc.call(node, Tycho, :emit, [%{"loss" => 9.0}, epoch("other", 0)])
 
       assert_receive {:got, %{"loss" => 0.5}, %{run: "gpu", params: params, remote: ^label}},
                      2000
@@ -272,14 +277,14 @@ defmodule TrainViz.RemoteTest do
       Process.exit(forwarder, :kill)
       wait_until(fn -> not Remote.status(follower).connected end)
       wait_until(fn -> Remote.status(follower).connected end, 100)
-      :erpc.call(node, TrainViz, :emit, [%{"loss" => 0.25}, epoch("gpu", 1)])
+      :erpc.call(node, Tycho, :emit, [%{"loss" => 0.25}, epoch("gpu", 1)])
       assert_receive {:got, %{"loss" => 0.25}, _}, 2000
 
       # Stopping here removes the listener over there.
       Remote.stop(:node_test)
 
       wait_until(fn ->
-        handlers = :erpc.call(node, :telemetry, :list_handlers, [TrainViz.event()])
+        handlers = :erpc.call(node, :telemetry, :list_handlers, [Tycho.event()])
         not Enum.any?(handlers, &match?(%{id: {Remote, :forward, _}}, &1))
       end)
 
@@ -288,8 +293,8 @@ defmodule TrainViz.RemoteTest do
 
     test "a recording on the node, under another name here", %{node: node, path: path} do
       rec = :erpc.call(node, Recorder, :start, [path, [run: "big", until: :stop, git: false]])
-      :erpc.call(node, TrainViz, :emit, [%{}, %{type: :start, run: "big"}])
-      :erpc.call(node, TrainViz, :emit, [%{"loss" => 2.0}, epoch("big", 0)])
+      :erpc.call(node, Tycho, :emit, [%{}, %{type: :start, run: "big"}])
+      :erpc.call(node, Tycho, :emit, [%{"loss" => 2.0}, epoch("big", 0)])
 
       # Opened after the start: the history comes too, without the weights.
       follower = Remote.follow(node, recording: path, as: "big (gpu)", poll: 30)
@@ -302,7 +307,7 @@ defmodule TrainViz.RemoteTest do
       %{forwarder: forwarder} = :sys.get_state(follower)
       Process.exit(forwarder, :kill)
       wait_until(fn -> Remote.status(follower).connected end, 100)
-      :erpc.call(node, TrainViz, :emit, [%{"loss" => 1.5}, epoch("big", 1)])
+      :erpc.call(node, Tycho, :emit, [%{"loss" => 1.5}, epoch("big", 1)])
       assert_receive {:got, %{"loss" => 1.5}, %{emitted_at: at}}, 4000
       assert abs(System.os_time(:millisecond) - at) < 60_000
       refute_receive {:got, %{"loss" => 2.0}, _}, 200

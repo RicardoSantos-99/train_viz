@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -62,13 +62,13 @@ model =
 ```
 
 ```elixir
-TrainViz.Kino.Progress.new(run: "calibration")
+Tycho.Kino.Progress.new(run: "calibration")
 ```
 
 The calibration widget predicts the validation set at the end of every epoch:
 
 ```elixir
-TrainViz.Kino.Calibration.new(model, x_val, y_val, classes: classes, run: "calibration")
+Tycho.Kino.Calibration.new(model, x_val, y_val, classes: classes, run: "calibration")
 ```
 
 ## Training
@@ -81,7 +81,7 @@ state =
   |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-2),
     log: 0
   )
-  |> TrainViz.Axon.attach(run: "calibration")
+  |> Tycho.Axon.attach(run: "calibration")
   |> Axon.Loop.run(
     Stream.zip(Nx.to_batched(x_train, 50), Nx.to_batched(targets, 50)),
     Axon.ModelState.empty(),
@@ -126,14 +126,14 @@ predict = fn x -> Axon.predict(model, state, x) end
 val_labels = Nx.to_flat_list(y_val)
 test_labels = Nx.to_flat_list(y_test)
 
-fit = TrainViz.Calibration.temperature(predict.(x_val), val_labels)
+fit = Tycho.Calibration.temperature(predict.(x_val), val_labels)
 ```
 
 ```elixir
 probs = predict.(x_test)
-scaled = TrainViz.Calibration.scale(probs, fit.t)
-before = TrainViz.Calibration.measure(probs, test_labels)
-after_t = TrainViz.Calibration.measure(scaled, test_labels)
+scaled = Tycho.Calibration.scale(probs, fit.t)
+before = Tycho.Calibration.measure(probs, test_labels)
+after_t = Tycho.Calibration.measure(scaled, test_labels)
 
 rows =
   for {name, key} <- [

@@ -1,6 +1,6 @@
-defmodule TrainViz.BrowserTest do
+defmodule Tycho.BrowserTest do
   # Every widget's JavaScript, run in a real browser (headless Chrome): each widget is
-  # fed real events, then opened twice in one page, as TrainViz.Report pages are built:
+  # fed real events, then opened twice in one page, as Tycho.Report pages are built:
   #   * "live": its first payload, then every event it sent afterwards, in order, as
   #     Livebook delivers them while a training goes on;
   #   * "last": its payload at the end, as when a notebook is opened again.
@@ -10,7 +10,7 @@ defmodule TrainViz.BrowserTest do
 
   import Kino.Test
 
-  alias TrainViz.Kino, as: K
+  alias Tycho.Kino, as: K
 
   @moduletag :browser
   @moduletag :tmp_dir
@@ -54,10 +54,10 @@ defmodule TrainViz.BrowserTest do
     end
 
     # Branches of "w" after its first epoch.
-    fork = TrainViz.Fork.start(run: "w", build: trainer, data: data)
-    TrainViz.Fork.fork(fork, [[learning_rate: 0.01]], at: 0)
+    fork = Tycho.Fork.start(run: "w", build: trainer, data: data)
+    Tycho.Fork.fork(fork, [[learning_rate: 0.01]], at: 0)
     # And an experiment: a change against placebo branches, after epoch 1.
-    TrainViz.WhatIf.ask(fork, [learning_rate: 0.005], at: 1, epochs: 1, seeds: 3)
+    Tycho.WhatIf.ask(fork, [learning_rate: 0.005], at: 1, epochs: 1, seeds: 3)
 
     # Widgets that watch a training.
     training = [
@@ -205,19 +205,19 @@ defmodule TrainViz.BrowserTest do
     flush()
 
     # The events.
-    TrainViz.record(Path.join(dir, "run.tvr"), run: "w", model: model, data: x)
+    Tycho.record(Path.join(dir, "run.tycho"), run: "w", model: model, data: x)
 
     # A change of learning rate and a checkpoint asked while it trains.
     trainer.(%{})
     |> Axon.Loop.handle_event(:iteration_completed, fn st ->
       if st.epoch == 1 and st.iteration == 1 do
-        TrainViz.Control.change("w", {:learning_rate_by, 0.5})
-        TrainViz.Control.change("w", :checkpoint)
+        Tycho.Control.change("w", {:learning_rate_by, 0.5})
+        Tycho.Control.change("w", :checkpoint)
       end
 
       {:continue, st}
     end)
-    |> TrainViz.Axon.attach(
+    |> Tycho.Axon.attach(
       run: "w",
       every: 2,
       model: model,
@@ -228,15 +228,15 @@ defmodule TrainViz.BrowserTest do
     )
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
 
-    TrainViz.Fork.await(fork, 60_000)
+    Tycho.Fork.await(fork, 60_000)
     # The fork widgets poll its process: a few rounds before reading their events (the
     # what-if widget runs the branches on the examples once they end).
     Process.sleep(2_000)
 
     {init, _} = Axon.build(conv_model)
     conv_state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
-    TrainViz.emit(%{}, %{type: :start, run: "c", epoch: 0, params: conv_state.data})
-    TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, run: "c", epoch: 0, params: conv_state.data})
+    Tycho.emit(%{}, %{type: :start, run: "c", epoch: 0, params: conv_state.data})
+    Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, run: "c", epoch: 0, params: conv_state.data})
 
     # Two epochs of made-up weights: the second moved a little from the first.
     bump = fn params ->
@@ -248,16 +248,16 @@ defmodule TrainViz.BrowserTest do
     for {m, template, run} <- [{img_model, {1, 28, 28, 1}, "g"}, {res_model, {1, 6, 6, 1}, "res"}] do
       {init_fn, _} = Axon.build(m)
       params = init_fn.(Nx.template(template, :f32), Axon.ModelState.empty()).data
-      TrainViz.emit(%{}, %{type: :start, run: run, epoch: 0, params: params})
-      TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, run: run, epoch: 0, params: params})
-      TrainViz.emit(%{"loss" => 0.9}, %{type: :epoch, run: run, epoch: 1, params: bump.(params)})
+      Tycho.emit(%{}, %{type: :start, run: run, epoch: 0, params: params})
+      Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, run: run, epoch: 0, params: params})
+      Tycho.emit(%{"loss" => 0.9}, %{type: :epoch, run: run, epoch: 1, params: bump.(params)})
     end
 
     reg_model
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.05),
       log: 0
     )
-    |> TrainViz.Axon.attach(run: "r")
+    |> Tycho.Axon.attach(run: "r")
     |> Axon.Loop.run(
       Stream.zip(
         Nx.to_batched(x, 20, leftover: :discard),
@@ -272,9 +272,9 @@ defmodule TrainViz.BrowserTest do
       log: 0,
       seed: 0
     )
-    |> TrainViz.Axon.attach(run: "fl", flight: [keep: 1])
+    |> Tycho.Axon.attach(run: "fl", flight: [keep: 1])
     |> Axon.Loop.run(
-      TrainViz.Flight.batches(Stream.zip(Nx.to_batched(fx, 16), Nx.to_batched(fy, 16))),
+      Tycho.Flight.batches(Stream.zip(Nx.to_batched(fx, 16), Nx.to_batched(fy, 16))),
       Axon.ModelState.empty(),
       epochs: 2
     )
@@ -285,14 +285,14 @@ defmodule TrainViz.BrowserTest do
     for epoch <- 0..3 do
       {probs, _} = Nx.Random.uniform(Nx.Random.key(epoch), shape: {40, 3})
       probs = Nx.divide(probs, Nx.sum(probs, axes: [1], keep_axes: true))
-      TrainViz.Examples.emit(probs, y[0..39], run: "ev", epoch: epoch)
+      Tycho.Examples.emit(probs, y[0..39], run: "ev", epoch: epoch)
     end
 
-    TrainViz.Search.run(
+    Tycho.Search.run(
       %{lr: {:log, 1.0e-3, 1.0}, act: [:relu, :tanh]},
       fn config, run ->
         for epoch <- 0..2 do
-          TrainViz.emit(%{"loss" => config.lr * (3 - epoch)}, %{
+          Tycho.emit(%{"loss" => config.lr * (3 - epoch)}, %{
             type: :epoch,
             run: run,
             epoch: epoch
@@ -303,12 +303,12 @@ defmodule TrainViz.BrowserTest do
       id: "s"
     )
 
-    TrainViz.Seeds.run(
+    Tycho.Seeds.run(
       [adam: 0.8, sgd: 1.0],
       fn base, seed, run ->
         for epoch <- 0..2 do
           loss = base / (epoch + 1) + seed / 50 + if(base == 1.0 and seed == 2, do: -0.3, else: 0)
-          TrainViz.emit(%{"loss" => loss}, %{type: :epoch, run: run, epoch: epoch})
+          Tycho.emit(%{"loss" => loss}, %{type: :epoch, run: run, epoch: epoch})
         end
       end,
       seeds: 4,
@@ -316,7 +316,7 @@ defmodule TrainViz.BrowserTest do
     )
 
     for g <- 0..4 do
-      TrainViz.Genetic.generation(g, Enum.map(1..30, &(&1 / 30 * g / 4)),
+      Tycho.Genetic.generation(g, Enum.map(1..30, &(&1 / 30 * g / 4)),
         population: Nx.iota({30, 5})
       )
     end
@@ -328,8 +328,8 @@ defmodule TrainViz.BrowserTest do
     events = collect(Map.new(widgets, fn {kind, w} -> {w.ref, kind} end))
     last = Map.new(widgets, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
 
-    for {kind, _} <- widgets, do: TrainViz.stop(id.(kind))
-    TrainViz.Fork.close(fork)
+    for {kind, _} <- widgets, do: Tycho.stop(id.(kind))
+    Tycho.Fork.close(fork)
 
     result = browse(dir, widgets, first, last, events)
 
@@ -385,7 +385,7 @@ defmodule TrainViz.BrowserTest do
     |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.05),
       log: 0
     )
-    |> TrainViz.Axon.attach(
+    |> Tycho.Axon.attach(
       run: "report",
       every: 1,
       model: model,
@@ -397,8 +397,8 @@ defmodule TrainViz.BrowserTest do
     |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
 
     Process.sleep(100)
-    [run] = TrainViz.Runs.list(dir)
-    html = TrainViz.Report.html(run)
+    [run] = Tycho.Runs.list(dir)
+    html = Tycho.Report.html(run)
     assert html =~ ~s(<body>)
     path = Path.join(dir, "report.html")
     File.write!(path, String.replace(html, "<body>", ~s(<body data-test="true">), global: false))
@@ -425,7 +425,7 @@ defmodule TrainViz.BrowserTest do
   # answers delivered after the other events, as Livebook would.
   defp browse(dir, widgets, first, last, events, answers \\ %{}, asked \\ MapSet.new(), pass \\ 1) do
     page =
-      TrainViz.Report.page(
+      Tycho.Report.page(
         "widgets",
         nil,
         Enum.flat_map(widgets, fn {kind, w} ->
@@ -515,7 +515,7 @@ defmodule TrainViz.BrowserTest do
   defp reverse(acc), do: Map.new(acc, fn {k, v} -> {k, Enum.reverse(v)} end)
 
   defp chrome(path) do
-    chrome = Application.fetch_env!(:train_viz, :chrome)
+    chrome = Application.fetch_env!(:tycho, :chrome)
 
     # Chrome's own log lines (GPU, display) go to stderr: out of the test output.
     {out, 0} =
@@ -580,7 +580,7 @@ defmodule TrainViz.BrowserTest do
         for(r <- [0, 1, 2, 4, 5, 6], do: example.(r, 0.1 * (r + 1), 0.005)) ++
         [example.(8, 0.4, -0.01)]
 
-    TrainViz.emit(%{"loss" => 6.0}, %{
+    Tycho.emit(%{"loss" => 6.0}, %{
       type: :spike,
       run: "pyfl",
       epoch: 0,
@@ -601,7 +601,7 @@ defmodule TrainViz.BrowserTest do
   end
 
   defp what_if_events do
-    emit = fn m, meta -> TrainViz.emit(m, meta) end
+    emit = fn m, meta -> Tycho.emit(m, meta) end
     # A training in Python that branches itself when asked (train= and state=).
     emit.(%{}, %{
       type: :start,
@@ -620,7 +620,7 @@ defmodule TrainViz.BrowserTest do
           treatment: {"learning_rate=0.05", -0.05},
           placebo: {"placebo", 0.0}
         ] do
-      name = TrainViz.WhatIf.Follower.branch_name("pyw", 1, label, seed)
+      name = Tycho.WhatIf.Follower.branch_name("pyw", 1, label, seed)
 
       what_if = %{
         experiment: 1,

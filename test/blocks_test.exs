@@ -1,6 +1,6 @@
-defmodule TrainViz.BlocksTest do
+defmodule Tycho.BlocksTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Blocks
+  alias Tycho.Blocks
 
   defp bert(blocks) do
     ["embedder.token_embedding"] ++

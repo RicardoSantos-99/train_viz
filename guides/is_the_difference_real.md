@@ -3,11 +3,11 @@
 One run per configuration says which one won this time, not whether it wins. Training
 is random (initial weights, order of the batches, dropout), and the spread between two
 runs of the same configuration is often as large as the difference being looked for.
-`TrainViz.Seeds` trains each configuration over several seeds and compares them as
-distributions; `TrainViz.Kino.Seeds` draws it.
+`Tycho.Seeds` trains each configuration over several seeds and compares them as
+distributions; `Tycho.Kino.Seeds` draws it.
 
 ```elixir
-TrainViz.Kino.Seeds.new()
+Tycho.Kino.Seeds.new()
 ```
 
 ```elixir
@@ -17,19 +17,19 @@ optimizers = [
 ]
 
 result =
-  TrainViz.Seeds.run(
+  Tycho.Seeds.run(
     optimizers,
     fn optimizer, seed, run ->
       model
       |> Axon.Loop.trainer(:categorical_cross_entropy, optimizer, seed: seed, log: 0)
-      |> TrainViz.Axon.attach(run: run, validation: {x_val, y_val})
+      |> Tycho.Axon.attach(run: run, validation: {x_val, y_val})
       |> Axon.Loop.run(batches(seed), Axon.ModelState.empty(), epochs: 20)
     end,
     seeds: 20,
     max_concurrency: 4
   )
 
-TrainViz.Seeds.verdict(result)
+Tycho.Seeds.verdict(result)
 ```
 
 `notebooks/seeds.livemd` is this, complete, with the spirals.
@@ -89,8 +89,8 @@ configuration is better, red where it is worse); the tables. Clicking a seed any
 picks it out in every chart: a seed where one configuration stalled shows as a flat
 curve, a far dot and a tall bar.
 
-Rendered before `TrainViz.Seeds.run/3`, it fills in as runs finish; given a result, it
-draws it: `TrainViz.Kino.Seeds.new(result)`.
+Rendered before `Tycho.Seeds.run/3`, it fills in as runs finish; given a result, it
+draws it: `Tycho.Kino.Seeds.new(result)`.
 
 ## Runs already recorded
 
@@ -99,9 +99,9 @@ afterwards without training again:
 
 ```elixir
 "runs"
-|> TrainViz.Runs.list(tag: "optimizers")
-|> TrainViz.Seeds.from_runs(group: :optimizer, seed: :seed)
-|> TrainViz.Kino.Seeds.new()
+|> Tycho.Runs.list(tag: "optimizers")
+|> Tycho.Seeds.from_runs(group: :optimizer, seed: :seed)
+|> Tycho.Kino.Seeds.new()
 ```
 
 Runs of two groups with the same seed are paired; without seeds in common, the two

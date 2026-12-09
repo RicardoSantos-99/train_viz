@@ -1,7 +1,7 @@
-defmodule TrainViz.AttentionTest do
+defmodule Tycho.AttentionTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.Attention
+  alias Tycho.Attention
 
   defp softmax(t), do: Nx.divide(Nx.exp(t), Nx.sum(Nx.exp(t), axes: [-1], keep_axes: true))
 
@@ -61,7 +61,7 @@ defmodule TrainViz.AttentionTest do
   end
 end
 
-defmodule TrainViz.Kino.AttentionTest do
+defmodule Tycho.Kino.AttentionTest do
   use ExUnit.Case, async: false
   import Kino.Test
 
@@ -75,7 +75,7 @@ defmodule TrainViz.Kino.AttentionTest do
     a = Nx.divide(raw, Nx.sum(raw, axes: [-1], keep_axes: true))
     layers = {a[0] |> Nx.new_axis(0), a[1] |> Nx.new_axis(0)}
 
-    widget = TrainViz.Kino.Attention.new(layers, tokens: ~w(the cat sat on it))
+    widget = Tycho.Kino.Attention.new(layers, tokens: ~w(the cat sat on it))
     data = connect(widget)
     assert data.tokens == [~w(the cat sat on it)]
     assert [%{key: 0}] = data.epochs
@@ -92,14 +92,14 @@ defmodule TrainViz.Kino.AttentionTest do
 
   test "padding beyond the tokens is cut off; one example per token list" do
     {raw, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {2, 1, 6, 6})
-    widget = TrainViz.Kino.Attention.new([raw], tokens: [~w(a b c), ~w(d e f g h)])
+    widget = Tycho.Kino.Attention.new([raw], tokens: [~w(a b c), ~w(d e f g h)])
     connect(widget)
 
     push_event(widget, "view", %{"example" => 1, "key" => 0})
     assert_receive {:event, "maps", %{example: 1, q: 5, k: 5, layers: 1}, _}, 2_000
 
     assert_raise ArgumentError, fn ->
-      TrainViz.Kino.Attention.new(Axon.input("x"), tokens: ~w(a))
+      Tycho.Kino.Attention.new(Axon.input("x"), tokens: ~w(a))
     end
   end
 
@@ -124,7 +124,7 @@ defmodule TrainViz.Kino.AttentionTest do
     {input, _} = Nx.Random.normal(Nx.Random.key(2), shape: {3, 4, 3})
 
     widget =
-      TrainViz.Kino.Attention.new(weights, input,
+      Tycho.Kino.Attention.new(weights, input,
         tokens: [~w(a b c d), ~w(e f g h), ~w(i j k l)],
         id: :attn_live
       )
@@ -132,7 +132,7 @@ defmodule TrainViz.Kino.AttentionTest do
     data = connect(widget)
     assert data.live and data.epochs == []
 
-    TrainViz.emit(%{}, %{type: :start, params: params})
+    Tycho.emit(%{}, %{type: :start, params: params})
     assert_broadcast_event(widget, "epochs", %{reset: true, epochs: [%{key: key}]})
 
     push_event(widget, "view", %{"example" => 2, "key" => key})

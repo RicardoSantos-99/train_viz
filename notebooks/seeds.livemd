@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -18,8 +18,8 @@ the two optimizers, one run each is a coin toss presented as a result.
 
 The way out is to train each configuration several times, with different seeds, and to
 compare the distributions: how much each one varies, how often one beats the other, and
-how sure we can be of the mean difference. `TrainViz.Seeds` does that, and
-`TrainViz.Kino.Seeds` draws it.
+how sure we can be of the mean difference. `Tycho.Seeds` does that, and
+`Tycho.Kino.Seeds` draws it.
 
 ## Data
 
@@ -79,7 +79,7 @@ train = fn optimizer, seed, run ->
   model
   |> Axon.Loop.trainer(:categorical_cross_entropy, optimizer, seed: seed, log: 0)
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     run: run,
     params: false,
     model: model,
@@ -90,8 +90,8 @@ train = fn optimizer, seed, run ->
 end
 ```
 
-`TrainViz.Seeds.run/3` calls `train` once per configuration and seed, with a run name
-(`"adam seed 7"`); `TrainViz.Axon.attach/2` with that name is how it reads each epoch's
+`Tycho.Seeds.run/3` calls `train` once per configuration and seed, with a run name
+(`"adam seed 7"`); `Tycho.Axon.attach/2` with that name is how it reads each epoch's
 validation loss.
 
 ## Adam against SGD, over twenty seeds
@@ -100,7 +100,7 @@ SGD with momentum (learning rate 0.1) against Adam (0.02): 40 trainings, 4 at a 
 about 20 seconds. Render the widget first: it fills in as the runs finish.
 
 ```elixir
-TrainViz.Kino.Seeds.new()
+Tycho.Kino.Seeds.new()
 ```
 
 ```elixir
@@ -109,8 +109,8 @@ optimizers = [
   adam: Polaris.Optimizers.adam(learning_rate: 0.02)
 ]
 
-result = TrainViz.Seeds.run(optimizers, train, seeds: 20, max_concurrency: 4)
-IO.puts(TrainViz.Seeds.verdict(result))
+result = Tycho.Seeds.run(optimizers, train, seeds: 20, max_concurrency: 4)
+IO.puts(Tycho.Seeds.verdict(result))
 ```
 
 **The verdict** says that the difference is within the seeds' noise: Adam has the lower
@@ -138,7 +138,7 @@ than the optimizer here.
 first is the baseline, and each other one is compared with it.
 
 ```elixir
-TrainViz.Kino.Seeds.new()
+Tycho.Kino.Seeds.new()
 ```
 
 ```elixir
@@ -148,8 +148,8 @@ three = [
   "adam 0.04": Polaris.Optimizers.adam(learning_rate: 0.04)
 ]
 
-by_rate = TrainViz.Seeds.run(three, train, seeds: 20, max_concurrency: 4)
-IO.puts(TrainViz.Seeds.verdict(by_rate))
+by_rate = Tycho.Seeds.run(three, train, seeds: 20, max_concurrency: 4)
+IO.puts(Tycho.Seeds.verdict(by_rate))
 ```
 
 (A new widget takes over from the previous one, which keeps its last picture.)
@@ -166,7 +166,7 @@ from the same weights and see the same batches, so their runs on one seed are al
 the difference between them is measured with less noise than the spread of either.
 
 ```elixir
-TrainViz.Kino.Seeds.new()
+Tycho.Kino.Seeds.new()
 ```
 
 ```elixir
@@ -175,12 +175,12 @@ close = [
   "adam 0.04": Polaris.Optimizers.adam(learning_rate: 0.04)
 ]
 
-paired = TrainViz.Seeds.run(close, train, seeds: 20, max_concurrency: 4)
-IO.puts(TrainViz.Seeds.verdict(paired))
+paired = Tycho.Seeds.run(close, train, seeds: 20, max_concurrency: 4)
+IO.puts(Tycho.Seeds.verdict(paired))
 ```
 
 The same 40 runs, compared as if their seeds had not been shared (each run of 0.04 given
-a seed of its own): `TrainViz.Seeds.summarize/2` takes any list of runs.
+a seed of its own): `Tycho.Seeds.summarize/2` takes any list of runs.
 
 ```elixir
 unpaired =
@@ -188,8 +188,8 @@ unpaired =
     if run.config == "adam 0.04", do: %{run | seed: run.seed + 1000}, else: run
   end)
 
-TrainViz.Seeds.summarize(unpaired, metric: paired.metric, configs: ["adam 0.03", "adam 0.04"])
-|> TrainViz.Seeds.verdict()
+Tycho.Seeds.summarize(unpaired, metric: paired.metric, configs: ["adam 0.03", "adam 0.04"])
+|> Tycho.Seeds.verdict()
 |> IO.puts()
 ```
 
@@ -203,7 +203,7 @@ certainty with fewer seeds.
 Every run, for a table or a file:
 
 ```elixir
-result |> TrainViz.Seeds.rows() |> Kino.DataTable.new(name: "Runs")
+result |> Tycho.Seeds.rows() |> Kino.DataTable.new(name: "Runs")
 ```
 
 And each configuration and comparison, as data:
@@ -237,14 +237,14 @@ differences about the size of the spread divided by four; smaller ones need more
 run judged at its best epoch, as with early stopping) gives a different verdict than the
 default, the last epoch, when one configuration overfits.
 
-Runs recorded with `TrainViz.Axon.attach(record: ...)` and a `seed` hyperparameter can be
+Runs recorded with `Tycho.Axon.attach(record: ...)` and a `seed` hyperparameter can be
 compared later, without training again:
 
 <!-- livebook:{"force_markdown":true} -->
 
 ```elixir
 "runs"
-|> TrainViz.Runs.list(tag: "optimizers")
-|> TrainViz.Seeds.from_runs(group: :optimizer, seed: :seed)
-|> TrainViz.Kino.Seeds.new()
+|> Tycho.Runs.list(tag: "optimizers")
+|> Tycho.Seeds.from_runs(group: :optimizer, seed: :seed)
+|> Tycho.Kino.Seeds.new()
 ```

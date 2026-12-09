@@ -12,8 +12,8 @@ import tempfile
 import time
 import unittest
 
-from train_viz import Atom
-from train_viz.etf import decode, frame, read_frames
+from tycho import Atom
+from tycho.etf import decode, frame, read_frames
 
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 HAS_LIGHTNING = HAS_TORCH and (
@@ -48,7 +48,7 @@ class LightningTest(unittest.TestCase):
             import lightning as L
         except ImportError:
             import pytorch_lightning as L
-        from train_viz.lightning import TrainVizCallback
+        from tycho.lightning import TychoCallback
 
         class Model(L.LightningModule):
             def __init__(self, lr=0.05):
@@ -76,17 +76,17 @@ class LightningTest(unittest.TestCase):
             def on_train_epoch_end(self, trainer, module):
                 if trainer.current_epoch == 0:
                     with open(self.path + ".control", "ab") as f:
-                        f.write(frame((Atom("train_viz_control"), "pl", Atom("stop"))))
+                        f.write(frame((Atom("tycho_control"), "pl", Atom("stop"))))
                     time.sleep(0.3)
 
         x, y = data()
         loader = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x, y), batch_size=8)
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "pl.tvr")
+            path = os.path.join(d, "pl.tycho")
             trainer = L.Trainer(
                 max_epochs=5, logger=False, enable_checkpointing=False,
                 enable_progress_bar=False, enable_model_summary=False,
-                callbacks=[TrainVizCallback("pl", path=path, every=2, git=False),
+                callbacks=[TychoCallback("pl", path=path, every=2, git=False),
                            StopAfterFirstEpoch(path)],
             )
             trainer.fit(Model(), loader, loader)
@@ -107,7 +107,7 @@ class LightningTest(unittest.TestCase):
 
 
     def test_what_if(self):
-        # Asked as TrainViz.WhatIf.ask/3 sends it: each branch a Trainer of its own,
+        # Asked as Tycho.WhatIf.ask/3 sends it: each branch a Trainer of its own,
         # resumed from a checkpoint of the fit, which goes on as it was.
         import torch
 
@@ -115,7 +115,7 @@ class LightningTest(unittest.TestCase):
             import lightning as L
         except ImportError:
             import pytorch_lightning as L
-        from train_viz.lightning import TrainVizCallback
+        from tycho.lightning import TychoCallback
 
         class Model(L.LightningModule):
             def __init__(self):
@@ -144,7 +144,7 @@ class LightningTest(unittest.TestCase):
                        Atom("change"): {Atom(k): v for k, v in change.items()}}
             request.update({Atom(k): v for k, v in more.items()})
             with open(path + ".control", "ab") as f:
-                f.write(frame((Atom("train_viz_control"), "pl",
+                f.write(frame((Atom("tycho_control"), "pl",
                                (Atom("change"), ref.encode(), (Atom("what_if"), request)))))
 
         class Ask(L.Callback):
@@ -168,7 +168,7 @@ class LightningTest(unittest.TestCase):
                                                 batch_size=8, shuffle=True)
             val = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x, y), batch_size=32)
             model = Model()
-            callback = TrainVizCallback("pl", path=path, git=False)
+            callback = TychoCallback("pl", path=path, git=False)
             trainer = L.Trainer(
                 max_epochs=3, accelerator="cpu", logger=False, enable_checkpointing=False,
                 enable_progress_bar=False, enable_model_summary=False,
@@ -178,9 +178,9 @@ class LightningTest(unittest.TestCase):
             return model
 
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "pl.tvr")
+            path = os.path.join(d, "pl.tycho")
             asked = fit(path, True)
-            plain = fit(os.path.join(d, "plain.tvr"), False)
+            plain = fit(os.path.join(d, "plain.tycho"), False)
             evs = [meta for _, meta in events(path)]
             (start,) = [m for m in evs if m["type"] == "start" and m["run"] == "pl"]
             self.assertTrue(start["branchable"])
@@ -189,7 +189,7 @@ class LightningTest(unittest.TestCase):
             for a, b in zip(asked.parameters(), plain.parameters()):
                 self.assertTrue(torch.equal(a, b))
             ours = [m for m, meta in events(path, "epoch") if meta["run"] == "pl"]
-            alone = [m for m, _ in events(os.path.join(d, "plain.tvr"), "epoch")]
+            alone = [m for m, _ in events(os.path.join(d, "plain.tycho"), "epoch")]
             self.assertEqual(ours, alone)
 
             branches = {}
@@ -233,7 +233,7 @@ class LightningTest(unittest.TestCase):
             import lightning as L
         except ImportError:
             import pytorch_lightning as L
-        from train_viz.lightning import TrainVizCallback
+        from tycho.lightning import TychoCallback
 
         class Model(L.LightningModule):
             def __init__(self):
@@ -260,8 +260,8 @@ class LightningTest(unittest.TestCase):
             torch.utils.data.TensorDataset(x, y, torch.arange(256)), batch_size=8)
         model = Model()
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "pl.tvr")
-            callback = TrainVizCallback("pl", path=path, every=1, git=False,
+            path = os.path.join(d, "pl.tycho")
+            callback = TychoCallback("pl", path=path, every=1, git=False,
                                         flight={"loss": F.mse_loss, "window": 20})
             trainer = L.Trainer(
                 max_epochs=1, accelerator="cpu", accumulate_grad_batches=2, logger=False,
@@ -291,7 +291,7 @@ class HuggingFaceTest(unittest.TestCase):
         import torch
         from transformers import Trainer, TrainerCallback, TrainingArguments
 
-        from train_viz.hf import TrainVizCallback
+        from tycho.hf import TychoCallback
 
         class Model(torch.nn.Module):
             def __init__(self):
@@ -308,20 +308,20 @@ class HuggingFaceTest(unittest.TestCase):
                 if round(state.epoch) == 1:
                     change = (Atom("change"), b"id", (Atom("learning_rate_by"), 0.5))
                     with open(path + ".control", "ab") as f:
-                        f.write(frame((Atom("train_viz_control"), "hf", change)))
+                        f.write(frame((Atom("tycho_control"), "hf", change)))
                     time.sleep(0.3)
 
         x, y = data()
         rows = [{"x": x[i], "labels": y[i]} for i in range(len(x))]
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "hf.tvr")
+            path = os.path.join(d, "hf.tycho")
             args = TrainingArguments(
                 output_dir=d, num_train_epochs=3, per_device_train_batch_size=8,
                 learning_rate=0.05, logging_steps=2, eval_strategy="epoch",
                 save_strategy="no", report_to=[], use_cpu=True, disable_tqdm=True,
             )
             trainer = Trainer(model=Model(), args=args, train_dataset=rows, eval_dataset=rows,
-                              callbacks=[TrainVizCallback("hf", path=path, git=False),
+                              callbacks=[TychoCallback("hf", path=path, git=False),
                                          HalveAfterFirstEpoch()])
             trainer.train()
 
@@ -350,7 +350,7 @@ class HuggingFaceTest(unittest.TestCase):
         import torch
         from transformers import Trainer, TrainerCallback, TrainingArguments
 
-        from train_viz.hf import TrainVizCallback
+        from tycho.hf import TychoCallback
 
         class Model(torch.nn.Module):
             def __init__(self):
@@ -379,7 +379,7 @@ class HuggingFaceTest(unittest.TestCase):
                                    Atom("change"): {Atom("learning_rate"): change}}
                         request.update({Atom(k): v for k, v in more.items()})
                         with open(self.path + ".control", "ab") as f:
-                            f.write(frame((Atom("train_viz_control"), "hf",
+                            f.write(frame((Atom("tycho_control"), "hf",
                                            (Atom("change"), ref.encode(),
                                             (Atom("what_if"), request)))))
                     self.callback.run._poll(force=True)
@@ -389,10 +389,10 @@ class HuggingFaceTest(unittest.TestCase):
                 self.end = (state.global_step, lr_scheduler.get_last_lr()[0])
 
         # Where each branch ended, and with what learning rate.
-        import train_viz.hf
+        import tycho.hf
 
         ends = {}
-        real = train_viz.hf._Branch.on_train_end
+        real = tycho.hf._Branch.on_train_end
 
         def on_train_end(callback, args, state, control, lr_scheduler=None, **kwargs):
             experiment = 1 if "what if 1:" in callback.run.name else 2
@@ -400,20 +400,20 @@ class HuggingFaceTest(unittest.TestCase):
                 state.global_step, lr_scheduler.get_last_lr()[0])
             return real(callback, args, state, control, lr_scheduler=lr_scheduler, **kwargs)
 
-        self.addCleanup(setattr, train_viz.hf._Branch, "on_train_end", real)
-        train_viz.hf._Branch.on_train_end = on_train_end
+        self.addCleanup(setattr, tycho.hf._Branch, "on_train_end", real)
+        tycho.hf._Branch.on_train_end = on_train_end
 
         def train(d, name, asked):
             x, y = data()
             rows = [{"x": x[i], "labels": y[i]} for i in range(len(x))]
-            path = os.path.join(d, name + ".tvr")
+            path = os.path.join(d, name + ".tycho")
             args = TrainingArguments(
                 output_dir=os.path.join(d, name), num_train_epochs=3,
                 per_device_train_batch_size=8, learning_rate=0.05, logging_steps=4,
                 eval_strategy="epoch", save_strategy="no", report_to=[], use_cpu=True,
                 disable_tqdm=True, seed=7,
             )
-            callback = TrainVizCallback("hf", path=path, git=False)
+            callback = TychoCallback("hf", path=path, git=False)
             ask = Ask(path, callback)
             torch.manual_seed(0)
             model = Model()

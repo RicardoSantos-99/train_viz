@@ -1,10 +1,10 @@
-defmodule TrainViz.AssetsTest do
+defmodule Tycho.AssetsTest do
   use ExUnit.Case, async: true
 
   # Every widget serves main.js and every file its JavaScript imports, so nothing is
   # missing in the browser.
   test "each widget serves the files its JavaScript imports" do
-    {:ok, modules} = :application.get_key(:train_viz, :modules)
+    {:ok, modules} = :application.get_key(:tycho, :modules)
 
     widgets =
       Enum.filter(

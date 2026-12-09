@@ -3,11 +3,11 @@
 ## The learning-rate finder
 
 ```elixir
-TrainViz.Kino.lr_finder()
+Tycho.Kino.lr_finder()
 ```
 
 ```elixir
-result = TrainViz.LRFinder.run(model, data, loss: :binary_cross_entropy, optimizer: :adam)
+result = Tycho.LRFinder.run(model, data, loss: :binary_cross_entropy, optimizer: :adam)
 result.suggestion
 ```
 
@@ -22,7 +22,7 @@ or `&Polaris.Optimizers.sgd(learning_rate: &1, momentum: 0.9)`.
 ## The optimizer race
 
 ```elixir
-TrainViz.Kino.Race.new(:rosenbrock, sgd: 1.0e-3, momentum: 1.0e-3, adam: 0.05)
+Tycho.Kino.Race.new(:rosenbrock, sgd: 1.0e-3, momentum: 1.0e-3, adam: 0.05)
 ```
 
 Why does Adam behave differently from SGD with momentum? Watch them on a function you can
@@ -35,8 +35,8 @@ switch the function.
 The built-in functions each show one difficulty: `:rosenbrock` (a long curved valley),
 `:rastrigin` (a field of local minima), `:saddle` (a pass between two minima),
 `:himmelblau` (four minima: which one each optimizer finds), `:beale` (flat plateaus and
-steep walls). Your own function works too, with `TrainViz.Race.function/2`. Without
-Kino, `TrainViz.Race.run/3` returns the paths and verdicts.
+steep walls). Your own function works too, with `Tycho.Race.function/2`. Without
+Kino, `Tycho.Race.run/3` returns the paths and verdicts.
 
 ## The landscape of a real training
 

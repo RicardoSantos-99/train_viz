@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -15,10 +15,10 @@ the same jump every epoch is a message. The curve shows that it happened, not wh
 the time anyone looks, the batch of that step is gone, and so are the weights it
 started from.
 
-`flight: true` in `TrainViz.Axon.attach/2` is a flight recorder. At every step it holds
+`flight: true` in `Tycho.Axon.attach/2` is a flight recorder. At every step it holds
 on to the batch about to be trained on and the state the step starts from (references,
 not copies); when the loss of a step is four times the median of the fifty steps before
-it, it keeps them. `TrainViz.Flight.explain/4` then takes that step apart, example by
+it, it keeps them. `Tycho.Flight.explain/4` then takes that step apart, example by
 example: the gradient of a step is the sum of its examples' gradients, and each
 example's **share** is how much of that sum goes its way.
 
@@ -67,38 +67,38 @@ model =
 
 ## Training with the recorder
 
-The widgets go before the training. `TrainViz.Flight.collect/1` keeps the spikes for the
+The widgets go before the training. `Tycho.Flight.collect/1` keeps the spikes for the
 cells after it.
 
 ```elixir
-TrainViz.Kino.curves(run: "houses")
+Tycho.Kino.curves(run: "houses")
 ```
 
 ```elixir
-TrainViz.Kino.Flight.new(run: "houses", model: model, loss: :mean_squared_error)
+Tycho.Kino.Flight.new(run: "houses", model: model, loss: :mean_squared_error)
 ```
 
 ```elixir
-spikes = TrainViz.Flight.collect(run: "houses")
+spikes = Tycho.Flight.collect(run: "houses")
 
 model
 |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.005),
   log: 0,
   seed: 0
 )
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   run: "houses",
   flight: [keep: 8],
   model: model,
   loss: :mean_squared_error,
   validation: {x_val, y_val}
 )
-|> Axon.Loop.run(TrainViz.Flight.batches(train), Axon.ModelState.empty(), epochs: 8)
+|> Axon.Loop.run(Tycho.Flight.batches(train), Axon.ModelState.empty(), epochs: 8)
 
-length(TrainViz.Flight.spikes(spikes))
+length(Tycho.Flight.spikes(spikes))
 ```
 
-`TrainViz.Flight.batches/1` passes the batches through unchanged; it tells the training
+`Tycho.Flight.batches/1` passes the batches through unchanged; it tells the training
 process which batch it is about to train on, so that the recorder can keep it.
 
 ## Reading it
@@ -122,8 +122,8 @@ data. The examples that carried the spikes the recorder kept (the first eight, a
 
 ```elixir
 rows =
-  for s <- TrainViz.Flight.spikes(spikes), s.flight do
-    r = TrainViz.Flight.explain(s, model, :mean_squared_error)
+  for s <- Tycho.Flight.spikes(spikes), s.flight do
+    r = Tycho.Flight.explain(s, model, :mean_squared_error)
     top = hd(r.examples)
 
     %{
@@ -153,18 +153,18 @@ fixed =
     Nx.put_slice(y, [row, 0], Nx.divide(y[row..row], 10))
   end)
 
-TrainViz.Kino.curves(run: "houses, fixed")
+Tycho.Kino.curves(run: "houses, fixed")
 ```
 
 ```elixir
-fixed_spikes = TrainViz.Flight.collect(run: "houses, fixed")
+fixed_spikes = Tycho.Flight.collect(run: "houses, fixed")
 
 model
 |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.005),
   log: 0,
   seed: 0
 )
-|> TrainViz.Axon.attach(
+|> Tycho.Axon.attach(
   run: "houses, fixed",
   flight: true,
   model: model,
@@ -172,12 +172,12 @@ model
   validation: {x_val, y_val}
 )
 |> Axon.Loop.run(
-  TrainViz.Flight.batches(Stream.zip(Nx.to_batched(x, 32), Nx.to_batched(fixed, 32))),
+  Tycho.Flight.batches(Stream.zip(Nx.to_batched(x, 32), Nx.to_batched(fixed, 32))),
   Axon.ModelState.empty(),
   epochs: 8
 )
 
-length(TrainViz.Flight.spikes(fixed_spikes))
+length(Tycho.Flight.spikes(fixed_spikes))
 ```
 
 No spike, and the held-out loss after eight epochs is 0.13 instead of 0.30: three
@@ -192,11 +192,11 @@ breakpoint can stop the training right after the step, with the weights it left:
 <!-- livebook:{"force_markdown":true} -->
 
 ```elixir
-TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "houses")
+Tycho.Diagnosis.act(%{"loss_spike" => :break}, run: "houses")
 ```
 
-The training then waits, paused, until Resume in `TrainViz.Kino.Progress` (or
-`TrainViz.Control.request("houses", :resume)`). See `guides/what_if.md`, Breakpoints.
+The training then waits, paused, until Resume in `Tycho.Kino.Progress` (or
+`Tycho.Control.request("houses", :resume)`). See `guides/what_if.md`, Breakpoints.
 
 ## Costs
 

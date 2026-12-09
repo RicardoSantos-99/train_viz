@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -11,7 +11,7 @@ Mix.install([
 ## The question
 
 The training runs on a GPU box; the notebook runs on a laptop. The widgets should draw
-the training as if it ran here, and Pause and Stop should still work. `TrainViz.Remote`
+the training as if it ran here, and Pause and Stop should still work. `Tycho.Remote`
 does it in two ways: by following another node (distributed Erlang), or by reading a
 recording while it is being written.
 
@@ -23,7 +23,7 @@ elixir --name train@gpu-box.local --cookie secret train.exs
 ```
 
 Here, to run on one machine, a second node on this computer plays the GPU box. It gets
-the code this notebook has installed, so it can train with Axon and emit TrainViz
+the code this notebook has installed, so it can train with Axon and emit Tycho
 events: from this side, it is a node like any other.
 
 ```elixir
@@ -38,7 +38,7 @@ host = node() |> to_string() |> String.split("@") |> List.last() |> String.to_ch
   })
 
 :ok = :erpc.call(gpu, :code, :add_paths, [:code.get_path()])
-{:ok, _} = :erpc.call(gpu, Application, :ensure_all_started, [:train_viz])
+{:ok, _} = :erpc.call(gpu, Application, :ensure_all_started, [:tycho])
 gpu
 ```
 
@@ -67,7 +67,7 @@ model =
   |> Axon.dense(32, activation: :tanh, name: "hidden_2")
   |> Axon.dense(1, name: "out")
 
-# What the GPU box runs: an ordinary training, with TrainViz.Axon.attach/2.
+# What the GPU box runs: an ordinary training, with Tycho.Axon.attach/2.
 train = fn run, epochs, attach_opts ->
   data = Stream.zip(Nx.to_batched(x_train, 50), Nx.to_batched(Nx.new_axis(y_train, 1), 50))
 
@@ -75,7 +75,7 @@ train = fn run, epochs, attach_opts ->
   |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 3.0e-3),
     log: 0
   )
-  |> TrainViz.Axon.attach([run: run] ++ attach_opts)
+  |> Tycho.Axon.attach([run: run] ++ attach_opts)
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: epochs)
 
   :ok
@@ -90,15 +90,15 @@ from the weights, so it asks for them: `params: true` (by default only the metri
 cross, see below).
 
 ```elixir
-TrainViz.Kino.Progress.new(run: "surface")
+Tycho.Kino.Progress.new(run: "surface")
 ```
 
 ```elixir
-TrainViz.Kino.Regression.new(model, x_val, y_val, features: ["a", "b"], run: "surface")
+Tycho.Kino.Regression.new(model, x_val, y_val, features: ["a", "b"], run: "surface")
 ```
 
 ```elixir
-follower = TrainViz.Remote.follow(gpu, run: "surface", params: true)
+follower = Tycho.Remote.follow(gpu, run: "surface", params: true)
 ```
 
 Start the training over there. `:erpc.cast/2` returns at once: the training goes on in
@@ -109,14 +109,14 @@ the other node, and the widgets above follow it.
 ```
 
 Press **Pause** in the progress widget: the request goes to the other node
-(`TrainViz.Control`), the training holds at its next step, and the widgets stop moving.
+(`Tycho.Control`), the training holds at its next step, and the widgets stop moving.
 **Resume**, then **Stop**: the training ends there as halted, and the progress widget
 says so.
 
-`TrainViz.Remote.status/1` says what a follower has done:
+`Tycho.Remote.status/1` says what a follower has done:
 
 ```elixir
-TrainViz.Remote.status(follower)
+Tycho.Remote.status(follower)
 ```
 
 Following the same node again replaces the previous follower, so re-evaluating a cell
@@ -125,13 +125,13 @@ does not double the events.
 ## A recording that is still being written
 
 The other way needs no connection between the nodes: the training records its events
-to a file (`record:` of `TrainViz.Axon.attach/2`), and the notebook reads the file as it
+to a file (`record:` of `Tycho.Axon.attach/2`), and the notebook reads the file as it
 grows, from a folder both machines see (NFS, sshfs, a synced folder). Here both nodes
 share the disk. The weights stay out of the file (`params: false`): the progress
 widget only needs the metrics.
 
 ```elixir
-path = Path.join(System.tmp_dir!(), "surface_#{System.os_time(:second)}.tvr")
+path = Path.join(System.tmp_dir!(), "surface_#{System.os_time(:second)}.tycho")
 
 :erpc.cast(gpu, fn ->
   train.("recorded", 200, record: [path: path, params: false, git: false])
@@ -147,11 +147,11 @@ local one with the same name.
 ```elixir
 # A few seconds into the training.
 Process.sleep(3000)
-TrainViz.Kino.Progress.new(run: "recorded on the GPU box")
+Tycho.Kino.Progress.new(run: "recorded on the GPU box")
 ```
 
 ```elixir
-TrainViz.Remote.tail(path, as: "recorded on the GPU box")
+Tycho.Remote.tail(path, as: "recorded on the GPU box")
 ```
 
 The buttons still work: a request for `"recorded on the GPU box"` is written to
@@ -164,7 +164,7 @@ reads it and sends what it finds, and a dropped connection resumes where it left
 <!-- livebook:{"force_markdown":true} -->
 
 ```elixir
-TrainViz.Remote.follow(gpu, recording: path, as: "recorded on the GPU box")
+Tycho.Remote.follow(gpu, recording: path, as: "recorded on the GPU box")
 ```
 
 ## What crosses the network

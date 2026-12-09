@@ -1,7 +1,7 @@
-defmodule TrainViz.PCATest do
+defmodule Tycho.PCATest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.PCA
+  alias Tycho.PCA
 
   test "finds the variance of each component, like an exact decomposition" do
     {x, _} = Nx.Random.normal(Nx.Random.key(5), shape: {300, 6})
@@ -49,10 +49,10 @@ defmodule TrainViz.PCATest do
   end
 end
 
-defmodule TrainViz.EmbeddingsTest do
+defmodule Tycho.EmbeddingsTest do
   use ExUnit.Case, async: true
 
-  alias TrainViz.Embeddings
+  alias Tycho.Embeddings
 
   defp model do
     Axon.input("x", shape: {nil, 2})
@@ -100,7 +100,7 @@ defmodule TrainViz.EmbeddingsTest do
   end
 
   test "works with a topology" do
-    topology = TrainViz.Topology.new(2, [{3, "tanh"}, {2, "softmax"}])
+    topology = Tycho.Topology.new(2, [{3, "tanh"}, {2, "softmax"}])
 
     params = %{
       "dense_0" => %{
@@ -172,7 +172,7 @@ defmodule TrainViz.EmbeddingsTest do
   end
 end
 
-defmodule TrainViz.Kino.EmbeddingsTest do
+defmodule Tycho.Kino.EmbeddingsTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -191,7 +191,7 @@ defmodule TrainViz.Kino.EmbeddingsTest do
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:f32) |> Nx.new_axis(1)
 
     widget =
-      TrainViz.Kino.Embeddings.new(model, x, y,
+      Tycho.Kino.Embeddings.new(model, x, y,
         samples: 20,
         classes: ["left", "right"],
         id: :embeddings_test
@@ -203,7 +203,7 @@ defmodule TrainViz.Kino.EmbeddingsTest do
     assert data.n == 20
     assert data.classes == [%{id: 0, name: "left"}, %{id: 1, name: "right"}]
 
-    TrainViz.emit(%{}, %{type: :start, params: state.data})
+    Tycho.emit(%{}, %{type: :start, params: state.data})
 
     assert_broadcast_event(
       widget,
@@ -212,18 +212,18 @@ defmodule TrainViz.Kino.EmbeddingsTest do
       2000
     )
 
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
     assert_broadcast_event(widget, "frame", %{reset: false, layers: %{"input" => frame}}, 2000)
     assert length(frame.p2) == 40 and length(frame.p3) == 60
 
     push_event(widget, "history", %{"layer" => "input"})
     assert_receive {:event, "history", %{layer: "input", frames: [_, _]}, _}, 1000
 
-    TrainViz.stop(:embeddings_test)
+    Tycho.stop(:embeddings_test)
   end
 end
 
-defmodule TrainViz.Kino.EmbeddingsNeighborsTest do
+defmodule Tycho.Kino.EmbeddingsNeighborsTest do
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -238,12 +238,12 @@ defmodule TrainViz.Kino.EmbeddingsNeighborsTest do
     y = x[[.., 0]] |> Nx.greater(0.5) |> Nx.as_type(:s64)
 
     widget =
-      TrainViz.Kino.Embeddings.new(model, x, y, projections: [:umap, :tsne], id: :emb_neighbors)
+      Tycho.Kino.Embeddings.new(model, x, y, projections: [:umap, :tsne], id: :emb_neighbors)
 
     data = connect(widget)
     assert data.methods == [:pca, :tsne, :umap]
 
-    TrainViz.emit(%{}, %{type: :start, params: state.data})
+    Tycho.emit(%{}, %{type: :start, params: state.data})
     assert_broadcast_event(widget, "frame", %{method: "pca", reset: true}, 2000)
 
     for method <- ["tsne", "umap"] do
@@ -257,7 +257,7 @@ defmodule TrainViz.Kino.EmbeddingsNeighborsTest do
       assert length(p2) == 80 and is_number(linear)
     end
 
-    TrainViz.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: state.data})
 
     assert_broadcast_event(
       widget,
@@ -270,9 +270,9 @@ defmodule TrainViz.Kino.EmbeddingsNeighborsTest do
     assert_receive {:event, "history", %{method: "tsne", frames: [_, _]}, _}, 1000
 
     assert_raise ArgumentError, ~r/unknown projections/, fn ->
-      TrainViz.Kino.Embeddings.new(model, x, y, projections: [:mds])
+      Tycho.Kino.Embeddings.new(model, x, y, projections: [:mds])
     end
 
-    TrainViz.stop(:emb_neighbors)
+    Tycho.stop(:emb_neighbors)
   end
 end

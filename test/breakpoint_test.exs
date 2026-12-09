@@ -1,7 +1,7 @@
-defmodule TrainViz.BreakpointTest do
+defmodule Tycho.BreakpointTest do
   use ExUnit.Case, async: false
 
-  alias TrainViz.{Diagnosis, Fork, WhatIf}
+  alias Tycho.{Diagnosis, Fork, WhatIf}
 
   test "a finding breaks at the end of its epoch, and a what-if starts from there" do
     {x, _} = Nx.Random.uniform(Nx.Random.key(4), -1.0, 1.0, shape: {160, 2})
@@ -17,7 +17,7 @@ defmodule TrainViz.BreakpointTest do
         |> Axon.dense(3, activation: :softmax)
     }
 
-    TrainViz.Control.reset("bp")
+    Tycho.Control.reset("bp")
 
     # A learning rate so small that the loss stays flat: a plateau after a few epochs.
     build = fn v ->
@@ -27,7 +27,7 @@ defmodule TrainViz.BreakpointTest do
 
     me = self()
 
-    TrainViz.listen(:breakpoint_test, fn _m, meta ->
+    Tycho.listen(:breakpoint_test, fn _m, meta ->
       case meta do
         %{type: :epoch, run: "bp"} -> send(me, {:epoch, meta.epoch})
         %{type: :change, change: :break} -> send(me, {:break, meta})
@@ -47,7 +47,7 @@ defmodule TrainViz.BreakpointTest do
     training =
       Task.async(fn ->
         build.(%{})
-        |> TrainViz.Axon.attach(run: "bp")
+        |> Tycho.Axon.attach(run: "bp")
         |> Axon.Loop.run(c.data, Axon.ModelState.empty(), epochs: 12)
       end)
 
@@ -58,21 +58,21 @@ defmodule TrainViz.BreakpointTest do
     # The experiment ran from the end of epoch e while the training waited there.
     r = WhatIf.await(fork, 1, 60_000)
     assert r.status == :done and r.epoch == e and r.reached == e + 1
-    assert TrainViz.Control.status("bp") == :pause
+    assert Tycho.Control.status("bp") == :pause
     epochs = collect_epochs([])
     assert Enum.max(epochs) == e
     refute_received {:epoch, _}
 
     # Resumed: it trains to the end.
-    TrainViz.Control.request("bp", :resume)
+    Tycho.Control.request("bp", :resume)
     Task.await(training, 60_000)
     assert_receive {:epoch, 11}, 1_000
     assert hd(Fork.branches(fork)).status == :completed
 
     Fork.close(fork)
-    TrainViz.stop(:breakpoint_test)
-    TrainViz.stop(:breakpoint_act)
-    TrainViz.Control.reset("bp")
+    Tycho.stop(:breakpoint_test)
+    Tycho.stop(:breakpoint_act)
+    Tycho.Control.reset("bp")
   end
 
   test "the actions it takes and the ones it refuses" do
@@ -95,10 +95,10 @@ defmodule TrainViz.BreakpointTest do
     end
 
     # :break keeps a checkpoint, pauses, and says why; a fork that is gone is ignored.
-    TrainViz.Control.reset("bp2")
+    Tycho.Control.reset("bp2")
     me = self()
 
-    TrainViz.listen(:breakpoint_unit, fn _m, meta ->
+    Tycho.listen(:breakpoint_unit, fn _m, meta ->
       if meta[:type] == :change, do: send(me, {:change, meta})
     end)
 
@@ -111,20 +111,20 @@ defmodule TrainViz.BreakpointTest do
     }
 
     Diagnosis.step_acting(Diagnosis.new(), MapSet.new(), on, "bp2", %{}, finding)
-    assert TrainViz.Control.status("bp2") == :pause
-    assert TrainViz.Control.take_changes("bp2") == [{:checkpoint, "plateau"}]
+    assert Tycho.Control.status("bp2") == :pause
+    assert Tycho.Control.take_changes("bp2") == [{:checkpoint, "plateau"}]
     assert_receive {:change, %{change: :break, run: "bp2", epoch: 3, title: "Plateau"}}
 
-    TrainViz.stop(:breakpoint_unit)
-    TrainViz.Control.reset("bp2")
+    Tycho.stop(:breakpoint_unit)
+    Tycho.Control.reset("bp2")
   end
 
   test "Progress shows the breakpoint and offers to resume" do
-    s = TrainViz.Kino.Progress.fresh(nil)
-    s = TrainViz.Kino.Progress.apply_event(s, 0, %{}, %{type: :start, epochs: 9, run: "p"})
+    s = Tycho.Kino.Progress.fresh(nil)
+    s = Tycho.Kino.Progress.apply_event(s, 0, %{}, %{type: :start, epochs: 9, run: "p"})
 
     s =
-      TrainViz.Kino.Progress.apply_event(s, 1, %{}, %{
+      Tycho.Kino.Progress.apply_event(s, 1, %{}, %{
         type: :change,
         change: :break,
         title: "Plateau",
@@ -132,7 +132,7 @@ defmodule TrainViz.BreakpointTest do
         run: "p"
       })
 
-    v = TrainViz.Kino.Progress.view(s, 1)
+    v = Tycho.Kino.Progress.view(s, 1)
     assert v.control == "pause"
     assert [%{at: "end of epoch 4", text: "paused at a breakpoint: Plateau"}] = v.changes
   end

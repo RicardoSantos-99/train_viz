@@ -1,10 +1,10 @@
-defmodule TrainViz.AxonTest do
+defmodule Tycho.AxonTest do
   use ExUnit.Case, async: false
 
   setup do
     parent = self()
-    TrainViz.listen(:test_axon, fn m, meta -> send(parent, {:event, m, meta}) end)
-    on_exit(fn -> TrainViz.stop(:test_axon) end)
+    Tycho.listen(:test_axon, fn m, meta -> send(parent, {:event, m, meta}) end)
+    on_exit(fn -> Tycho.stop(:test_axon) end)
   end
 
   test "emits gradients and the run name at the end of each epoch" do
@@ -18,7 +18,7 @@ defmodule TrainViz.AxonTest do
 
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, :sgd, log: 0)
-    |> TrainViz.Axon.attach(
+    |> Tycho.Axon.attach(
       every: 1,
       run: :test,
       hyperparams: [lr: 0.01],
@@ -52,7 +52,7 @@ defmodule TrainViz.AxonTest do
     model
     |> Axon.Loop.trainer(:binary_cross_entropy, :adam, log: 0)
     |> Axon.Loop.metric(:accuracy)
-    |> TrainViz.Axon.attach(
+    |> Tycho.Axon.attach(
       every: 1,
       params: false,
       model: model,
@@ -71,30 +71,30 @@ defmodule TrainViz.AxonTest do
 
   test "custom validation metrics and missing options" do
     assert [{"acc", _}, {"precision", _}] =
-             TrainViz.Axon.metric_fns([{"acc", fn _, _ -> 1 end}, {:precision, []}], %{})
+             Tycho.Axon.metric_fns([{"acc", fn _, _ -> 1 end}, {:precision, []}], %{})
 
-    assert [{"accuracy", _}] = TrainViz.Axon.metric_fns(:auto, %{"loss" => 0, "accuracy" => 1})
+    assert [{"accuracy", _}] = Tycho.Axon.metric_fns(:auto, %{"loss" => 0, "accuracy" => 1})
 
     assert_raise ArgumentError, ~r/:model/, fn ->
-      TrainViz.Axon.attach(Axon.Loop.loop(fn _, s -> s end),
+      Tycho.Axon.attach(Axon.Loop.loop(fn _, s -> s end),
         validation: {Nx.iota({2, 1}), Nx.iota({2})}
       )
     end
 
     assert_raise ArgumentError, ~r/no :nope/, fn ->
-      TrainViz.Axon.metric_fns([:nope], %{})
+      Tycho.Axon.metric_fns([:nope], %{})
     end
   end
 
   test "a filtered listener ignores other runs" do
     parent = self()
-    TrainViz.listen(:test_filter, fn _, meta -> send(parent, {:filtered, meta.run}) end, run: :a)
+    Tycho.listen(:test_filter, fn _, meta -> send(parent, {:filtered, meta.run}) end, run: :a)
 
-    TrainViz.emit(%{}, %{type: :step, run: :b})
-    TrainViz.emit(%{}, %{type: :step, run: :a})
+    Tycho.emit(%{}, %{type: :step, run: :b})
+    Tycho.emit(%{}, %{type: :step, run: :a})
     assert_received {:filtered, :a}
     refute_received {:filtered, :b}
-    TrainViz.stop(:test_filter)
+    Tycho.stop(:test_filter)
   end
 
   test "reports the mean loss of each interval, not Axon's mean since the start" do
@@ -102,17 +102,17 @@ defmodule TrainViz.AxonTest do
     state = fn i, loss -> %{step_state: %{i: Nx.tensor(i), loss: Nx.tensor(loss)}} end
 
     # 5 batches averaging 0.6, then 5 more averaging 0.4: Axon says 0.5 at the end
-    assert %{"loss" => a} = TrainViz.Axon.interval_loss(%{"loss" => 0.6}, state.(5, 0.6), key)
+    assert %{"loss" => a} = Tycho.Axon.interval_loss(%{"loss" => 0.6}, state.(5, 0.6), key)
     assert_in_delta a, 0.6, 1.0e-6
-    assert %{"loss" => b} = TrainViz.Axon.interval_loss(%{"loss" => 0.5}, state.(10, 0.5), key)
+    assert %{"loss" => b} = Tycho.Axon.interval_loss(%{"loss" => 0.5}, state.(10, 0.5), key)
     assert_in_delta b, 0.4, 1.0e-6
 
     # without the trainer's step state, the metrics pass through
-    assert TrainViz.Axon.interval_loss(%{"x" => 1}, %{step_state: %{}}, key) == %{"x" => 1}
+    assert Tycho.Axon.interval_loss(%{"x" => 1}, %{step_state: %{}}, key) == %{"x" => 1}
 
     # A training that diverged: its NaN loss passes through, the training goes on.
     nan = %{"loss" => :nan}
-    assert TrainViz.Axon.interval_loss(nan, state.(15, :nan), key) == nan
-    assert %{"loss" => 0.3} = TrainViz.Axon.interval_loss(%{"loss" => 0.3}, state.(20, 0.3), key)
+    assert Tycho.Axon.interval_loss(nan, state.(15, :nan), key) == nan
+    assert %{"loss" => 0.3} = Tycho.Axon.interval_loss(%{"loss" => 0.3}, state.(20, 0.3), key)
   end
 end

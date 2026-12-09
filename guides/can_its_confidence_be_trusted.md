@@ -12,11 +12,11 @@ of the time. It does not show in the accuracy, and it grows while the accuracy h
 ## During training
 
 ```elixir
-TrainViz.Kino.Calibration.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
+Tycho.Kino.Calibration.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
 ```
 
 Rendered before the training, it predicts `x_val` at the end of every epoch (from the
-weights in the epoch events of `TrainViz.Axon.attach/2`), with a slider and ▶:
+weights in the epoch events of `Tycho.Axon.attach/2`), with a slider and ▶:
 
 * **the reliability diagram**: the predictions grouped by their confidence; each bar is
   the share right in its group, the dashed diagonal where it would equal the
@@ -37,9 +37,9 @@ the examples given a probability of 0.3 of being positive, are 30% positive?
 The same without a widget, for a script or a test:
 
 ```elixir
-tracker = TrainViz.Calibration.track(model, x_val, y_val)
+tracker = Tycho.Calibration.track(model, x_val, y_val)
 # ... train ...
-TrainViz.Calibration.result(tracker).findings
+Tycho.Calibration.result(tracker).findings
 ```
 
 ## What the numbers mean
@@ -76,11 +76,11 @@ the temperature chip). To use it:
 
 ```elixir
 probs_val = Axon.predict(model, state, x_val)
-fit = TrainViz.Calibration.temperature(probs_val, Nx.to_flat_list(y_val))
+fit = Tycho.Calibration.temperature(probs_val, Nx.to_flat_list(y_val))
 fit.t                                   # e.g. 1.8
 
-probs_test = Axon.predict(model, state, x_test) |> TrainViz.Calibration.scale(fit.t)
-TrainViz.Calibration.measure(probs_test, Nx.to_flat_list(y_test)).ece
+probs_test = Axon.predict(model, state, x_test) |> Tycho.Calibration.scale(fit.t)
+Tycho.Calibration.measure(probs_test, Nx.to_flat_list(y_test)).ece
 ```
 
 Fit `T` on one set and judge it on another: on the set it was fitted to, it always looks
@@ -90,7 +90,7 @@ logits); dividing the logits of the model's last layer by `T` is the same.
 When `T` does not fix it (the reliability bars far from the diagonal in a shape a
 single number cannot bend), the miscalibration differs between kinds of examples:
 look at it class by class, and at the examples it is most confidently wrong about
-(`TrainViz.Kino.Examples`, its "mislabeled" and "never learned" tabs).
+(`Tycho.Kino.Examples`, its "mislabeled" and "never learned" tabs).
 
 `notebooks/calibration.livemd` shows all of this on a small network that becomes
 overconfident.

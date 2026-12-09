@@ -6,11 +6,11 @@ are, for which examples, and whether the errors have a shape.
 
 ## Before training
 
-`TrainViz.Kino.Data` (and `TrainViz.Data.check/3`) sees a numeric target and adds a
+`Tycho.Kino.Data` (and `Tycho.Data.check/3`) sees a numeric target and adds a
 **Target** tab:
 
 ```elixir
-TrainViz.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: names)
+Tycho.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: names)
 ```
 
 * its distribution in train and test, side by side, with their statistics and the
@@ -32,11 +32,11 @@ A target with a few integer values (a rating from 1 to 5) looks like classes: pa
 ## During training
 
 ```elixir
-TrainViz.Kino.Regression.new(model, x_val, y_val, features: names, target: "price")
+Tycho.Kino.Regression.new(model, x_val, y_val, features: names, target: "price")
 ```
 
 Rendered before the training, it predicts `x_val` at the end of every epoch (from the
-weights in the epoch events of `TrainViz.Axon.attach/2`), with a slider and ▶:
+weights in the epoch events of `Tycho.Axon.attach/2`), with a slider and ▶:
 
 * **predicted × actual**, with the diagonal where they would be equal;
 * **residuals × prediction** and **residuals × a feature** (chosen from a list), with
@@ -52,7 +52,7 @@ weights in the epoch events of `TrainViz.Axon.attach/2`), with a slider and ▶:
   overfitting, example by example.
 
 Clicking an example shows its prediction over the epochs and its inputs, and picks it
-out in every chart; with `TrainViz.Selection`, in the other widgets on the same data
+out in every chart; with `Tycho.Selection`, in the other widgets on the same data
 too.
 
 ### A transformed target
@@ -61,7 +61,7 @@ A model trained on a standardized or log target predicts in those units. Give th
 widget the inverse, and everything is measured in the target's own units:
 
 ```elixir
-TrainViz.Kino.Regression.new(model, x_val, Nx.log(y_val), inverse: &Nx.exp/1)
+Tycho.Kino.Regression.new(model, x_val, Nx.log(y_val), inverse: &Nx.exp/1)
 ```
 
 With several outputs, `output:` picks the column.
@@ -69,16 +69,16 @@ With several outputs, `output:` picks the column.
 ## Without a notebook
 
 ```elixir
-tracker = TrainViz.Regression.track(model, x_val, y_val)
+tracker = Tycho.Regression.track(model, x_val, y_val)
 # ... train ...
-result = TrainViz.Regression.result(tracker)
+result = Tycho.Regression.result(tracker)
 List.last(result.metrics)   # %{r2, rmse, mae, bias, max_error, n, mse, epoch}
 result.worst                # rows of x_val, largest error first
 result.growing              # rows whose error grew
-TrainViz.Regression.stop(tracker)
+Tycho.Regression.stop(tracker)
 ```
 
-`TrainViz.Regression.metrics/2` computes the metrics of any two lists.
+`Tycho.Regression.metrics/2` computes the metrics of any two lists.
 
 `notebooks/regression.livemd` (*EXLA*) goes through all of it on California housing
 prices: a capped target, a leak made on purpose, the errors' geography, and a second

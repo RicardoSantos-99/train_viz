@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -62,13 +62,13 @@ start = init.(Nx.template({1, 784}, :f32), Axon.ModelState.empty())
 Both runs side by side, train and test:
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss", "accuracy"])
+Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
 ```
 
 How sharp each minimum is, measured when the run ends:
 
 ```elixir
-TrainViz.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
+Tycho.Kino.Sharpness.new(model, {x, y}, loss: :categorical_cross_entropy)
 ```
 
 ## Training
@@ -83,7 +83,7 @@ train = fn name, batch, epochs ->
     log: 0
   )
   |> Axon.Loop.metric(:accuracy)
-  |> TrainViz.Axon.attach(
+  |> Tycho.Axon.attach(
     run: name,
     hyperparams: [batch: batch],
     model: model,
@@ -138,5 +138,5 @@ between two runs of the same network fair.
   the batch size.
 * A larger learning rate for the large batch (`learning_rate: 1.0e-2`): in our runs it
   ended about as sharp, with a test accuracy as good or slightly better.
-* `TrainViz.Kino.Sharpness.measure(widget, "name", params)` measures weights you
+* `Tycho.Kino.Sharpness.measure(widget, "name", params)` measures weights you
   trained elsewhere.

@@ -6,7 +6,7 @@ which parts of it the network used.
 ## Which inputs pushed it
 
 ```elixir
-TrainViz.Kino.Attribution.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to_string/1))
+Tycho.Kino.Attribution.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to_string/1))
 ```
 
 Pick one of a few examples (`examples:`, 12 by default) and a method. Images get a map
@@ -27,9 +27,9 @@ The three methods, all computed with `Nx.Defn.grad` on the model's score for the
 * **Gradient**: the classic saliency map, how much the score would move if one input
   changed a little. Noisy, but it covers every input, including the black background.
 
-`TrainViz.Attribution.explainer/2` is the computation, without Kino: it works with
+`Tycho.Attribution.explainer/2` is the computation, without Kino: it works with
 Axon models (dense, convolutional, anything `Nx.Defn.grad` goes through) and
-`TrainViz.Topology`.
+`Tycho.Topology`.
 
 ## Where a transformer looked
 
@@ -37,11 +37,11 @@ Axon models (dense, convolutional, anything `Nx.Defn.grad` goes through) and
 # Weights you already have, e.g. from Bumblebee
 inputs = Bumblebee.apply_tokenizer(tokenizer, ["the cat sat on the mat", "hello"])
 outputs = Axon.predict(model, params, inputs, global_layer_options: [output_attentions: true])
-TrainViz.Kino.Attention.new(outputs, tokens: TrainViz.Attention.tokens(tokenizer, inputs))
+Tycho.Kino.Attention.new(outputs, tokens: Tycho.Attention.tokens(tokenizer, inputs))
 
 # Live, while training: a model whose output is its attention weights
 attention_model = Axon.container({attention_1, attention_2})
-TrainViz.Kino.Attention.new(attention_model, x_sample, tokens: token_lists)
+Tycho.Kino.Attention.new(attention_model, x_sample, tokens: token_lists)
 ```
 
 A grid with one small map per head, one row per layer, plus the mean of each layer's
@@ -54,9 +54,9 @@ it attends to. Each map can be colored against its own maximum or on the absolut
 For the live form, build the model whose output is the attention weights from the same
 layers as the model you train (`Axon.container/1` of the attention layers), so it uses
 the same parameters; a Bumblebee model can be given as it is (`model_info.model`, with
-its inputs map). `TrainViz.Attention.normalize/2` accepts the usual layouts (one
+its inputs map). `Tycho.Attention.normalize/2` accepts the usual layouts (one
 tensor per layer, with or without a batch axis; Bumblebee's outputs), and
-`TrainViz.Attention.rollout/1` is the rollout, usable without Kino.
+`Tycho.Attention.rollout/1` is the rollout, usable without Kino.
 
 Attention weights say where a head read from, not why, nor what it did with it: the
 values and the layers after it decide that. They are one of the few places a

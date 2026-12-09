@@ -1,6 +1,6 @@
-defmodule TrainViz.AttributionTest do
+defmodule Tycho.AttributionTest do
   use ExUnit.Case, async: true
-  alias TrainViz.Attribution
+  alias Tycho.Attribution
 
   defp model do
     Axon.input("x", shape: {nil, 4})
@@ -49,7 +49,7 @@ defmodule TrainViz.AttributionTest do
     assert r.method == :integrated
     assert_in_delta r.check, r.score - r.baseline_score, 1.0e-3
 
-    topo = TrainViz.Topology.new(4, [{8, :tanh}, {3, :softmax}])
+    topo = Tycho.Topology.new(4, [{8, :tanh}, {3, :softmax}])
 
     t =
       Attribution.explainer(topo).(Map.take(s.data, ["dense_0", "dense_1"]), x,
@@ -93,7 +93,7 @@ defmodule TrainViz.AttributionTest do
   end
 end
 
-defmodule TrainViz.Kino.AttributionTest do
+defmodule Tycho.Kino.AttributionTest do
   use ExUnit.Case, async: false
   import Kino.Test
 
@@ -111,12 +111,12 @@ defmodule TrainViz.Kino.AttributionTest do
     y = Nx.iota({20}) |> Nx.remainder(3)
 
     widget =
-      TrainViz.Kino.Attribution.new(m, x, y: y, classes: ~w(a b c), examples: 5, id: :attr_test)
+      Tycho.Kino.Attribution.new(m, x, y: y, classes: ~w(a b c), examples: 5, id: :attr_test)
 
     data = connect(widget)
     assert length(data.indices) == 5 and data.images.w == 4 and data.epochs == []
 
-    TrainViz.emit(%{}, %{type: :start, params: s.data})
+    Tycho.emit(%{}, %{type: :start, params: s.data})
 
     assert_broadcast_event(
       widget,
@@ -148,20 +148,20 @@ defmodule TrainViz.Kino.AttributionTest do
 
     assert_receive {:event, "explained", %{method: "gradient", check: nil}, _}, 5000
 
-    TrainViz.stop(:attr_test)
+    Tycho.stop(:attr_test)
   end
 
   test "tabular inputs with feature names" do
     m = Axon.input("x", shape: {nil, 3}) |> Axon.dense(1, activation: :sigmoid)
     x = Nx.tensor([[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]])
-    widget = TrainViz.Kino.Attribution.new(m, x, features: ~w(a b c), id: :attr_tab)
+    widget = Tycho.Kino.Attribution.new(m, x, features: ~w(a b c), id: :attr_tab)
     data = connect(widget)
     assert data.values == [[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]] and data.images == nil
 
     assert_raise ArgumentError, ~r/needs 3 names/, fn ->
-      TrainViz.Kino.Attribution.new(m, x, features: ~w(a b), id: :attr_bad)
+      Tycho.Kino.Attribution.new(m, x, features: ~w(a b), id: :attr_bad)
     end
 
-    TrainViz.stop(:attr_tab)
+    Tycho.stop(:attr_tab)
   end
 end

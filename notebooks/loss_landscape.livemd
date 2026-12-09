@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -57,11 +57,11 @@ in the background (a few seconds: 961 points, each a forward pass over 256 sampl
 * The slider and ▶ replay the training epoch by epoch.
 
 ```elixir
-TrainViz.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
+Tycho.Kino.Landscape.new(model, {x, y}, loss: :binary_cross_entropy)
 ```
 
 ```elixir
-TrainViz.Kino.Compare.new(metrics: ["loss"])
+Tycho.Kino.Compare.new(metrics: ["loss"])
 ```
 
 ## Three optimizers, one starting point
@@ -76,7 +76,7 @@ optimizers = [
 for {name, optimizer} <- optimizers do
   model
   |> Axon.Loop.trainer(:binary_cross_entropy, optimizer, log: 0)
-  |> TrainViz.Axon.attach(run: name)
+  |> Tycho.Axon.attach(run: name)
   |> Axon.Loop.run(data, start, epochs: 25)
 
   :ok
@@ -113,7 +113,7 @@ on this plane: it is a picture of the neighborhood, not of the walk.
 
 ## Outside Livebook
 
-The computation is `TrainViz.Landscape.compute/2`. It takes the weights of each epoch,
-from your own loop or from a recording (`TrainViz.Recorder.read/1`), and returns the grid
-and the paths as plain data. The widget also works with `TrainViz.replay/2`: a run
+The computation is `Tycho.Landscape.compute/2`. It takes the weights of each epoch,
+from your own loop or from a recording (`Tycho.Recorder.read/1`), and returns the grid
+and the paths as plain data. The widget also works with `Tycho.replay/2`: a run
 recorded yesterday can be drawn on the landscape today.

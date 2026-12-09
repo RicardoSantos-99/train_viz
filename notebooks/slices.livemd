@@ -2,7 +2,7 @@
 
 ```elixir
 Mix.install([
-  {:train_viz, path: Path.join(__DIR__, "..")},
+  {:tycho, path: Path.join(__DIR__, "..")},
   {:axon, "~> 0.8.0"},
   {:exla, ">= 0.0.0"},
   # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
@@ -105,11 +105,11 @@ health checks, the timing) and gathers what the other analyses report. The run i
 recorded to a file, to read the diagnosis again at the end.
 
 ```elixir
-path = Path.join(System.tmp_dir!(), "income.tvr")
+path = Path.join(System.tmp_dir!(), "income.tycho")
 File.rm(path)
-TrainViz.record(path, run: "income")
+Tycho.record(path, run: "income")
 
-TrainViz.Kino.Diagnosis.new(run: "income")
+Tycho.Kino.Diagnosis.new(run: "income")
 ```
 
 ## Before training
@@ -118,8 +118,8 @@ The check of the data, reported to the diagnosis of the run we are about to trai
 (`run: "income"`): what it finds is listed with the rest.
 
 ```elixir
-check = TrainViz.Data.check(x_train, y_train, test: {x_test, y_test}, features: features)
-TrainViz.Diagnosis.report(:data, check.findings, run: "income")
+check = Tycho.Data.check(x_train, y_train, test: {x_test, y_test}, features: features)
+Tycho.Diagnosis.report(:data, check.findings, run: "income")
 Enum.map(check.findings, &"#{&1.level}: #{&1.title}")
 ```
 
@@ -154,7 +154,7 @@ model =
 ```
 
 ```elixir
-TrainViz.Kino.Progress.new(run: "income")
+Tycho.Kino.Progress.new(run: "income")
 ```
 
 The slices: the error on 4000 people of the test set, by the true class, by sex, race,
@@ -167,7 +167,7 @@ by =
       {name, Enum.map(test, & &1[key])}
     end
 
-TrainViz.Kino.Slices.new(model, x_test, y_test,
+Tycho.Kino.Slices.new(model, x_test, y_test,
   by: by,
   features: features,
   classes: classes,
@@ -178,7 +178,7 @@ TrainViz.Kino.Slices.new(model, x_test, y_test,
 And the calibration, whose findings go to the diagnosis too:
 
 ```elixir
-TrainViz.Kino.Calibration.new(model, x_test, y_test, classes: classes, run: "income")
+Tycho.Kino.Calibration.new(model, x_test, y_test, classes: classes, run: "income")
 ```
 
 ## Training
@@ -192,7 +192,7 @@ state =
     seed: 0,
     log: 0
   )
-  |> TrainViz.Axon.attach(run: "income")
+  |> Tycho.Axon.attach(run: "income")
   |> Axon.Loop.run(
     Stream.zip(Nx.to_batched(x_train, 128), Nx.to_batched(targets, 128)),
     Axon.ModelState.empty(),
@@ -241,7 +241,7 @@ The run was recorded with what was reported during it, so the diagnosis can be r
 again from the file, without the widgets:
 
 ```elixir
-diagnosis = TrainViz.diagnose(path)
+diagnosis = Tycho.diagnose(path)
 IO.puts(diagnosis.headline)
 for f <- diagnosis.findings, do: IO.puts("#{f.level} · #{f.source} · #{f.title}")
 :ok
@@ -257,7 +257,7 @@ probs = Axon.predict(model, state, x_test)
 crossed = for r <- test, do: "#{r.sex}, #{Enum.at(classes, r.rich)}"
 
 result =
-  TrainViz.Slices.find(probs, y_test, x_test,
+  Tycho.Slices.find(probs, y_test, x_test,
     by: [{"sex and income", crossed}],
     features: features,
     discover: false
