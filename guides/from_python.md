@@ -63,15 +63,21 @@ Python run:
 * **The learning rate** (the slider, ÷2 and ×2, `TrainViz.Control.change/2`): the
   optimizer given to `start` (anything with `param_groups`, as every `torch.optim`
   optimizer) takes the new rate in its first group; the other groups keep their
-  proportion to it (a lower rate for a pretrained backbone stays lower). A scheduler given to `start`
-  (`scheduler=`) has its base rates scaled too, so the schedule goes on from the new
-  rate instead of overwriting it at its next step.
+  proportion to it (a lower rate for a pretrained backbone stays lower). A scheduler
+  given to `start` (`scheduler=`) has its base rates scaled too, so the schedule goes
+  on from the new rate instead of overwriting it at its next step.
 * **Checkpoint**: the bridge keeps none itself; give `on_checkpoint=` to the `Run` (a
   function of the reason) to save one your way.
+* **Breakpoints**: at the end of each epoch, `run.epoch` waits until TrainViz has
+  decided on it, as an Axon training does: a finding that `TrainViz.Diagnosis.act/2`
+  (or `TrainViz.Kino.Diagnosis` with `on:`) answers with `:break` pauses the training
+  *at the end of that epoch*, before the next one starts. Without a decision to make,
+  the wait is the time Elixir takes to read the event: a few milliseconds.
 
 `TrainViz.Python` writes these into the Python run while it trains (Python takes them
-at its next step). In a training that holds Python's lock for long (one huge step), they
-wait for it.
+at its next step, or at the end of the epoch). In a training that holds Python's lock
+for long (one huge step), they wait for it. Through a recording (`path=` alone, below),
+nothing waits for a decision: the requests arrive at the next steps.
 
 ## Lightning and the Hugging Face Trainer
 
@@ -207,6 +213,49 @@ verdict of each goes to the diagnosis as a finding while a widget or
 `TrainViz.WhatIf.follow/1` follows them. `run.what_if` returns the pairs, the mean
 difference and the placebo's spread; the interval and the verdict are TrainViz's.
 
+### Asked from here
+
+Given the epoch function and the state at its start, the training is asked from
+TrainViz too, while it trains:
+
+```python
+run.start(epochs=30, steps_per_epoch=len(loader), optimizer=optimizer,
+          train=epoch, state={"model": model, "optimizer": optimizer})
+for e in range(30):
+    if not run.epoch(**epoch(run)):
+        break
+run.done()
+```
+
+```elixir
+TrainViz.Kino.WhatIf.new(run: "resnet",
+  changes: [[learning_rate: 3.0e-4], [weight_decay: 0.05], [dropout: 0.3]])
+```
+
+**What if?** in the widget (or `TrainViz.WhatIf.ask/3` on a process of
+`TrainViz.WhatIf.follow/1`) sends the experiment to the training: at the end of its
+current epoch, `run.epoch` trains the branches before it returns, then the training
+goes on as before. **Continue with it** has the training itself go on with the change,
+from the end of its current epoch: the optimizer takes its settings, and `run.change`
+the rest, which the epoch function reads (the same function the branches train with:
+`model.dropout.p = run.change.get("dropout", 0.1)`).
+
+A breakpoint asks too: the training stops at the first epoch it overfits, and tests
+more weight decay against chance from there while it waits.
+
+```elixir
+follower = TrainViz.WhatIf.follow(run: "resnet")
+
+TrainViz.Diagnosis.act(
+  %{"overfitting" => [:break, {:what_if, follower, [weight_decay: 0.05]}]},
+  run: "resnet"
+)
+```
+
+Paused, a training still answers: the experiments asked while it waits at the end of
+an epoch train there. Through a recording (`path=` alone), the requests arrive at the
+next steps, so they run at the end of the next epoch.
+
 ## What does not cross
 
 The weights stay in Python: the widgets that predict or look inside a model
@@ -218,4 +267,5 @@ the experiments of `run.what_if` as their branches' metrics (see above).
 `notebooks/python.livemd` trains a PyTorch network on California housing, twice, drawn
 by the progress widget and the comparison, recorded, and stopped from the widget; then
 asks whether a lower learning rate from epoch 6 helps, with three pairs of branches
-(unclear) and eight (it helped, by less than chance alone spreads them).
+(unclear) and eight (it helped, by less than chance alone spreads them), and offers
+the same question in the widget, asked of the training while it trains.

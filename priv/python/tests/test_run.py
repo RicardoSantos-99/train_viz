@@ -246,6 +246,117 @@ class RunTest(unittest.TestCase):
         dones = [m for (_, _, m) in events(self.path)[1:] if m["type"] == "done"]
         self.assertEqual([d["status"] for d in dones], ["failed", "completed"])
 
+    def test_asked_from_trainviz(self):
+        # As TrainViz.WhatIf.ask/3 sends them through the control file.
+        def ask(kind, ref, change, **more):
+            request = {A("ref"): ref, A("change"): {A(k): v for k, v in change.items()},
+                       A("at"): None}
+            request.update({A(k): v for k, v in more.items()})
+            control(self.path, "base", (A("change"), ref.encode(), (A(kind), request)))
+
+        model, opt = Line(), Sgd(0.01)
+        seen = []
+
+        def epoch(r):
+            seen.append((r.name, dict(r.change)))
+            fit_epoch(model, opt, r)
+            return {"validation_loss": model.loss(VALIDATION)}
+
+        run = Run("base", path=self.path, git=False)
+        with self.assertRaisesRegex(ValueError, "go together"):
+            run.start(train=epoch)
+        with self.assertRaisesRegex(TypeError, "dict"):
+            run.start(train=epoch, state=State(model=model))
+        with self.assertRaisesRegex(TypeError, "state_dict"):
+            run.start(train=epoch, state={"model": object()})
+        run.start(epochs=6, steps_per_epoch=10, optimizer=opt, train=epoch,
+                  state={"model": model, "optimizer": opt})
+        ask("what_if", "r1", {"learning_rate": 0.05}, id=1, seeds=[1, 2], epochs=1)
+        ask("what_if", "r2", {"learning_rate": 0.05}, id=2, seeds=2, epochs=1, at=2)
+
+        def resume_later():
+            # Asked while the training waits at the end of epoch 4: it runs there.
+            time.sleep(0.2)
+            ask("what_if", "r6", {"learning_rate": 0.001}, id=5, seeds=2, epochs=1)
+            time.sleep(0.8)
+            control(self.path, "base", A("resume"))
+
+        for e in range(6):
+            if e == 1:
+                # Too late for epoch 0; and the training goes on with a change.
+                ask("what_if", "r3", {"learning_rate": 0.05}, id=3, at=0)
+                ask("adopt", "r4", {"learning_rate": 0.02, "noise": 0.5}, experiment=1)
+                run._poll(force=True)
+            if e == 3:
+                # Number 1 is taken: the next one free.
+                ask("what_if", "r5", {"learning_rate": 0.05}, id=1, seeds=2, epochs=1)
+                run._poll(force=True)
+            if e == 4:
+                control(self.path, "base", A("pause"))
+                run._poll(force=True)
+                threading.Thread(target=resume_later).start()
+            m = epoch(run)
+            run.epoch(**m)
+        run.done()
+        self.assertEqual(opt.param_groups[0]["lr"], 0.02)
+        self.assertEqual(run.change, {"learning_rate": 0.02, "noise": 0.5})
+
+        evs = [m for (_, _, m) in events(self.path)[1:]]
+        self.assertTrue(evs[0]["branchable"])
+        starts = {}
+        for m in evs:
+            if m["type"] == "start" and "forked_from" in m:
+                w = m["forked_from"]["what_if"]
+                starts.setdefault(w["experiment"], (w.get("asked"), m["forked_from"]["epoch"]))
+        self.assertEqual(starts, {1: ("r1", 0), 2: ("r2", 2), 4: ("r5", 3), 5: ("r6", 4)})
+        changes = [(m["change"], m.get("asked"), m.get("value"), m.get("error"))
+                   for m in evs if m["type"] == "change" and m["change"] != "fork"]
+        self.assertEqual(changes, [
+            ("what_if", "r3", None, "epoch 0 had ended when it was asked"),
+            ("adopt", "r4", "learning_rate=0.02, noise=0.5", None),
+            ("learning_rate", None, 0.02, None),
+        ])
+        # The branches of experiment 2 train with what the training adopted.
+        two = sorted({(n, tuple(sorted(c.items()))) for n, c in seen if "what if 2:" in n})
+        self.assertEqual([dict(c) for _, c in two], [
+            {"learning_rate": 0.05, "noise": 0.5}, {"learning_rate": 0.05, "noise": 0.5},
+            {"learning_rate": 0.02, "noise": 0.5}, {"learning_rate": 0.02, "noise": 0.5},
+        ])
+        # The experiment asked during the pause ran before epoch 5 of the training.
+        names = [m["run"] for m in evs if m["type"] == "epoch"]
+        self.assertLess(max(i for i, n in enumerate(names) if "what if 5:" in n),
+                        names.index("base", len(names) - 2))
+
+    def test_asked_of_a_training_that_cannot_branch(self):
+        run = Run("plain", path=self.path, git=False)
+        run.start()
+        self.assertNotIn("branchable", events(self.path)[1][2])
+        run._apply((A("what_if"), {A("ref"): "r", A("change"): {A("lr"): 0.1}}))
+        run._apply((A("what_if"), "not a request"))
+        run.epoch(loss=1.0)
+        run.done()
+        errors = [m.get("error") for (_, _, m) in events(self.path)[1:] if m["type"] == "change"]
+        self.assertEqual(errors, ["this training cannot be asked: give train= and state= "
+                                  "to start()"])
+
+    def test_the_end_of_an_epoch_waits_for_trainviz(self):
+        sink = object.__new__(run_module._Pythonx)
+        sink.box = run_module._Box("r")
+        began = time.monotonic()
+        sink.await_decision(3)  # TrainViz never answered: no wait
+        self.assertLess(time.monotonic() - began, 0.05)
+        sink.box.push("run", [], -1)
+        threading.Timer(0.15, lambda: sink.box.push("pause", [("learning_rate", 0.1)], 0)).start()
+        sink.await_decision(0)
+        self.assertGreater(time.monotonic() - began, 0.1)
+        self.assertEqual((sink.box.status, sink.box.changes), ("pause", [("learning_rate", 0.1)]))
+        wait, run_module._DECISION_WAIT = run_module._DECISION_WAIT, 0.1
+        try:
+            sink.await_decision(1)  # no answer: it stops waiting, for good
+        finally:
+            run_module._DECISION_WAIT = wait
+        self.assertIsNone(sink.box.decided)
+
     def test_events_as_attach_emits_them(self):
         opt = Optimizer(0.01)
         run = Run("py", path=self.path, every=2, hyperparams={"lr": 0.01, "obj": object()},

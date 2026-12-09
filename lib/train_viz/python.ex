@@ -64,7 +64,7 @@ defmodule TrainViz.Python do
             hyperparams status completed halted failed value previous reason error
             checkpoint nan infinity neg_infinity examples index label p margin predicted
             confidence forked_from what_if experiment role seed seeds variant treatment
-            placebo fork variants)a
+            placebo fork variants branchable asked adopt)a
 
   @doc false
   def atoms, do: @atoms
@@ -163,11 +163,14 @@ defmodule TrainViz.Python do
     case decode(object) do
       {_t, measurements, %{type: type, run: run} = meta} when is_map(measurements) ->
         if type == :start, do: TrainViz.Control.reset(run)
+        # The handlers have decided on it (TrainViz.Diagnosis, at the end of an epoch).
         TrainViz.emit(measurements, meta)
 
-        if type == :done,
-          do: %{state | boxes: Map.delete(state.boxes, to_string(run))},
-          else: state
+        cond do
+          type == :done -> %{state | boxes: Map.delete(state.boxes, to_string(run))}
+          type in [:start, :epoch] -> decided(state, to_string(run), type, meta)
+          true -> state
+        end
 
       _ ->
         state
@@ -182,12 +185,34 @@ defmodule TrainViz.Python do
     _ -> nil
   end
 
-  defp push(run, %{box: box, sent: sent} = b) do
+  # The end of an epoch waits until it is decided (train_viz's Run.epoch): the
+  # requests made meanwhile (a breakpoint's pause, an experiment) go with the answer.
+  defp decided(state, run, type, meta) do
+    case state.boxes[run] do
+      nil ->
+        state
+
+      b ->
+        epoch = if is_integer(meta[:epoch]), do: meta.epoch, else: 0
+        decided = if type == :start, do: epoch - 1, else: epoch
+
+        case push(run, b, decided) do
+          nil -> %{state | boxes: Map.delete(state.boxes, run)}
+          b -> put_in(state.boxes[run], b)
+        end
+    end
+  end
+
+  defp push(run, %{box: box, sent: sent} = b, decided \\ nil) do
     status = TrainViz.Control.status(run)
     changes = TrainViz.Control.take_changes(run)
 
-    if status != sent or changes != [] do
-      eval(box, "box.push(status, changes)", %{"status" => status, "changes" => changes})
+    if status != sent or changes != [] or decided != nil do
+      eval(box, "box.push(status, changes, decided)", %{
+        "status" => status,
+        "changes" => changes,
+        "decided" => decided
+      })
     end
 
     %{b | sent: status}

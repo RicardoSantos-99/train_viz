@@ -5,6 +5,12 @@ defmodule TrainViz.WhatIf.Follower do
   # its :start event (`forked_from.what_if`). The process answers :branches,
   # :experiments and {:await, names} as a TrainViz.Fork does, so that TrainViz.WhatIf
   # and TrainViz.Kino.WhatIf read either; it has no weights.
+  #
+  # A training that branches itself (`branchable` in its :start: train= and state= in
+  # Python) is also asked from here: the request goes to it as a change of
+  # TrainViz.Control, with a ref that its branches carry back (`what_if.asked`). Until
+  # they start, the experiment waits under that ref, with the number it asked for; the
+  # training gives another if a what_if of its own took that one meanwhile.
 
   use GenServer
 
@@ -56,6 +62,53 @@ defmodule TrainViz.WhatIf.Follower do
   def handle_call(:experiments, _from, state), do: {:reply, experiments(state.core), state}
   def handle_call({:model_states, _names}, _from, state), do: {:reply, :none, state}
 
+  def handle_call({:ask, change, opts}, _from, state) do
+    ref = Base.url_encode64(:crypto.strong_rand_bytes(9))
+
+    case ask(state.core, change, opts, ref) do
+      {:ok, e, core} ->
+        request = %{
+          ref: ref,
+          id: e.id,
+          change: change,
+          at: e.at,
+          seeds: e.seeds,
+          epochs: e.epochs
+        }
+
+        TrainViz.Control.change(state.core.base, {:what_if, request})
+        {:reply, {:ok, e}, %{state | core: core}}
+
+      {:error, _} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call({:adopt, id}, _from, state) do
+    core = state.core
+
+    case core.experiments[id] do
+      nil ->
+        {:reply, {:error, "no experiment #{inspect(id)} has started"}, state}
+
+      _ when core.status != :running ->
+        {:reply, {:error, "#{core.base} is not training"}, state}
+
+      _ when not core.branchable ->
+        {:reply, {:error, "#{core.base} takes no change from here (train= and state=)"}, state}
+
+      e ->
+        ref = Base.url_encode64(:crypto.strong_rand_bytes(9))
+        request = %{ref: ref, change: e.change, experiment: id, at: nil}
+        TrainViz.Control.change(core.base, {:adopt, request})
+        {:reply, :ok, state}
+    end
+  end
+
+  def handle_call({:await_experiment, key}, from, state) do
+    {:noreply, reply_waiting(%{state | waiting: [{from, {:experiment, key}} | state.waiting]})}
+  end
+
   def handle_call({:await, names}, from, state) do
     {:noreply, reply_waiting(%{state | waiting: [{from, names} | state.waiting]})}
   end
@@ -73,6 +126,16 @@ defmodule TrainViz.WhatIf.Follower do
 
   defp busy?(core, :all), do: busy?(core, Map.keys(core.branches))
 
+  # An experiment asked of the training waits for it to start, and then for its branches.
+  defp busy?(core, {:experiment, key}) do
+    case find(core, key) do
+      nil -> false
+      %{error: error} when is_binary(error) -> false
+      %{epoch: nil} -> core.status == :running
+      e -> busy?(core, e.treatment ++ e.placebo)
+    end
+  end
+
   defp busy?(core, names) do
     Enum.any?(names, fn n ->
       match?(%{status: s} when s in [:running, :starting], core.branches[n])
@@ -83,7 +146,7 @@ defmodule TrainViz.WhatIf.Follower do
   # TrainViz.Fork does for its own: the same key, so a finding is not doubled).
   defp report(state) do
     done =
-      for e <- experiments(state.core),
+      for e <- Map.values(state.core.experiments),
           not MapSet.member?(state.reported, e.id),
           not busy?(state.core, e.treatment ++ e.placebo),
           do: e
@@ -122,9 +185,123 @@ defmodule TrainViz.WhatIf.Follower do
       history: [],
       branches: %{},
       order: [],
-      experiments: %{}
+      experiments: %{},
+      # Can it be asked from here (train= and state= in Python)?
+      branchable: false,
+      # The experiments asked of it that have not started, by ref.
+      asked: %{},
+      # The experiments it went on with (Continue with it).
+      adopted: MapSet.new()
     }
   end
+
+  @doc false
+  # An experiment asked of the training: {:ok, experiment, core} or {:error, why}.
+  def ask(core, change, opts, ref) do
+    cond do
+      core.status == :waiting ->
+        {:error,
+         "#{core.base} is not training (or started before it was followed: a follower " <>
+           "sees the trainings that start after it)"}
+
+      core.status != :running ->
+        {:error, "#{core.base} is not training"}
+
+      not core.branchable ->
+        {:error,
+         "#{core.base} cannot be asked from here: in Python, give train= and state= to " <>
+           "run.start() (or call run.what_if in the training)"}
+
+      opts[:from] not in [nil, core.base] ->
+        {:error, "the experiments of #{core.base} start from it, not from #{opts[:from]}"}
+
+      true ->
+        ids = Map.keys(core.experiments) ++ Enum.map(Map.values(core.asked), & &1.id)
+
+        e = %{
+          id: Enum.max(ids, fn -> 0 end) + 1,
+          from: core.base,
+          change: change,
+          label: label(change),
+          at: opts[:at],
+          epoch: nil,
+          epochs: opts[:epochs],
+          seeds: opts[:seeds],
+          hyperparams: core.hyper,
+          treatment: [],
+          placebo: [],
+          asked: ref
+        }
+
+        {:ok, e, %{core | asked: Map.put(core.asked, ref, e)}}
+    end
+  end
+
+  @doc false
+  # As the training in Python names the change (its own label replaces this one when
+  # the branches start): `learning_rate=0.0003, weight_decay=1e-05`.
+  def label(change) do
+    change
+    |> Enum.sort_by(fn {k, _} -> to_string(k) end)
+    |> Enum.map_join(", ", fn {k, v} -> "#{k}=#{python(v)}" end)
+  end
+
+  defp python(true), do: "True"
+  defp python(false), do: "False"
+  defp python(nil), do: "None"
+  defp python(v) when is_float(v), do: python_float(v)
+  defp python(v) when is_binary(v), do: v
+  defp python(v), do: to_string(v)
+
+  # Python's repr of a float: the shortest digits, fixed from 1e-4 to 1e16, otherwise
+  # 1.5e-05 and 1e+16.
+  defp python_float(v) when v == 0, do: if(1 / v < 0, do: "-0.0", else: "0.0")
+
+  defp python_float(v) do
+    {mantissa, e} =
+      case String.split(Float.to_string(abs(v)), "e") do
+        [m] -> {m, 0}
+        [m, e] -> {m, String.to_integer(e)}
+      end
+
+    [int, frac] = String.split(mantissa, ".")
+    all = int <> frac
+    lead = byte_size(all) - byte_size(String.trim_leading(all, "0"))
+    digits = all |> String.trim_leading("0") |> String.trim_trailing("0")
+    # The decimal point comes after `point` digits of `digits`.
+    point = byte_size(int) + e - lead
+    x = point - 1
+    n = byte_size(digits)
+
+    body =
+      cond do
+        x < -4 or x >= 16 ->
+          {first, rest} = String.split_at(digits, 1)
+          sign = if x < 0, do: "-", else: "+"
+          exp = x |> abs() |> Integer.to_string() |> String.pad_leading(2, "0")
+          first <> if(rest == "", do: "", else: "." <> rest) <> "e" <> sign <> exp
+
+        point <= 0 ->
+          "0." <> String.duplicate("0", -point) <> digits
+
+        point >= n ->
+          digits <> String.duplicate("0", point - n) <> ".0"
+
+        true ->
+          {a, b} = String.split_at(digits, point)
+          a <> "." <> b
+      end
+
+    if v < 0, do: "-" <> body, else: body
+  end
+
+  @doc false
+  # An experiment by its number, or by the ref it was asked with (%{asked: ref}).
+  def find(core, %{asked: ref}) when is_binary(ref) do
+    core.asked[ref] || Enum.find(Map.values(core.experiments), &(Map.get(&1, :asked) == ref))
+  end
+
+  def find(core, id), do: core.experiments[id]
 
   # The base and the branches of it that an experiment started.
   def add(%{base: base} = core, m, %{type: type, run: run} = meta) do
@@ -149,8 +326,35 @@ defmodule TrainViz.WhatIf.Follower do
   # A new start of the base is another training: what was followed is forgotten.
   defp base_event(core, :start, _m, meta) do
     hyper = with_rate(Map.get(meta, :hyperparams) || %{}, meta)
-    %{new(core.base) | hyper: hyper, status: :running}
+
+    %{
+      new(core.base)
+      | hyper: hyper,
+        status: :running,
+        branchable: Map.get(meta, :branchable) == true
+    }
   end
+
+  # A new learning rate: the next experiments start from it.
+  defp base_event(core, :change, _m, %{change: :learning_rate, value: lr})
+       when is_number(lr),
+       do: %{
+         core
+         | hyper: core.hyper |> Map.delete("learning_rate") |> Map.put(:learning_rate, lr)
+       }
+
+  # An experiment the training could not run.
+  defp base_event(core, :change, _m, %{change: :what_if, asked: ref, error: error})
+       when is_binary(error) do
+    case core.asked[ref] do
+      nil -> core
+      e -> put_in(core.asked[ref], Map.put(e, :error, error))
+    end
+  end
+
+  defp base_event(core, :change, _m, %{change: :adopt, experiment: id} = meta)
+       when not is_map_key(meta, :error),
+       do: %{core | adopted: MapSet.put(core.adopted, id)}
 
   defp base_event(core, :epoch, m, meta) do
     epoch = Map.get(meta, :epoch)
@@ -199,6 +403,9 @@ defmodule TrainViz.WhatIf.Follower do
     id = w.experiment
     label = to_string(Map.get(w, :change, ""))
     seeds = Map.get(w, :seeds) || [w.seed]
+    # Asked from here: it waited under its ref.
+    {asked, waiting} = Map.pop(core.asked, Map.get(w, :asked))
+    core = %{core | asked: waiting}
 
     e =
       core.experiments[id] ||
@@ -207,13 +414,14 @@ defmodule TrainViz.WhatIf.Follower do
           from: core.base,
           change: variant(Map.get(w, :variant, %{})),
           label: label,
-          at: nil,
+          at: asked && asked.at,
           epoch: forked_from.epoch,
           epochs: Map.get(w, :epochs),
           seeds: seeds,
           hyperparams: core.hyper,
           treatment: [],
-          placebo: []
+          placebo: [],
+          asked: asked && asked.asked
         }
 
     e = if w.seed in e.seeds, do: e, else: %{e | seeds: e.seeds ++ [w.seed]}
@@ -323,11 +531,19 @@ defmodule TrainViz.WhatIf.Follower do
       history: core.history,
       role: :base,
       experiment: nil,
-      seed: nil
+      seed: nil,
+      branchable: core.branchable
     }
 
     [base | Enum.map(core.order, &core.branches[&1])]
   end
 
-  def experiments(core), do: core.experiments |> Map.values() |> Enum.sort_by(& &1.id)
+  # Those that started, then those asked that wait for the training.
+  def experiments(core) do
+    started =
+      for e <- Enum.sort_by(Map.values(core.experiments), & &1.id),
+          do: Map.put(e, :adopted, MapSet.member?(core.adopted, e.id))
+
+    started ++ Enum.sort_by(Map.values(core.asked), & &1.id)
+  end
 end

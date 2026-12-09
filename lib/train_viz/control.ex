@@ -30,6 +30,9 @@ defmodule TrainViz.Control do
     * `:checkpoint` — keep the training's state now (see `TrainViz.Checkpoint`);
       `{:checkpoint, reason}` with the reason it is listed under (an atom or a string).
 
+  (A training in Python also takes the experiments that `TrainViz.WhatIf.ask/3` sends
+  it, and the changes it adopts from them.)
+
   A change asked before the training starts is not kept for it: the start of a run
   clears what was asked of the previous one.
 
@@ -87,6 +90,11 @@ defmodule TrainViz.Control do
 
   def check_change!({:fork, pid, _ref, variants, at})
       when is_pid(pid) and is_list(variants) and (at == nil or is_integer(at)),
+      do: :ok
+
+  # Of TrainViz.WhatIf, to a training that branches itself (in Python).
+  def check_change!({kind, %{ref: ref, change: change}})
+      when kind in [:what_if, :adopt] and is_binary(ref) and is_map(change),
       do: :ok
 
   def check_change!(change),

@@ -224,6 +224,56 @@ the training ends.
 The branches trained here, in Python, one after the other, while the training waited:
 66 epochs of branches for the 12 of the training, 24 seconds on a laptop's CPU.
 
+### Asked while it trains
+
+`run.what_if` asks at a point written in the code. Given its epoch function and its
+state at `run.start()`, the training is asked from here instead, while it trains: pick
+a change in the widget and press **What if?**. At the end of its current epoch, the
+training trains the branches, then goes on as before; **Continue with it** has the
+training itself go on with the change, from the end of its current epoch. A
+breakpoint asks the same way, while the training waits at the end of the epoch that
+showed the finding:
+
+<!-- livebook:{"force_markdown":true} -->
+
+```elixir
+follower = TrainViz.WhatIf.follow(run: "adam, while it trains")
+
+TrainViz.Diagnosis.act(
+  %{"overfitting" => [:break, {:what_if, follower, [weight_decay: 1.0e-4]}]},
+  run: "adam, while it trains"
+)
+```
+
+```elixir
+TrainViz.Kino.WhatIf.new(
+  run: "adam, while it trains",
+  changes: [[learning_rate: 3.0e-4], [weight_decay: 1.0e-4]],
+  epochs: 3
+)
+```
+
+Both changes are settings of the optimizer's `param_groups`, which the training sets
+in its optimizer before a branch trains. Anything else (a dropout, an augmentation)
+would be read by `epoch` from `run.change`, the change a branch trains with.
+
+```python
+torch.manual_seed(0)
+model = net()
+optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+run = train_viz.Run("adam, while it trains", pid=tv, hyperparams={"optimizer": "Adam"})
+run.start(epochs=12, steps_per_epoch=len(x) // 32, optimizer=optimizer,
+          train=epoch, state={"model": model, "optimizer": optimizer})
+for e in range(12):
+    if not run.epoch(**epoch(run)):
+        break
+run.done()
+(optimizer.param_groups[0]["lr"], run.change)
+```
+
+The cell returns the learning rate the training ended with, and the change it went on
+with, if any.
+
 ## Afterwards
 
 The runs are in the recording, as any run, and the branches with where they came from:

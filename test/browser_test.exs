@@ -166,7 +166,8 @@ defmodule TrainViz.BrowserTest do
       # The examples of a training whose predictions come with its events (from Python).
       examples_events: K.Examples.new(run: "ev", classes: classes, id: id.(:examples_events)),
       # The experiments a training runs itself (Run.what_if in Python), from their events.
-      what_if_events: K.WhatIf.new(run: "pyw", id: id.(:what_if_events)),
+      what_if_events:
+        K.WhatIf.new(run: "pyw", changes: [[learning_rate: 0.05]], id: id.(:what_if_events)),
       regression:
         K.Regression.new(reg_model, x, reg_y,
           features: ["a", "b"],
@@ -559,7 +560,15 @@ defmodule TrainViz.BrowserTest do
   # of branches, the treatment lower by about 0.05, the placebo spread by chance.
   defp what_if_events do
     emit = fn m, meta -> TrainViz.emit(m, meta) end
-    emit.(%{}, %{type: :start, run: "pyw", epochs: 5, learning_rate: 0.01, hyperparams: %{}})
+    # A training in Python that branches itself when asked (train= and state=).
+    emit.(%{}, %{
+      type: :start,
+      run: "pyw",
+      epochs: 5,
+      learning_rate: 0.01,
+      hyperparams: %{},
+      branchable: true
+    })
 
     for e <- 0..1,
         do: emit.(%{"validation_loss" => 0.5 - 0.1 * e}, %{type: :epoch, run: "pyw", epoch: e})
@@ -597,9 +606,8 @@ defmodule TrainViz.BrowserTest do
       emit.(%{}, %{type: :done, run: name, status: :completed})
     end
 
+    # Still training: the widget asks it, and can go on with the change.
     for e <- 2..4,
         do: emit.(%{"validation_loss" => 0.32 - 0.03 * e}, %{type: :epoch, run: "pyw", epoch: e})
-
-    emit.(%{}, %{type: :done, run: "pyw", status: :completed})
   end
 end

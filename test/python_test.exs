@@ -35,6 +35,14 @@ defmodule TrainViz.PythonTest do
   print(Optimizer.param_groups[0]["lr"])
   """
 
+  defp eventually(fun, tries \\ 100) do
+    cond do
+      fun.() -> :ok
+      tries == 0 -> flunk("never happened")
+      true -> Process.sleep(50) && eventually(fun, tries - 1)
+    end
+  end
+
   defp python(args) do
     exe = Application.fetch_env!(:train_viz, :python)
     System.cmd(exe, args, stderr_to_stdout: true)
@@ -253,7 +261,8 @@ defmodule TrainViz.PythonTest do
     assert base.status == :completed and base.epochs == 4
     assert Enum.count(runs, &match?(%{forked_from: %{run: "pywi", epoch: 1}}, &1)) == 6
 
-    assert_raise ArgumentError, ~r/asked where it trains/, fn ->
+    # Without train= and state=, it is asked where it trains.
+    assert_raise ArgumentError, ~r/is not training/, fn ->
       TrainViz.WhatIf.ask(follower, learning_rate: 1.0)
     end
 
@@ -265,6 +274,109 @@ defmodule TrainViz.PythonTest do
     TrainViz.WhatIf.stop(follower)
     TrainViz.stop({TrainViz.Kino.WhatIf, "pywi"})
     TrainViz.stop(:python_what_if_widget)
+  end
+
+  # A training that branches itself when asked from here (train= and state=).
+  @asked String.replace(
+           @what_if,
+           ~S"""
+           run = train_viz.Run("pywi", path=sys.argv[2], every=5, git=False)
+           run.start(epochs=4, steps_per_epoch=10, optimizer=opt)
+           for e in range(4):
+               run.epoch(**epoch(run))
+               if e == 1:
+                   r = run.what_if({"learning_rate": 0.05}, epoch, {"model": model, "optimizer": opt})
+                   print(r["diff"])
+           run.done()
+           """,
+           ~S"""
+           import time
+
+           def slow(run):
+               time.sleep(0.1)  # time to ask, between two epochs
+               return epoch(run)
+
+           run = train_viz.Run("pyask", path=sys.argv[2], every=5, git=False)
+           run.start(epochs=16, steps_per_epoch=10, optimizer=opt, train=slow,
+                     state={"model": model, "optimizer": opt})
+           for e in range(16):
+               if not run.epoch(**slow(run)):
+                   break
+           run.done()
+           print(opt.param_groups[0]["lr"], sorted(run.change.items()))
+           """
+         )
+
+  test "what if, asked from here of a training in Python, and continued with",
+       %{tmp_dir: dir} do
+    assert @asked =~ "pyask"
+    path = Path.join(dir, "asked.tvr")
+    script = Path.join(dir, "asked.py")
+    File.write!(script, @asked)
+
+    follower = TrainViz.WhatIf.follow(run: "pyask", id: :python_asked)
+
+    widget =
+      TrainViz.Kino.WhatIf.new(
+        run: "pyask",
+        changes: [[learning_rate: 0.05], [lr: 0.001]],
+        id: :python_asked_widget
+      )
+
+    tail = Remote.tail(path, poll: 30, id: :python_asked_tail, from: :start)
+    training = Task.async(fn -> python([script, Python.path(), path]) end)
+
+    assert_receive {:event, _, %{type: :start, run: "pyask", branchable: true}}, 10_000
+
+    # Asked from code: it waits for the end of an epoch, under its ref.
+    asked = TrainViz.WhatIf.ask(follower, [learning_rate: 0.05], seeds: 3)
+    assert %{id: 1, treatment: [], placebo: [], asked: ref} = asked
+    assert is_binary(ref)
+
+    # And from the widget, whose own follower also numbers it 1: the training gives it 2.
+    eventually(fn -> connect(widget).askable end)
+
+    assert %{askable: true, changes: ["learning_rate=0.05", "learning_rate=0.001"]} =
+             connect(widget)
+
+    Kino.Test.push_event(widget, "ask", %{"change" => 1, "epochs" => 1, "seeds" => 2})
+
+    r = TrainViz.WhatIf.await(follower, asked, 30_000)
+    assert r.status == :done and r.verdict == :helped and r.n == 3 and r.asked == ref
+    assert r.id == 1 and r.label == "learning_rate=0.05" and r.epoch != nil
+
+    eventually(fn -> length(TrainViz.WhatIf.experiments(follower)) == 2 end)
+    lower = TrainViz.WhatIf.await(follower, 2, 30_000)
+    assert lower.label == "learning_rate=0.001" and lower.n == 2 and lower.epochs == 1
+
+    # Continue with it, from the widget: the training itself goes on with the change.
+    Kino.Test.push_event(widget, "continue", %{"id" => 1})
+
+    assert_receive {:event, _, %{type: :change, run: "pyask", change: :adopt} = adopt},
+                   10_000
+
+    assert adopt.value == "learning_rate=0.05" and adopt.experiment == 1
+
+    # Too late for epoch 0: the training says why.
+    late = TrainViz.WhatIf.ask(follower, [learning_rate: 0.02], at: 0)
+    assert {:ok, {out, 0}} = Task.yield(training, 60_000)
+    assert out =~ "0.05 [('learning_rate', 0.05)]"
+
+    missed = TrainViz.WhatIf.await(follower, late, 5_000)
+    assert missed.status == :missed and missed.error =~ "epoch 0 had ended"
+    assert missed.text =~ "pyask did not run it: epoch 0 had ended"
+
+    Process.sleep(700)
+    payload = connect(widget)
+    assert [%{id: 1, adopted: true}, %{id: 2, adopted: false} | _] = payload.experiments
+
+    assert_raise ArgumentError, ~r/is not training/, fn ->
+      TrainViz.WhatIf.ask(follower, learning_rate: 1.0)
+    end
+
+    Remote.stop(tail)
+    TrainViz.WhatIf.stop(follower)
+    TrainViz.stop(:python_asked_widget)
   end
 
   test "the listener emits what Python sends, and forgets a run once done" do

@@ -282,8 +282,10 @@ defmodule TrainViz.Diagnosis do
   weights it left. (A `:what_if` asked there starts at the end of that epoch.)
 
   `{:what_if, fork, change}` asks `TrainViz.WhatIf.ask/3` on `fork` (a
-  `TrainViz.Fork` process following the run), from the run of the finding, at the end
-  of that epoch: the change in a few branches, against as many placebo branches.
+  `TrainViz.Fork` process following the run, or, for a training in Python that
+  branches itself, a process of `TrainViz.WhatIf.follow/1`), from the run of the
+  finding, at the end of that epoch: the change in a few branches, against as many
+  placebo branches.
   `opts` are those of `TrainViz.WhatIf.ask/3` (`seeds:`, `epochs:`):
 
       TrainViz.Diagnosis.act(

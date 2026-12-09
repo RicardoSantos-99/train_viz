@@ -33,15 +33,7 @@ class State:
     """
 
     def __init__(self, **objects):
-        if not objects:
-            raise ValueError("State needs the objects to keep: "
-                             "State(model=model, optimizer=optimizer)")
-        for name, obj in objects.items():
-            if not (hasattr(obj, "state_dict") and hasattr(obj, "load_state_dict")):
-                raise TypeError(
-                    "%s: needs state_dict() and load_state_dict() (a model, an optimizer, "
-                    "a scheduler...), got a %s" % (name, type(obj).__name__)
-                )
+        check(objects)
         self.objects = dict(objects)
         self.saved = {name: _copy(obj.state_dict()) for name, obj in objects.items()}
         self.random = random_state()
@@ -55,6 +47,19 @@ class State:
             obj.load_state_dict(_copy(self.saved[name]))
         if random:
             set_random_state(self.random)
+
+
+def check(objects):
+    """Raises unless each object can be kept and put back (without keeping it)."""
+    if not objects:
+        raise ValueError("State needs the objects to keep: "
+                         "State(model=model, optimizer=optimizer)")
+    for name, obj in objects.items():
+        if not (hasattr(obj, "state_dict") and hasattr(obj, "load_state_dict")):
+            raise TypeError(
+                "%s: needs state_dict() and load_state_dict() (a model, an optimizer, "
+                "a scheduler...), got a %s" % (name, type(obj).__name__)
+            )
 
 
 def seed_all(seed):

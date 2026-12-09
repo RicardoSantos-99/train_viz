@@ -11,13 +11,16 @@ import sys
 import time
 
 from .etf import Atom, decode, encode, frame, read_frames
-from .state import State, random_state, seed_all, set_random_state
+from .state import State, check as _check_state, random_state, seed_all, set_random_state
 
 __all__ = ["Run", "metric_name"]
 
 _A = Atom
 _FORMAT = 2
 _CONTROL_POLL = 0.25
+# How long the end of an epoch waits for TrainViz's decision on it (a breakpoint, an
+# experiment asked): TrainViz.Diagnosis takes 5 s at most.
+_DECISION_WAIT = 10.0
 _STATUSES = ("completed", "halted", "failed")
 
 
@@ -82,8 +85,13 @@ class Run:
         self._steps_per_epoch = None
         self._ended_epoch = False
         self._last_metrics = None
-        self._experiments = 0
         self._forked_from = None
+        # What branches of this training train with, when TrainViz asks (start()).
+        self._train, self._state = None, None
+        # The experiments and changes asked from TrainViz, waiting for an epoch to end.
+        self._asked = []
+        self._used, self._reserved = set(), set()
+        self._at_epoch_end = False
         self._sinks = []
         if _parent is not None:
             # A branch: its events go where the training's go.
@@ -96,10 +104,27 @@ class Run:
     # Lifecycle
 
     def start(self, epochs=None, steps_per_epoch=None, optimizer=None, scheduler=None,
-              hyperparams=None, epoch=0):
+              hyperparams=None, epoch=0, train=None, state=None):
         """The start of the training: how many epochs and steps per epoch (for the
         progress and the time left), the optimizer (its learning rate shows, and can be
-        changed while it trains; a scheduler's base learning rates follow the change)."""
+        changed while it trains; a scheduler's base learning rates follow the change).
+
+        `train` and `state` let TrainViz ask this training what if (the What if widget, a
+        breakpoint of TrainViz.Diagnosis), as `what_if` does: `train(run)` trains one
+        epoch and returns its metrics, `state` is the dict of the objects to keep (see
+        `what_if`). The experiments asked run at the end of an epoch, before the next
+        one starts."""
+        if train is not None and not callable(train):
+            raise TypeError("train: a function that trains one epoch of a run")
+        if state is not None and not isinstance(state, dict):
+            raise TypeError("state: a dict of the objects to keep, such as "
+                            "{\"model\": model, \"optimizer\": optimizer}")
+        if (train is None) != (state is None):
+            raise ValueError("train= and state= go together: what a branch trains, and "
+                             "what it starts from")
+        if state is not None:
+            _check_state(state)  # now rather than when asked
+        self._train, self._state = train, state
         if hyperparams:
             self.hyperparams.update(_plain(hyperparams))
         self.current_epoch = int(epoch)
@@ -120,6 +145,8 @@ class Run:
             meta[_A("learning_rate")] = lr
         if self._forked_from is not None:
             meta[_A("forked_from")] = self._forked_from
+        if self._train is not None:
+            meta[_A("branchable")] = True
         self._emit({}, meta)
         return self
 
@@ -128,6 +155,7 @@ class Run:
         those steps. Waits while the run is paused; returns False once it is stopped."""
         if self._started is None:
             self.start()
+        self._at_epoch_end = False
         self.steps += 1
         value = _number(loss)
         if value is not None:
@@ -166,10 +194,15 @@ class Run:
         if "loss" not in m and self._epoch_losses:
             m["loss"] = _mean(self._epoch_losses)
         self._emit(m, self._meta("epoch"))
+        ended = self.current_epoch
         self.current_epoch += 1
         self._epoch_losses = []
         self._ended_epoch = True
         self._last_metrics = m
+        self._at_epoch_end = True
+        # TrainViz decides on this epoch (a breakpoint, an experiment) before the next.
+        for sink in self._sinks:
+            sink.await_decision(ended)
         return self.check()
 
     def examples(self, labels, probs=None, logits=None, index=None):
@@ -226,7 +259,7 @@ class Run:
         self._emit({}, meta)
         return ex
 
-    def what_if(self, change, train, state, seeds=3, epochs=2):
+    def what_if(self, change, train=None, state=None, seeds=3, epochs=2, _asked=None):
         """What if the training changed here? `change` (a dict: `{"learning_rate": 3e-4}`)
         is tried in `seeds` branches, and as many placebo branches go on without it, all
         from this point (the end of the last epoch), each trained `epochs` epochs. The
@@ -237,15 +270,18 @@ class Run:
         `train(branch)` trains one epoch of a branch and returns its metrics, as given to
         `epoch()`: the code of one epoch of the training, with `branch` as its run
         (`branch.step(loss=...)` returns False once the branch is stopped).
-        `branch.change` is the branch's change (`{}` for a placebo, and for the training
-        itself) and `branch.seed` its seed. A learning rate, and any other setting of an
+        `branch.change` is what the branch trains with: the change tried in a treatment,
+        nothing in a placebo (`{}`, as for the training itself), over what the training
+        adopted (`Continue with it`, in the widget); `branch.seed` is its seed. A
+        learning rate, and any other setting of an
         optimizer's `param_groups` (`weight_decay`, `momentum`...), is set in the
         optimizers of `state` before `train` is called (a scheduler of `state` has its
         base rates follow a new learning rate); anything else is `train`'s to apply.
 
         `state` is what every branch starts from and what the training goes on from
         afterwards: a dict of the objects to keep (`{"model": model, "optimizer":
-        optimizer, "scheduler": scheduler}`), or a `State` taken now. Before each branch
+        optimizer, "scheduler": scheduler}`), or a `State` taken now. `train` and `state`
+        default to those given to `start()`. Before each branch
         it is restored and the random generators are seeded with the branch's seed: a
         treatment and the placebo of its seed see the same batches in the same order (a
         DataLoader that shuffles draws its order from PyTorch's generator) and the same
@@ -264,8 +300,14 @@ class Run:
         if not self._ended_epoch:
             raise RuntimeError("what_if comes after run.epoch(): the branches start from "
                                "the end of an epoch")
+        train = self._train if train is None else train
+        state = self._state if state is None else state
         if not callable(train):
-            raise TypeError("train: a function that trains one epoch of a branch")
+            raise TypeError("train: a function that trains one epoch of a branch (or give "
+                            "train= and state= to start())")
+        if state is None:
+            raise TypeError("state: the dict of the objects to keep (or give train= and "
+                            "state= to start())")
         change = {("learning_rate" if k == "lr" else str(k)): v for k, v in dict(change).items()}
         if not change:
             raise ValueError("what_if needs a change, such as {\"learning_rate\": 3e-4}")
@@ -281,12 +323,19 @@ class Run:
         generators = random_state()
         optimizers = [o for o in state.objects.values() if hasattr(o, "param_groups")]
         schedulers = [o for o in state.objects.values() if hasattr(o, "base_lrs")]
-        self._experiments += 1
-        eid = self._experiments
+        # The number TrainViz gave an experiment it asked, unless this one took it.
+        wanted = _asked and _asked.get("id")
+        if isinstance(wanted, int) and wanted > 0 and wanted not in self._used:
+            eid = wanted
+        else:
+            eid = max(self._used | self._reserved, default=0) + 1
+        self._used.add(eid)
         label = _change_label(change)
         at = self.current_epoch - 1
         plan = {_A("experiment"): eid, _A("change"): label, _A("epochs"): epochs,
                 _A("seeds"): seeds, _A("variant"): _plain(change)}
+        if _asked:
+            plan[_A("asked")] = _asked["ref"]
         names = [_branch_name(self.name, eid, label if role == "treatment" else "placebo", seed)
                  for seed in seeds for role in ("treatment", "placebo")]
         extra = {_A("change"): _A("fork"), _A("variants"): names}
@@ -298,14 +347,16 @@ class Run:
             for seed in seeds:
                 for role in ("treatment", "placebo"):
                     variant = change if role == "treatment" else {}
+                    # What the training adopted so far, under the change tried.
+                    adopted = dict(self.change, **variant)
                     state.restore(random=False)
                     seed_all(seed)
                     _set_variant(variant, optimizers, schedulers)
                     what = label if role == "treatment" else "placebo"
                     branch = Run(_branch_name(self.name, eid, what, seed),
-                                 hyperparams=dict(self.hyperparams, **_plain(variant)),
+                                 hyperparams=dict(self.hyperparams, **_plain(adopted)),
                                  every=self.every, _parent=self)
-                    branch.change, branch.role, branch.seed = dict(variant), role, seed
+                    branch.change, branch.role, branch.seed = adopted, role, seed
                     branch.steps = self.steps
                     branch._forked_from = {
                         _A("run"): self.name,
@@ -363,12 +414,15 @@ class Run:
     # Control
 
     def check(self):
-        """Applies the requests that came: waits while paused, applies a change. Returns
-        False once the run is stopped."""
+        """Applies the requests that came: waits while paused, applies a change. At the
+        end of an epoch, runs the experiments asked (paused there, too: they train while
+        the training waits). Returns False once the run is stopped."""
         self._poll()
+        self._answer()
         while self.status == "pause":
             time.sleep(0.1)
             self._poll(force=True)
+            self._answer()
         return not self.stopped
 
     def learning_rate(self):
@@ -389,7 +443,13 @@ class Run:
     def _apply(self, change):
         kind = change if isinstance(change, str) else change[0]
         arg = None if isinstance(change, str) else (change[1] if len(change) > 1 else None)
-        if kind in ("learning_rate", "learning_rate_by"):
+        if kind in ("what_if", "adopt"):
+            request = _request(arg)
+            if request is not None:
+                if kind == "what_if" and isinstance(request.get("id"), int):
+                    self._reserved.add(request["id"])
+                self._asked.append((str(kind), request))
+        elif kind in ("learning_rate", "learning_rate_by"):
             self._change_learning_rate(kind, arg)
         elif kind == "checkpoint":
             reason = arg if arg is not None else "requested"
@@ -401,6 +461,62 @@ class Run:
             else:
                 self.on_checkpoint(_reason(reason))
             self._change(extra)
+
+    def _answer(self):
+        """The experiments asked from TrainViz and the changes adopted, due at the end of
+        the epoch that just ended (or of a later one, which they wait for)."""
+        if not self._at_epoch_end or not self._asked or self._done:
+            return
+        ended = self.current_epoch - 1
+        queue, self._asked = self._asked, []
+        for i, (kind, request) in enumerate(queue):
+            at = request.get("at")
+            if self.stopped:
+                self._refuse(kind, request, "the training was stopped")
+            elif isinstance(at, int) and at > ended:
+                self._asked.append((kind, request))
+            elif isinstance(at, int) and at < ended:
+                self._refuse(kind, request, "epoch %d had ended when it was asked" % at)
+            elif kind == "adopt":
+                self._adopt(request)
+            elif self._train is None:
+                self._refuse(kind, request, "this training cannot be asked: give train= and "
+                             "state= to start()")
+            else:
+                try:
+                    self.what_if(request["change"], seeds=request.get("seeds", 3),
+                                 epochs=request.get("epochs", 2), _asked=request)
+                except KeyboardInterrupt:
+                    self._asked = queue[i + 1:] + self._asked
+                    raise
+                except Exception as error:  # the training goes on without it
+                    import traceback
+
+                    traceback.print_exc()
+                    self._refuse(kind, request, "%s: %s" % (type(error).__name__, error))
+
+    def _adopt(self, request):
+        """The training goes on with a change (`Continue with it`): optimizer settings
+        now, the rest through `run.change`, which the epoch function reads."""
+        change = request["change"]
+        previous = self.learning_rate()
+        optimizers = [self.optimizer] if hasattr(self.optimizer, "param_groups") else []
+        for obj in (self._state or {}).values():
+            if hasattr(obj, "param_groups") and obj not in optimizers:
+                optimizers.append(obj)
+        _set_variant(change, optimizers, [s for s in self.schedulers if hasattr(s, "base_lrs")])
+        self.change = dict(self.change, **change)
+        extra = {_A("change"): _A("adopt"), _A("value"): _change_label(change),
+                 _A("asked"): request["ref"]}
+        if request.get("experiment") is not None:
+            extra[_A("experiment")] = request["experiment"]
+        self._change(extra)
+        if "learning_rate" in change and previous:
+            self._change({_A("change"): _A("learning_rate"), _A("value"): self.learning_rate(),
+                          _A("previous"): previous})
+
+    def _refuse(self, kind, request, why):
+        self._change({_A("change"): _A(kind), _A("asked"): request["ref"], _A("error"): why})
 
     def _change_learning_rate(self, kind, x):
         previous = self.learning_rate()
@@ -460,7 +576,7 @@ class _File:
         self.file = None
         self.control = self.path + ".control"
         self.offset = 0
-        self.polled = 0.0
+        self.polled = float("-inf")  # never: the first poll reads at once
         self.run = None
         self.seen = set()
 
@@ -495,6 +611,9 @@ class _File:
         if self.file is not None:
             self.file.write(frame(event))
             self.file.flush()
+
+    def await_decision(self, epoch):
+        """Through a file, TrainViz's requests come at the next steps."""
 
     def poll(self, force):
         now = time.monotonic()
@@ -540,7 +659,7 @@ class _BranchFile(_File):
         self.control = parent.control
         self.file = None
         self.offset = 0
-        self.polled = 0.0
+        self.polled = float("-inf")  # never: the first poll reads at once
         self.run = run
         self.seen = set()
 
@@ -566,10 +685,15 @@ class _Box:
         self.run = run
         self.status = "run"
         self.changes = []
+        # The last epoch TrainViz has decided on (-1: the start), None until it answers.
+        self.decided = None
 
-    def push(self, status, changes):
+    def push(self, status, changes, decided=None):
         self.status = str(status)
         self.changes.extend(changes)
+        # Last: the requests are in place when the training sees the epoch decided.
+        if decided is not None:
+            self.decided = decided
 
 
 class _Pythonx:
@@ -590,6 +714,18 @@ class _Pythonx:
 
     def emit(self, event):
         self.pythonx.send_tagged_object(self.pid, "train_viz", encode(event))
+
+    def await_decision(self, epoch):
+        """Waits until TrainViz has decided on the epoch: a breakpoint pauses the
+        training at its end, an experiment asked starts there. Only once TrainViz has
+        answered (its start), and no more once it does not."""
+        box = self.box
+        deadline = time.monotonic() + _DECISION_WAIT
+        while box.decided is not None and box.decided < epoch:
+            if time.monotonic() > deadline:
+                box.decided = None
+                return
+            time.sleep(0.002)
 
     def poll(self, force):
         box = self.box
@@ -676,9 +812,30 @@ def _plain(d):
 
 
 def _reason(r):
+    """A plain str, from bytes (Pythonx), an Atom or a str (a control file)."""
     if isinstance(r, (bytes, bytearray)):
         return bytes(r).decode("utf-8", "replace")
-    return r if isinstance(r, str) else str(r)
+    return str(r)
+
+
+def _request(arg):
+    """A request of TrainViz.WhatIf (an experiment, or a change to adopt), as it came
+    through Pythonx (bytes for strings) or a control file (Atom keys)."""
+    if not isinstance(arg, dict):
+        return None
+    r = {str(k): v for k, v in arg.items()}
+    if "ref" not in r or not isinstance(r.get("change"), dict):
+        return None
+    r["ref"] = _reason(r["ref"])
+    change = {}
+    for k, v in r["change"].items():
+        k = _reason(k)
+        change["learning_rate" if k == "lr" else k] = (
+            _reason(v) if isinstance(v, (bytes, bytearray)) else v)
+    r["change"] = change
+    if r.get("seeds") is not None and not isinstance(r["seeds"], int):
+        r["seeds"] = list(r["seeds"])
+    return r
 
 
 def _seeds(seeds):

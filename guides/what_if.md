@@ -174,7 +174,13 @@ in the widget, forks the base with the change to train on to the end.
 A training in PyTorch asks the same question itself, with `run.what_if` (see
 `guides/from_python.md`): its branches train in Python, one after the other, and send
 the same events. `TrainViz.Kino.WhatIf.new(run: name)` follows them and gives the same
-verdict, as does `TrainViz.WhatIf.recorded/2` from a recording.
+verdict, as does `TrainViz.WhatIf.recorded/2` from a recording. Given its epoch
+function and its state at `run.start(train=..., state=...)`, the training is asked
+from here as well: **What if?** in `TrainViz.Kino.WhatIf.new(run: name, changes:
+[...])`, `TrainViz.WhatIf.ask/3` on a process of `TrainViz.WhatIf.follow/1`, or a
+breakpoint below with that process in place of a fork. It trains the branches at the
+end of its current epoch, while it waits, and **Continue with it** has the training
+itself go on with the change.
 
 ## Breakpoints
 

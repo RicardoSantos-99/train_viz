@@ -193,7 +193,8 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
   mean difference within the pairs with its interval, compared with that spread, with a
   warning for short horizons; and the examples it moved the same way in every pair,
   counted against the pairs with their roles swapped (what chance alone moves). A
-  training in Python asks its own (`run.what_if`); `new(run: name)` follows them, and
+  training in Python asks its own (`run.what_if`), or is asked from the widget and from
+  breakpoints when given its epoch function; `new(run: name)` follows them, and
   `TrainViz.WhatIf.recorded/2` reads them from a recording.
 * Live changes (`TrainViz.Control.change/2`): the learning rate of a running Axon
   training, read from and written to the optimizer's state, with a slider in
@@ -304,7 +305,8 @@ Guide: [`guides/from_python.md`](guides/from_python.md).
   the report take it as any run.
 * Pause, Stop and the learning rate go back: `run.step` waits while paused and returns
   `False` once stopped; the optimizer's `param_groups` (and a scheduler's base rates)
-  take a new rate. `train_viz.lightning.TrainVizCallback` and
+  take a new rate. The end of an epoch waits for TrainViz's decision on it, so a
+  breakpoint pauses the training right there. `train_viz.lightning.TrainVizCallback` and
   `train_viz.hf.TrainVizCallback` do it all for Lightning and the Hugging Face Trainer.
 * The examples it gets wrong: `run.examples(labels, probs=...)` each epoch sends four
   numbers per example of a fixed sample (the probability of its label, its margin, the
@@ -313,7 +315,9 @@ Guide: [`guides/from_python.md`](guides/from_python.md).
 * What if, against chance: `run.what_if(change, epoch, state)` tries a change in a few
   branches against as many placebo branches from the same point, seeded in pairs (same
   batches, same dropout), and puts the training back as it was afterwards;
-  `TrainViz.Kino.WhatIf.new(run: name)` gives the verdict as for an Axon training.
+  `TrainViz.Kino.WhatIf.new(run: name)` gives the verdict as for an Axon training. With
+  `run.start(train=epoch, state={...})`, the widget (**What if?**, **Continue with
+  it**) and the breakpoints ask it while it trains.
 * The weights stay in Python.
 
 ### Beyond Axon, across runs, outside Livebook

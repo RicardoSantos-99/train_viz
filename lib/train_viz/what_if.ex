@@ -57,9 +57,16 @@ defmodule TrainViz.WhatIf do
   `TrainViz.Kino.WhatIf` read the process it returns as they read a fork. `recorded/2`
   reads the experiments of a recording.
 
+  A training in Python given its epoch function and its state (`run.start(train=...,
+  state=...)`) branches itself when asked: `ask/3` on the process of `follow/1` sends
+  it the experiment, which it trains at the end of its current epoch while it waits,
+  and `continue/2` has it go on with the change. A breakpoint of `TrainViz.Diagnosis`
+  asks it the same way, with that process in place of a fork.
+
   ## Functions
 
-    * `ask/3` — starts an experiment; `experiments/1` lists them;
+    * `ask/3` — starts an experiment; `experiments/1` lists them; `continue/2` goes on
+      with its change;
     * `result/3` — what an experiment shows so far (live while it trains), and
       `await/3` waits for its end and returns the same;
     * `examples/6` — the examples it changed, from the final weights of its branches;
@@ -70,44 +77,53 @@ defmodule TrainViz.WhatIf do
   source `what_if`.
   """
 
+  @doc """
+  Starts an experiment: `change` (a keyword list or a map) tried in `seeds` treatment
+  branches against as many placebo branches, all from the same state. `fork` is a
+  `TrainViz.Fork` process (the change is a variant of it), or a training followed with
+  `follow/1` that branches itself: in Python, a run given `train=` and `state=` in
+  `run.start()`. Options:
+
+    * `:at` — the epoch whose end the branches start from (default: the end of the
+      current epoch);
+    * `:from` — a branch to start from instead of the base (a fork only);
+    * `:epochs` — how many epochs each branch trains (default 2);
+    * `:seeds` — how many pairs, or a list of seeds (default 3; at least 2, and 3 or
+      more for a verdict; 5 tell smaller effects, with a narrower interval).
+
+  Returns the experiment: `%{id, label, change, at, epochs, seeds, treatment, placebo,
+  ...}`, `treatment` and `placebo` being the names of its branches. Asked of a followed
+  training, the request goes to it (as a change of `TrainViz.Control`): it runs the
+  branches at the end of that epoch, one after the other, while it waits. Until they
+  start, the experiment has no branches and its `:asked` ref finds it: `result/3` and
+  `await/4` take the map returned.
+  """
+  def ask(fork, change, opts \\ []) when is_pid(fork) do
+    TrainViz.Args.options!(opts, ~w(at from epochs seeds)a, "TrainViz.WhatIf.ask/3")
+
+    opts = [
+      at: at!(Keyword.get(opts, :at)),
+      from: Keyword.get(opts, :from),
+      epochs: epochs!(Keyword.get(opts, :epochs, 2)),
+      seeds: seeds!(Keyword.get(opts, :seeds, 3))
+    ]
+
+    if TrainViz.WhatIf.Follower.follower?(fork) do
+      case GenServer.call(fork, {:ask, change!(change), opts}) do
+        {:ok, experiment} -> experiment
+        {:error, message} -> raise ArgumentError, "TrainViz.WhatIf.ask/3: " <> message
+      end
+    else
+      ask_fork(fork, change, opts)
+    end
+  end
+
   if Code.ensure_loaded?(Axon.Loop) do
-    @doc """
-    Starts an experiment on a `TrainViz.Fork` process: `change` (a keyword list or a
-    map, as a variant of `TrainViz.Fork`) tried in `seeds` treatment branches against as
-    many placebo branches, all from the same state. Options:
-
-      * `:at` — the epoch whose end the branches start from (default: the end of the
-        current epoch);
-      * `:from` — a branch to start from instead of the base;
-      * `:epochs` — how many epochs each branch trains (default 2);
-      * `:seeds` — how many pairs, or a list of seeds (default 3; at least 2, and 3 or
-        more for a verdict; 5 tell smaller effects, with a narrower interval).
-
-    Returns the experiment: `%{id, label, change, at, epochs, seeds, treatment, placebo,
-    ...}`, `treatment` and `placebo` being the names of its branches.
-    """
-    def ask(fork, change, opts \\ []) when is_pid(fork) do
-      TrainViz.Args.options!(opts, ~w(at from epochs seeds)a, "TrainViz.WhatIf.ask/3")
-
-      if TrainViz.WhatIf.Follower.follower?(fork),
-        do:
-          raise(
-            ArgumentError,
-            "TrainViz.WhatIf.ask/3: a run followed from its events is asked where it " <>
-              "trains (run.what_if in Python), not from here"
-          )
-
+    defp ask_fork(fork, change, opts) do
       change = TrainViz.Fork.variant!(change)
 
       if Map.drop(change, [:name, :seed]) == %{},
         do: raise(ArgumentError, "TrainViz.WhatIf.ask/3 needs a change, got: #{inspect(change)}")
-
-      opts = [
-        at: TrainViz.Fork.at!(Keyword.get(opts, :at)),
-        from: Keyword.get(opts, :from),
-        epochs: TrainViz.Fork.epochs!(Keyword.get(opts, :epochs, 2)),
-        seeds: seeds!(Keyword.get(opts, :seeds, 3))
-      ]
 
       case TrainViz.Fork.what_if(fork, Map.drop(change, [:name, :seed]), opts) do
         {:error, message} -> raise ArgumentError, message
@@ -115,20 +131,102 @@ defmodule TrainViz.WhatIf do
       end
     end
 
-    defp seeds!(n) when is_integer(n) and n >= 2, do: Enum.to_list(1..n)
-
-    defp seeds!([_, _ | _] = list) do
-      if Enum.all?(list, &is_integer/1) and Enum.uniq(list) == list,
-        do: list,
-        else: raise(ArgumentError, "seeds: must be distinct integers, got: #{inspect(list)}")
-    end
-
-    defp seeds!(other),
+    defp continue_fork(fork, e), do: TrainViz.Fork.fork(fork, [e.change], from: e.from)
+  else
+    defp ask_fork(_fork, _change, _opts),
       do:
         raise(
           ArgumentError,
-          "seeds: must be a number of pairs (2 or more) or a list of seeds, got: #{inspect(other)}"
+          "TrainViz.WhatIf.ask/3: a TrainViz.Fork needs Axon; a training followed with " <>
+            "follow/1 that branches itself (train= and state= in Python) is asked without it"
         )
+
+    defp continue_fork(_fork, _e), do: :ok
+  end
+
+  @doc false
+  # A change for a training followed from its events: plain keys and values, which go to
+  # Python as they are.
+  def change!(change) when is_list(change) or is_map(change) do
+    plain =
+      Map.new(change, fn
+        {k, v} when (is_atom(k) or is_binary(k)) and (is_number(v) or is_boolean(v)) ->
+          {k, v}
+
+        {k, v} when (is_atom(k) or is_binary(k)) and (is_binary(v) or is_atom(v)) ->
+          {k, if(is_atom(v) and v != nil, do: to_string(v), else: v)}
+
+        other ->
+          raise ArgumentError,
+                "a change is a setting and its value (a number, a boolean or a string), " <>
+                  "got: #{inspect(other)}"
+      end)
+
+    if Map.drop(plain, [:name, :seed, "name", "seed"]) != plain,
+      do: raise(ArgumentError, "a change does not name its branch or its seed")
+
+    if plain == %{},
+      do: raise(ArgumentError, "TrainViz.WhatIf.ask/3 needs a change, got: #{inspect(change)}")
+
+    Map.new(plain, fn
+      {:lr, v} -> {:learning_rate, v}
+      {"lr", v} -> {:learning_rate, v}
+      other -> other
+    end)
+  end
+
+  def change!(other),
+    do: raise(ArgumentError, "a change is a keyword list or a map, got: #{inspect(other)}")
+
+  defp at!(at) do
+    unless at == nil or (is_integer(at) and at >= 0),
+      do: raise(ArgumentError, "at: must be an epoch (an integer >= 0), got: #{inspect(at)}")
+
+    at
+  end
+
+  defp epochs!(epochs) do
+    unless is_integer(epochs) and epochs > 0,
+      do: raise(ArgumentError, "epochs: must be a positive integer, got: #{inspect(epochs)}")
+
+    epochs
+  end
+
+  defp seeds!(n) when is_integer(n) and n >= 2, do: Enum.to_list(1..n)
+
+  defp seeds!([_, _ | _] = list) do
+    if Enum.all?(list, &is_integer/1) and Enum.uniq(list) == list,
+      do: list,
+      else: raise(ArgumentError, "seeds: must be distinct integers, got: #{inspect(list)}")
+  end
+
+  defp seeds!(other),
+    do:
+      raise(
+        ArgumentError,
+        "seeds: must be a number of pairs (2 or more) or a list of seeds, got: #{inspect(other)}"
+      )
+
+  @doc """
+  Goes on with the change of experiment `id` (**Continue with it** in
+  `TrainViz.Kino.WhatIf`). On a fork: a new branch of the training it came from, with
+  the change, from the end of its current epoch (`TrainViz.Fork.fork/3`). On a
+  training followed that branches itself: the training itself, from the end of its
+  current epoch: its optimizers take the settings of the change (a learning rate,
+  weight decay...), and `run.change` the rest, for its epoch function to read.
+  """
+  def continue(fork, id) do
+    e = experiment!(fork, id)
+
+    if TrainViz.WhatIf.Follower.follower?(fork) do
+      case GenServer.call(fork, {:adopt, e.id}) do
+        :ok -> :ok
+        {:error, message} -> raise ArgumentError, "TrainViz.WhatIf.continue/2: " <> message
+      end
+    else
+      continue_fork(fork, e)
+      :ok
+    end
   end
 
   @doc """
@@ -140,6 +238,8 @@ defmodule TrainViz.WhatIf do
     branches = Map.new(GenServer.call(fork, :branches), &{&1.name, &1})
     for e <- GenServer.call(fork, :experiments), do: Map.put(e, :status, status(e, branches))
   end
+
+  defp status(%{error: error}, _branches) when is_binary(error), do: :missed
 
   defp status(%{epoch: nil, from: from}, branches) do
     case branches[from] do
@@ -169,15 +269,30 @@ defmodule TrainViz.WhatIf do
   @doc "Waits (up to `timeout` ms) for experiment `id` to end, and returns its result."
   def await(fork, id, timeout \\ :infinity, opts \\ []) do
     e = experiment!(fork, id)
-    GenServer.call(fork, {:await, e.treatment ++ e.placebo}, timeout)
-    result(fork, id, opts)
+
+    if TrainViz.WhatIf.Follower.follower?(fork),
+      do: GenServer.call(fork, {:await_experiment, key(e)}, timeout),
+      else: GenServer.call(fork, {:await, e.treatment ++ e.placebo}, timeout)
+
+    result(fork, key(e), opts)
   end
 
-  defp experiment!(fork, id) do
-    id = if is_map(id), do: id.id, else: id
+  # An experiment asked of a training followed is found by its ref: its number is the
+  # training's to give.
+  defp key(%{asked: ref}) when is_binary(ref), do: %{asked: ref}
+  defp key(e), do: e.id
 
-    Enum.find(GenServer.call(fork, :experiments), &(&1.id == id)) ||
-      raise ArgumentError, "no experiment #{inspect(id)} in this fork"
+  defp experiment!(fork, id) do
+    es = GenServer.call(fork, :experiments)
+
+    found =
+      case id do
+        %{asked: ref} when is_binary(ref) -> Enum.find(es, &(Map.get(&1, :asked) == ref))
+        %{id: id} -> Enum.find(es, &(&1.id == id))
+        id -> Enum.find(es, &(&1.id == id))
+      end
+
+    found || raise ArgumentError, "no experiment #{inspect(id)} in this fork"
   end
 
   ## The result
@@ -337,6 +452,8 @@ defmodule TrainViz.WhatIf do
       epochs: e.epochs,
       seeds: e.seeds,
       hyperparams: Map.get(e, :hyperparams, %{}),
+      asked: Map.get(e, :asked),
+      error: Map.get(e, :error),
       metric: metric,
       lower_is_better: lower,
       status: status,
@@ -455,6 +572,9 @@ defmodule TrainViz.WhatIf do
 
   defp text(r, :pending) when r.status == :waiting,
     do: "Waiting for the end of #{at_text(r)} of #{r.from} to start the branches."
+
+  defp text(%{error: error} = r, :pending) when is_binary(error),
+    do: "#{r.from} did not run it: #{error}."
 
   defp text(r, :pending) when r.status == :missed,
     do: "#{r.from} ended before the end of #{at_text(r)}: the experiment did not start."

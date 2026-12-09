@@ -27,9 +27,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `new(run: "base")` follows instead the experiments that a training runs itself, from
     the events of their branches: a training in Python that calls `run.what_if` (see
     `guides/from_python.md`), or a recording replayed. The same view, without the
-    buttons that ask (the training asks its own) and without the examples (it keeps no
-    weights); options `:run` (required), `:metric`, `:id`. A process of
-    `TrainViz.WhatIf.follow/1` can be given in place of a fork, too.
+    examples (it keeps no weights). A training in Python given `train=` and `state=` in
+    `run.start()` is asked from the widget too (`:changes`): it runs the branches at the
+    end of its current epoch, while it waits, and **Continue with it** has the training
+    itself go on with the change. Options `:run` (required), `:changes`, `:epochs`,
+    `:seeds`, `:metric`, `:id`. A process of `TrainViz.WhatIf.follow/1` can be given in
+    place of a fork, too.
 
     Options:
       * `:changes` — the changes offered (keyword lists or maps); experiments asked from
@@ -51,12 +54,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(source, opts \\ [])
 
     def new(opts, []) when is_list(opts) do
-      TrainViz.Args.options!(opts, ~w(run metric id)a, "TrainViz.Kino.WhatIf.new/1")
+      TrainViz.Args.options!(
+        opts,
+        ~w(run changes epochs seeds metric id)a,
+        "TrainViz.Kino.WhatIf.new/1"
+      )
+
       run = opts[:run] || raise ArgumentError, "TrainViz.Kino.WhatIf.new/1 needs run:"
 
       # Started by the widget's own process, and linked to it: gone with it.
       follow = [run: run, id: Keyword.get(opts, :id, {__MODULE__, to_string(run)})]
-      followed({:follow, follow}, Keyword.take(opts, [:metric]))
+      followed({:follow, follow}, Keyword.drop(opts, [:run, :id]))
     end
 
     def new(source, opts) when is_pid(source) do
@@ -66,23 +74,43 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     defp followed(follower, opts) do
-      TrainViz.Args.options!(opts, [:metric], "TrainViz.Kino.WhatIf.new/2 (a followed run)")
+      TrainViz.Args.options!(
+        opts,
+        ~w(changes epochs seeds metric)a,
+        "TrainViz.Kino.WhatIf.new/2 (a followed run)"
+      )
+
+      changes = Enum.map(Keyword.get(opts, :changes, []), &WhatIf.change!/1)
 
       Kino.JS.Live.new(__MODULE__, %{
         fork: follower,
         source: "events",
-        changes: [],
-        labels: [],
+        changes: changes,
+        labels: Enum.map(changes, &TrainViz.WhatIf.Follower.label/1),
         model: nil,
         x: nil,
         y: nil,
         classes: nil,
         metric: opts[:metric] && to_string(opts[:metric]),
-        epochs: 2,
-        seeds: 3,
+        epochs: epochs!(Keyword.get(opts, :epochs, 2)),
+        seeds: seeds!(Keyword.get(opts, :seeds, 3)),
         link: nil
       })
     end
+
+    defp epochs!(n) when is_integer(n) and n > 0, do: n
+
+    defp epochs!(other),
+      do: raise(ArgumentError, "epochs: must be a positive integer, got: #{inspect(other)}")
+
+    defp seeds!(n) when is_integer(n) and n >= 2, do: n
+
+    defp seeds!(other),
+      do:
+        raise(
+          ArgumentError,
+          "seeds: must be a number of pairs (2 or more), got: #{inspect(other)}"
+        )
 
     if Code.ensure_loaded?(Axon.Loop) do
       defp forked(fork, opts) do
@@ -98,17 +126,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             Map.drop(c, [:name, :seed]) == %{},
             do: raise(ArgumentError, "TrainViz.Kino.WhatIf.new/2: changes: an empty change")
 
-        epochs = TrainViz.Fork.epochs!(Keyword.get(opts, :epochs, 2))
-
-        seeds =
-          case Keyword.get(opts, :seeds, 3) do
-            n when is_integer(n) and n >= 2 ->
-              n
-
-            other ->
-              raise ArgumentError,
-                    "seeds: must be a number of pairs (2 or more), got: #{inspect(other)}"
-          end
+        epochs = epochs!(Keyword.get(opts, :epochs, 2))
+        seeds = seeds!(Keyword.get(opts, :seeds, 3))
 
         {x, y} =
           case Keyword.get(opts, :examples) do
@@ -135,28 +154,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           link: x && TrainViz.Selection.link(x, opts)
         })
       end
-
-      defp ask(fork, change, epochs, seeds),
-        do: safely(fn -> WhatIf.ask(fork, change, epochs: epochs, seeds: seeds) end)
-
-      # A click that arrives after the fork process is gone, or for a branch that has
-      # ended in between, does nothing.
-      defp safely(fun) do
-        fun.()
-      rescue
-        ArgumentError -> :ok
-      catch
-        :exit, _ -> :ok
-      end
-
-      defp continue(fork, id) do
-        safely(fn ->
-          case Enum.find(TrainViz.Fork.experiments(fork), &(&1.id == id)) do
-            nil -> :ok
-            e -> TrainViz.Fork.fork(fork, [e.change], from: e.from)
-          end
-        end)
-      end
     else
       defp forked(_fork, _opts),
         do:
@@ -165,9 +162,21 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             "TrainViz.Kino.WhatIf.new/2: a TrainViz.Fork needs Axon; without it, " <>
               "new(run: name) follows the experiments a training runs itself"
           )
+    end
 
-      defp ask(_fork, _change, _epochs, _seeds), do: :ok
-      defp continue(_fork, _id), do: :ok
+    defp ask(fork, change, epochs, seeds),
+      do: safely(fn -> WhatIf.ask(fork, change, epochs: epochs, seeds: seeds) end)
+
+    defp continue(fork, id), do: safely(fn -> WhatIf.continue(fork, id) end)
+
+    # A click that arrives after the fork process is gone, for a branch that has ended in
+    # between, or for a training that has ended, does nothing.
+    defp safely(fun) do
+      fun.()
+    rescue
+      ArgumentError -> :ok
+    catch
+      :exit, _ -> :ok
     end
 
     @impl true
@@ -242,7 +251,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     def handle_event("continue", %{"id" => id}, ctx) do
-      if ctx.assigns.source == "fork", do: continue(ctx.assigns.fork, id)
+      continue(ctx.assigns.fork, id)
       {:noreply, ctx}
     end
 
@@ -303,6 +312,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           payload = %{
             alive: false,
             source: a.source,
+            askable: false,
             base: nil,
             experiments: [],
             changes: a.labels,
@@ -314,31 +324,42 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
         {branches, experiments} ->
           base = hd(branches)
+          # A training followed is asked from here only if it branches itself.
+          askable = a.source == "fork" or Map.get(base, :branchable, false)
 
           results =
             for e <- experiments, into: %{} do
-              r = a.results[e.id] || WhatIf.analyze(e, branches, metric: a.metric)
-              {e.id, r}
+              key = result_key(e)
+              r = a.results[key] || WhatIf.analyze(e, branches, metric: a.metric)
+              {key, r}
             end
 
           payload = %{
             alive: true,
             source: a.source,
+            askable: askable,
             base: %{name: base.name, status: to_string(base.status), epoch: base.epoch},
-            changes: a.labels,
+            changes: if(askable, do: a.labels, else: []),
             defaults: defaults(a),
             examples: a.x != nil,
             experiments:
               for e <- experiments do
-                encode(results[e.id], Map.get(a.examples, e.id), a.computing)
+                results[result_key(e)]
+                |> encode(Map.get(a.examples, e.id), a.computing)
+                # Whether the training went on with it changes after it ended.
+                |> Map.put(:adopted, Map.get(e, :adopted, false))
               end
           }
 
-          {payload, for({id, %{status: :done} = r} <- results, into: %{}, do: {id, r})}
+          {payload, for({k, %{status: :done} = r} <- results, into: %{}, do: {k, r})}
       end
     end
 
     defp defaults(a), do: %{epochs: a.epochs, seeds: a.seeds}
+
+    # An experiment asked of a training followed, by its ref: its number may change.
+    defp result_key(%{asked: ref}) when is_binary(ref), do: ref
+    defp result_key(e), do: e.id
 
     defp encode(r, examples, computing) do
       %{
@@ -351,6 +372,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         metric: r.metric,
         lower: r.lower_is_better,
         status: to_string(r.status),
+        error: r.error,
         verdict: to_string(r.verdict),
         text: r.text,
         warnings: r.warnings,
