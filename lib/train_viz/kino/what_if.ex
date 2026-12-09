@@ -50,6 +50,22 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
       changes = Enum.map(Keyword.get(opts, :changes, []), &TrainViz.Fork.variant!/1)
 
+      for c <- changes,
+          Map.drop(c, [:name, :seed]) == %{},
+          do: raise(ArgumentError, "TrainViz.Kino.WhatIf.new/2: changes: an empty change")
+
+      epochs = TrainViz.Fork.epochs!(Keyword.get(opts, :epochs, 2))
+
+      seeds =
+        case Keyword.get(opts, :seeds, 3) do
+          n when is_integer(n) and n >= 2 ->
+            n
+
+          other ->
+            raise ArgumentError,
+                  "seeds: must be a number of pairs (2 or more), got: #{inspect(other)}"
+        end
+
       {x, y} =
         case Keyword.get(opts, :examples) do
           nil -> {nil, nil}
@@ -68,8 +84,8 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
         y: y,
         classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
         metric: opts[:metric] && to_string(opts[:metric]),
-        epochs: Keyword.get(opts, :epochs, 2),
-        seeds: Keyword.get(opts, :seeds, 3),
+        epochs: epochs,
+        seeds: seeds,
         link: x && TrainViz.Selection.link(x, opts)
       })
     end
@@ -77,24 +93,27 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
     @impl true
     def init(opts, ctx) do
       Process.send_after(self(), :poll, @poll)
-      {:ok, assign(ctx, Map.merge(opts, %{last: nil, examples: %{}, computing: nil}))}
+      state = %{last: nil, examples: %{}, computing: nil, results: %{}}
+      {:ok, assign(ctx, Map.merge(opts, state))}
     end
 
     @impl true
     def handle_connect(ctx) do
-      payload =
-        case ctx.assigns.last do
-          %{alive: false} = last -> last
-          _ -> payload(ctx.assigns)
-        end
+      case ctx.assigns.last do
+        %{alive: false} = last ->
+          {:ok, last, ctx}
 
-      {:ok, payload, assign(ctx, last: payload)}
+        _ ->
+          {payload, results} = payload(ctx.assigns)
+          {:ok, payload, assign(ctx, last: payload, results: results)}
+      end
     end
 
     @impl true
     def handle_info(:poll, ctx) do
       ctx = maybe_examples(ctx)
-      payload = payload(ctx.assigns)
+      {payload, results} = payload(ctx.assigns)
+      ctx = assign(ctx, results: results)
 
       # Once the fork process is gone, the widget keeps what it last showed.
       payload =
@@ -152,9 +171,12 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
       {:noreply, ctx}
     end
 
-    # A click that arrives after the fork process is gone does nothing.
+    # A click that arrives after the fork process is gone, or for a branch that has
+    # ended in between, does nothing.
     defp safely(fun) do
       fun.()
+    rescue
+      ArgumentError -> :ok
     catch
       :exit, _ -> :ok
     end
@@ -196,6 +218,8 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
     end
 
     @doc false
+    # The payload, and the results of the experiments that ended (they no longer change:
+    # computed once).
     def payload(a) do
       fork = a.fork
 
@@ -207,18 +231,27 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
       case data do
         nil ->
-          %{
+          payload = %{
             alive: false,
             base: nil,
             experiments: [],
             changes: labels(a.changes),
-            defaults: defaults(a)
+            defaults: defaults(a),
+            examples: a.x != nil
           }
+
+          {payload, a.results}
 
         {branches, experiments} ->
           base = hd(branches)
 
-          %{
+          results =
+            for e <- experiments, into: %{} do
+              r = a.results[e.id] || WhatIf.analyze(e, branches, metric: a.metric)
+              {e.id, r}
+            end
+
+          payload = %{
             alive: true,
             base: %{name: base.name, status: to_string(base.status), epoch: base.epoch},
             changes: labels(a.changes),
@@ -226,10 +259,11 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
             examples: a.x != nil,
             experiments:
               for e <- experiments do
-                r = WhatIf.analyze(e, branches, metric: a.metric)
-                encode(r, Map.get(a.examples, e.id), a.computing)
+                encode(results[e.id], Map.get(a.examples, e.id), a.computing)
               end
           }
+
+          {payload, for({id, %{status: :done} = r} <- results, into: %{}, do: {id, r})}
       end
     end
 

@@ -262,7 +262,10 @@ if Code.ensure_loaded?(Axon.Loop) do
         hyper: %{},
         waiting: [],
         pids: %{},
-        experiments: []
+        experiments: [],
+        # The batches, read once for every branch of every experiment (with data that
+        # is not a function): their tensors are shared, not copied per branch.
+        batches: nil
       }
 
       {:ok, state}
@@ -498,6 +501,11 @@ if Code.ensure_loaded?(Axon.Loop) do
       experiment = Map.get(ask, :experiment)
 
       state =
+        if experiment && state.batches == nil && not is_function(state.data, 1),
+          do: %{state | batches: Enum.to_list(state.data)},
+          else: state
+
+      state =
         [variants, names, ask.metas]
         |> Enum.zip()
         |> Enum.reduce(state, fn {variant, name, meta}, state ->
@@ -556,7 +564,7 @@ if Code.ensure_loaded?(Axon.Loop) do
       data =
         cond do
           is_function(state.data, 1) -> state.data.(variant)
-          seed != nil -> TrainViz.WhatIf.reorder(state.data, seed)
+          seed != nil -> TrainViz.WhatIf.reorder(state.batches || state.data, seed)
           true -> state.data
         end
 
@@ -762,17 +770,8 @@ if Code.ensure_loaded?(Axon.Loop) do
               end) and not busy?(state, names)
 
           if done do
-            branches = for n <- [state.base | names], b = state.branches[n], do: b
-            result = TrainViz.WhatIf.analyze(e, branches)
-
-            if result.finding,
-              do:
-                TrainViz.Diagnosis.report(:what_if, [result.finding],
-                  run: e.from,
-                  key: {:what_if, e.id},
-                  epoch: e.epoch
-                )
-
+            branches = for n <- [e.from | names], b = state.branches[n], do: b
+            report_experiment(e, branches)
             %{e | reported: true}
           else
             e
@@ -780,6 +779,23 @@ if Code.ensure_loaded?(Axon.Loop) do
         end)
 
       %{state | experiments: experiments}
+    end
+
+    # A result that cannot be read leaves the fork process running.
+    defp report_experiment(e, branches) do
+      result = TrainViz.WhatIf.analyze(e, branches)
+
+      if result.finding,
+        do:
+          TrainViz.Diagnosis.report(:what_if, [result.finding],
+            run: e.from,
+            key: {:what_if, e.id},
+            epoch: e.epoch
+          )
+    rescue
+      error ->
+        require Logger
+        Logger.warning("TrainViz.Fork: experiment #{e.id}: #{Exception.message(error)}")
     end
   end
 end

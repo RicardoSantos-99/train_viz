@@ -10,7 +10,7 @@ if Code.ensure_loaded?(Axon.Loop) do
     branches, and as many **placebo** branches start from the same state without it:
 
         fork = TrainViz.Fork.start(run: "base", build: build, data: train,
-                                   attach: [validation: {x_val, y_val}])
+                                   attach: [model: model, loss: loss, validation: {x_val, y_val}])
 
         TrainViz.WhatIf.ask(fork, [learning_rate: 3.0e-4], at: 12, epochs: 3, seeds: 3)
         TrainViz.Kino.WhatIf.new(fork, model: model, examples: {x_val, y_val})
@@ -71,7 +71,7 @@ if Code.ensure_loaded?(Axon.Loop) do
       * `:from` — a branch to start from instead of the base;
       * `:epochs` — how many epochs each branch trains (default 2);
       * `:seeds` — how many pairs, or a list of seeds (default 3; at least 2, and 3 or
-        more for a verdict).
+        more for a verdict; 5 tell smaller effects, with a narrower interval).
 
     Returns the experiment: `%{id, label, change, at, epochs, seeds, treatment, placebo,
     ...}`, `treatment` and `placebo` being the names of its branches.
@@ -113,14 +113,20 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     @doc """
     The experiments asked of a fork, in order, each with its `:status`: `:waiting` (for
-    the epoch it starts from), `:running` or `:done`.
+    the epoch it starts from), `:running`, `:done`, or `:missed` (the training it was to
+    start from ended before that epoch).
     """
     def experiments(fork) do
       branches = Map.new(Fork.branches(fork), &{&1.name, &1})
       for e <- Fork.experiments(fork), do: Map.put(e, :status, status(e, branches))
     end
 
-    defp status(%{epoch: nil}, _), do: :waiting
+    defp status(%{epoch: nil, from: from}, branches) do
+      case branches[from] do
+        %{status: s} when s in [:waiting, :starting, :running] -> :waiting
+        _ -> :missed
+      end
+    end
 
     defp status(e, branches) do
       running =
@@ -160,16 +166,18 @@ if Code.ensure_loaded?(Axon.Loop) do
     The result of an experiment from its branches (as `TrainViz.Fork.branches/1` gives
     them). A map with:
 
-      * `:status` — `:waiting`, `:running` or `:done`;
-      * `:metric`, `:epoch` (the epoch the branches started after), `:reached` (the last
-        epoch every pair has reached);
+      * `:status` — `:waiting`, `:running`, `:done` or `:missed`;
+      * `:metric`, `:epoch` (the epoch the branches started after), `:reached` (the epoch
+        compared: the last one the pairs reached; while they train, the last one that
+        the most pairs have reached);
       * `:curve` — one entry per epoch: the placebo's `min`, `max` and `mean`, the
         treatment's, and the base's value;
       * `:diff` — the mean, over the pairs, of treatment minus placebo at `:reached`, in
         the metric's units, with `:interval` its 95% interval, `:wins` the pairs where
         the treatment did better, `:n` the pairs;
       * `:spread` — how far apart the placebo branches end (max − min), and `:sd`;
-      * `:verdict` — `:helped`, `:hurt`, `:unclear` (the interval holds 0) or `:pending`;
+      * `:verdict` — `:helped`, `:hurt`, `:unclear` (the interval holds 0, or fewer than 3
+        pairs) or `:pending` (not ended, or missed);
       * `:text` — all that in a few sentences, and `:warnings`;
       * `:finding` — the same as a finding of `TrainViz.Diagnosis` (nil while pending).
     """
@@ -227,7 +235,16 @@ if Code.ensure_loaded?(Axon.Loop) do
             do: {s, tv, pv}
       end
 
-      reached = epochs |> Enum.filter(&(pairs.(&1) != [])) |> List.last()
+      counts = for epoch <- epochs, do: {epoch, length(pairs.(epoch))}
+      most = counts |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)
+
+      reached =
+        cond do
+          most == 0 -> nil
+          status == :done -> counts |> Enum.filter(&(elem(&1, 1) > 0)) |> List.last() |> elem(0)
+          true -> counts |> Enum.filter(&(elem(&1, 1) == most)) |> List.last() |> elem(0)
+        end
+
       at = if reached, do: pairs.(reached), else: []
 
       base_result = %{
@@ -235,6 +252,7 @@ if Code.ensure_loaded?(Axon.Loop) do
         label: e.label,
         change: e.change,
         from: e.from,
+        at: Map.get(e, :at),
         epoch: e.epoch,
         epochs: e.epochs,
         seeds: e.seeds,
@@ -279,7 +297,17 @@ if Code.ensure_loaded?(Axon.Loop) do
     # The pairs at the epoch compared: differences within each seed, their mean and
     # interval (as TrainViz.Seeds pairs them), and the placebo's spread.
     defp compare([], _lower),
-      do: %{n: 0, diff: nil, interval: nil, wins: 0, losses: 0, p: nil, spread: nil, sd: nil}
+      do: %{
+        n: 0,
+        diff: nil,
+        interval: nil,
+        wins: 0,
+        losses: 0,
+        p: nil,
+        spread: nil,
+        sd: nil,
+        same: false
+      }
 
     defp compare(pairs, lower) do
       runs =
@@ -315,7 +343,9 @@ if Code.ensure_loaded?(Axon.Loop) do
         losses: c.losses || 0,
         p: c.p,
         spread: placebo.max - placebo.min,
-        sd: placebo.std
+        sd: placebo.std,
+        # The treatment ended exactly where its placebo did, in every pair.
+        same: Enum.all?(pairs, fn {_, t, p} -> t == p end)
       }
     end
 
@@ -327,16 +357,14 @@ if Code.ensure_loaded?(Axon.Loop) do
           do: b
     end
 
-    defp verdict(_r, :waiting), do: :pending
-    defp verdict(%{n: n}, _) when n < 2, do: :pending
+    defp verdict(_r, status) when status != :done, do: :pending
+    defp verdict(%{n: n}, :done) when n < 3, do: :unclear
 
-    defp verdict(r, status) do
+    defp verdict(r, :done) do
       {lo, hi} = r.interval || {nil, nil}
       better = fn d -> if r.lower_is_better, do: d < 0, else: d > 0 end
 
       cond do
-        status != :done -> :pending
-        r.n < 3 -> :unclear
         is_number(lo) and lo > 0 -> if better.(lo), do: :helped, else: :hurt
         is_number(hi) and hi < 0 -> if better.(hi), do: :helped, else: :hurt
         true -> :unclear
@@ -346,7 +374,10 @@ if Code.ensure_loaded?(Axon.Loop) do
     ## Words
 
     defp text(r, :pending) when r.status == :waiting,
-      do: "Waiting for the end of epoch #{r_at(r)} of #{r.from} to start the branches."
+      do: "Waiting for the end of #{at_text(r)} of #{r.from} to start the branches."
+
+    defp text(r, :pending) when r.status == :missed,
+      do: "#{r.from} ended before the end of #{at_text(r)}: the experiment did not start."
 
     defp text(r, :pending) do
       if r.reached do
@@ -356,6 +387,22 @@ if Code.ensure_loaded?(Axon.Loop) do
       else
         "The branches started after epoch #{r.epoch}; waiting for their first epoch."
       end
+    end
+
+    defp text(%{n: 0} = r, :unclear),
+      do:
+        "#{r.label}, from epoch #{r.epoch + 1}: no pair of branches has a value of the " <>
+          "#{name(r.metric)} to compare."
+
+    defp text(%{same: true} = r, :unclear),
+      do:
+        "#{r.label}, from epoch #{r.epoch + 1}, left the #{name(r.metric)} exactly where " <>
+          "the placebo had it, in each of the #{r.n} pair#{plural(r.n)}: no effect at all."
+
+    defp text(%{n: n} = r, :unclear) when n < 3 do
+      "#{r.label}, from epoch #{r.epoch + 1}, #{moved(r)} the #{name(r.metric)} by " <>
+        "#{num(abs(r.diff))} after #{epochs_text(r.reached - r.epoch)}, over #{n} " <>
+        "pair#{plural(n)}#{spread_text(r)}: too few to tell from chance (3 pairs at least)."
     end
 
     defp text(r, verdict) do
@@ -383,12 +430,12 @@ if Code.ensure_loaded?(Axon.Loop) do
     defp pairs_text(r, :hurt), do: "worse in #{r.losses} of #{r.n} pairs"
     defp pairs_text(r, _), do: "better in #{r.wins} of #{r.n} pairs"
 
-    defp r_at(%{epoch: e}) when is_integer(e), do: e
-    defp r_at(_), do: "the current epoch"
+    defp at_text(%{at: a}) when is_integer(a), do: "epoch #{a}"
+    defp at_text(_), do: "the current epoch"
 
     defp moved(%{diff: d}) when is_number(d) and d < 0, do: "lowered"
     defp moved(%{diff: d}) when is_number(d) and d > 0, do: "raised"
-    defp moved(_), do: "did not move"
+    defp moved(_), do: "moved"
 
     defp spread_text(%{spread: s}) when is_number(s),
       do: " (the placebo branches end within #{num(s)} of each other)"
@@ -402,6 +449,11 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     defp warnings(r, verdict, diverged) do
       [
+        if(r.same and r.n >= 1,
+          do:
+            "The treatment ended exactly where its placebo did, in every pair: the change " <>
+              "did nothing. Does the build function read #{keys(r.change)}?"
+        ),
         if(r.spread == 0 and r.n >= 2,
           do:
             "The placebo branches ended identical: in this training the seed changes nothing " <>
@@ -428,6 +480,9 @@ if Code.ensure_loaded?(Axon.Loop) do
       |> Enum.reject(&is_nil/1)
     end
 
+    defp keys(change),
+      do: change |> Map.keys() |> Enum.map_join(" and ", &inspect/1)
+
     defp lower_rate?(%{change: change, hyperparams: hyper}) do
       new = Map.get(change, :learning_rate)
       old = Map.get(hyper, :learning_rate, Map.get(hyper, "learning_rate"))
@@ -447,7 +502,7 @@ if Code.ensure_loaded?(Axon.Loop) do
       %{
         id: "what_if_#{r.id}",
         level: level,
-        title: "What if #{r.label} at epoch #{r.epoch}: #{how}",
+        title: "What if #{r.label} from epoch #{r.epoch + 1}: #{how}",
         detail: text,
         hint: if(warnings != [], do: Enum.join(warnings, " "))
       }
@@ -733,7 +788,7 @@ if Code.ensure_loaded?(Axon.Loop) do
     # every epoch, drawn from the seed (and the count of times they were read, kept in
     # the branch's process).
     def reorder(data, seed) do
-      batches = Enum.to_list(data)
+      batches = if is_list(data), do: data, else: Enum.to_list(data)
       key = {__MODULE__, make_ref()}
 
       Stream.resource(

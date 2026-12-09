@@ -4,6 +4,10 @@ defmodule TrainViz.WhatIfTest do
   alias TrainViz.{Fork, WhatIf}
 
   setup do
+    fixtures()
+  end
+
+  def fixtures do
     {x, _} = Nx.Random.uniform(Nx.Random.key(4), -1.0, 1.0, shape: {160, 2})
     y = Nx.add(Nx.greater(x[[.., 0]], 0), Nx.greater(x[[.., 1]], 0)) |> Nx.as_type(:s64)
     y1 = Nx.equal(Nx.new_axis(y, 1), Nx.iota({1, 3})) |> Nx.as_type(:f32)
@@ -136,6 +140,7 @@ defmodule TrainViz.WhatIfTest do
         epochs: 2,
         seeds: [1, 2, 3],
         hyperparams: %{learning_rate: 0.01},
+        at: 4,
         treatment: ["t1", "t2", "t3"],
         placebo: ["p1", "p2", "p3"]
       }
@@ -181,7 +186,10 @@ defmodule TrainViz.WhatIfTest do
       assert r.text =~ "within 0.03 of each other: the effect is 6.78 times that"
       assert [warning] = r.warnings
       assert warning =~ "short-horizon bias"
-      assert %{level: "good", title: "What if learning_rate=0.001 at epoch 4: helped"} = r.finding
+
+      assert %{level: "good", title: "What if learning_rate=0.001 from epoch 5: helped"} =
+               r.finding
+
       assert [%{epoch: 5, placebo: %{n: 3}}, %{epoch: 6, base: nil}] = r.curve
     end
 
@@ -235,6 +243,66 @@ defmodule TrainViz.WhatIfTest do
       assert running.reached == 5 and running.n == 2
       assert running.text =~ "So far, after 1 epoch"
       assert Enum.any?(running.warnings, &(&1 =~ "1 branch diverged (t3)"))
+
+      # While they train, the epoch that the most pairs reached, not the furthest one.
+      ahead =
+        WhatIf.analyze(
+          experiment(),
+          branches([[0.8, 0.7], [0.81], [0.8]], [[0.9, 0.85], [0.9], [0.91]], :running)
+        )
+
+      assert ahead.reached == 5 and ahead.n == 3
+
+      # The training ended before the epoch asked: the experiment never starts.
+      missed =
+        WhatIf.analyze(
+          %{experiment() | epoch: nil, at: 9},
+          Enum.map(branches([[], [], []], [[], [], []]), fn
+            %{role: :base} = b -> %{b | status: :completed}
+            b -> b
+          end)
+        )
+
+      assert missed.status == :missed and missed.verdict == :pending and missed.finding == nil
+      assert missed.text == "b ended before the end of epoch 9: the experiment did not start."
+    end
+
+    test "too few pairs, no pair, and a change that did nothing" do
+      # A pair diverged: 2 left, too few for an interval.
+      two =
+        WhatIf.analyze(
+          experiment(),
+          branches([[0.8, 0.6], [0.82, 0.61], [0.8, :nan]], [[0.9, 0.8], [0.9, 0.8], [0.9, 0.8]])
+        )
+
+      assert two.verdict == :unclear and two.n == 2 and two.finding.level == "info"
+      assert two.text =~ "over 2 pairs"
+      assert two.text =~ "too few to tell from chance (3 pairs at least)"
+      refute two.text =~ "–"
+
+      none =
+        WhatIf.analyze(
+          experiment(),
+          branches([[:nan], [:nan], [:nan]], [[0.9], [0.9], [0.9]])
+        )
+
+      assert none.verdict == :unclear and none.n == 0 and none.reached == nil
+      assert none.text =~ "no pair of branches has a value of the loss"
+
+      # The build ignores the change: every treatment ends on its placebo.
+      same =
+        WhatIf.analyze(
+          experiment(change: %{momentum: 0.9}),
+          branches([[0.8, 0.7], [0.82, 0.71], [0.79, 0.7]], [
+            [0.8, 0.7],
+            [0.82, 0.71],
+            [0.79, 0.7]
+          ])
+        )
+
+      assert same.verdict == :unclear and same.diff == 0 and same.interval == {0.0, 0.0}
+      assert Enum.any?(same.warnings, &(&1 =~ "Does the build function read :momentum?"))
+      assert same.text =~ "left the loss exactly where the placebo had it, in each of the 3 pairs"
     end
   end
 
@@ -312,5 +380,84 @@ defmodule TrainViz.WhatIfTest do
     refute one.data["dropout_0"]["key"] == ms.data["dropout_0"]["key"]
     assert WhatIf.reseed(ms, 1).data == one.data
     refute WhatIf.reseed(ms, 2).data == one.data
+  end
+end
+
+defmodule TrainViz.Kino.WhatIfTest do
+  use ExUnit.Case, async: false
+
+  import Kino.Test
+
+  setup :configure_livebook_bridge
+
+  test "the what-if widget asks, follows and shows the examples moved" do
+    c = TrainViz.WhatIfTest.fixtures()
+    fork = TrainViz.Fork.start(run: "kw", build: c.build, data: c.data)
+
+    widget =
+      TrainViz.Kino.WhatIf.new(fork,
+        changes: [[learning_rate: 0.002]],
+        model: c.model,
+        examples: {c.x, c.y1},
+        classes: ~w(none one both),
+        epochs: 1
+      )
+
+    payload = connect(widget)
+    assert payload.changes == ["learning_rate=0.002"] and payload.experiments == []
+    assert payload.defaults == %{epochs: 1, seeds: 3} and payload.examples
+    assert %{name: "kw", status: "waiting"} = payload.base
+
+    # Asked before the training starts: from the end of its first epoch.
+    push_event(widget, "ask", %{"change" => 0, "epochs" => 1, "seeds" => 3})
+    # A change the widget does not offer does nothing.
+    push_event(widget, "ask", %{"change" => 5, "epochs" => 1, "seeds" => 3})
+    Process.sleep(100)
+    assert [%{id: 1, label: "learning_rate=0.002", epochs: 1}] = TrainViz.Fork.experiments(fork)
+
+    c.build.(%{})
+    |> TrainViz.Axon.attach(run: "kw")
+    |> Axon.Loop.run(c.data, Axon.ModelState.empty(), epochs: 3)
+
+    r = TrainViz.WhatIf.await(fork, 1, 60_000)
+    assert r.status == :done and r.epoch == 0
+
+    assert_broadcast_event(
+      widget,
+      "update",
+      %{experiments: [%{status: "done", examples: %{state: "done", n: 160}}]},
+      5000
+    )
+
+    [e] = connect(widget).experiments
+    assert e.verdict in ~w(helped hurt unclear) and length(e.pairs) == 3
+    assert [lo, hi] = e.interval
+    assert lo <= hi
+    assert Enum.all?(e.pairs, &(is_number(&1.treatment) and is_number(&1.placebo)))
+
+    # The training ended: continuing with the change is refused, quietly.
+    push_event(widget, "continue", %{"id" => 1})
+    Process.sleep(100)
+    assert length(TrainViz.Fork.branches(fork)) == 7
+
+    TrainViz.Fork.close(fork)
+    assert_broadcast_event(widget, "update", %{alive: false, experiments: [_]}, 3000)
+  end
+
+  test "the options it refuses" do
+    fork = TrainViz.Fork.start(run: "kr", build: fn _ -> nil end, data: [])
+
+    assert_raise ArgumentError, ~r/seeds:/, fn -> TrainViz.Kino.WhatIf.new(fork, seeds: 1) end
+    assert_raise ArgumentError, ~r/epochs:/, fn -> TrainViz.Kino.WhatIf.new(fork, epochs: 0) end
+
+    assert_raise ArgumentError, ~r/empty change/, fn ->
+      TrainViz.Kino.WhatIf.new(fork, changes: [[]])
+    end
+
+    assert_raise ArgumentError, ~r/needs model/, fn ->
+      TrainViz.Kino.WhatIf.new(fork, examples: {Nx.iota({2, 2}), Nx.iota({2})})
+    end
+
+    TrainViz.Fork.close(fork)
   end
 end
