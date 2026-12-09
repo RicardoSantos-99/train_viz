@@ -522,3 +522,9 @@ sh scripts/check_bare.sh
 ```
 
 checks that Tycho compiles, without a warning, with none of its optional dependencies.
+
+## License
+
+Copyright 2026 Ricardo Carvalho Santos.
+
+Licensed under the Apache License, Version 2.0: see [LICENSE](LICENSE).

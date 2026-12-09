@@ -1,6 +1,8 @@
 defmodule Tycho.MixProject do
   use Mix.Project
 
+  @source_url "https://github.com/RicardoSantos-99/tycho"
+
   def project do
     [
       app: :tycho,
@@ -10,7 +12,16 @@ defmodule Tycho.MixProject do
       deps: deps(),
       description: "Live visualization of neural network training in Elixir (Nx, Axon, Kino).",
       name: "Tycho",
+      source_url: @source_url,
+      package: package(),
       docs: docs()
+    ]
+  end
+
+  defp package do
+    [
+      licenses: ["Apache-2.0"],
+      links: %{"GitHub" => @source_url}
     ]
   end
 
