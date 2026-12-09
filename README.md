@@ -132,7 +132,8 @@ Guide: [`guides/something_broken.md`](guides/something_broken.md).
   adapter). A step whose loss jumps keeps its batch and the weights before it, and the
   widget takes it apart: each example's share of the step's gradient (one long bar:
   one example carried the spike), its loss, target and prediction, and the layers the
-  step went to. A spike is also a finding, so `:break` can pause right after it.
+  step went to. A spike is also a finding, so `:break` can pause right after it. A
+  training in PyTorch takes its spikes apart itself (`flight=` in `run.start()`).
 
 ### Is it fast enough?
 
@@ -462,7 +463,9 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   drawn by the progress widget and the comparison: paused, its learning rate halved and
   stopped from the widget, then a second run with SGD, both recorded; and a what-if
   from Python, a lower learning rate against placebo branches, with three pairs and
-  with eight from the same point.
+  with eight from the same point; then three prices typed with an extra zero, which
+  the flight recorder finds, along with an island district the standardization blows
+  up.
 * `notebooks/game_agent.livemd`: a game agent with named inputs and outputs, decision
   map, confusion matrix and a comparison of play styles.
 * `notebooks/neuroevolution.livemd`: a genetic algorithm solving XOR without gradients

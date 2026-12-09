@@ -62,8 +62,9 @@ jobs:
       - name: JavaScript of the widgets
         run: sh scripts/check_js.sh
 
-      # The Python side of the bridge (priv/python); Lightning and transformers are not
-      # installed here, so their callbacks' tests are skipped (they run where they are).
+      # The Python side of the bridge (priv/python); PyTorch, Lightning and transformers
+      # are not installed here, so the tests that need them are skipped (they run where
+      # they are).
       - name: Python package
         if: matrix.deps == 'locked'
         run: python3 -m unittest discover -s priv/python/tests

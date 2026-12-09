@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from . import flight as _flight
 from .etf import Atom, decode, encode, frame, read_frames
 from .state import State, check as _check_state, random_state, seed_all, set_random_state
 
@@ -92,6 +93,11 @@ class Run:
         self._asked = []
         self._used, self._reserved = set(), set()
         self._at_epoch_end = False
+        # The loss spikes (start(flight=)), and the steps of the epoch so far.
+        self._flight = None
+        self._epoch_step = 0
+        # The events TrainViz decides on before the training goes on, numbered.
+        self._decisions = 0
         self._sinks = []
         if _parent is not None:
             # A branch: its events go where the training's go.
@@ -104,7 +110,7 @@ class Run:
     # Lifecycle
 
     def start(self, epochs=None, steps_per_epoch=None, optimizer=None, scheduler=None,
-              hyperparams=None, epoch=0, train=None, state=None):
+              hyperparams=None, epoch=0, train=None, state=None, flight=None):
         """The start of the training: how many epochs and steps per epoch (for the
         progress and the time left), the optimizer (its learning rate shows, and can be
         changed while it trains; a scheduler's base learning rates follow the change).
@@ -113,7 +119,15 @@ class Run:
         breakpoint of TrainViz.Diagnosis), as `what_if` does: `train(run)` trains one
         epoch and returns its metrics, `state` is the dict of the objects to keep (see
         `what_if`). The experiments asked run at the end of an epoch, before the next
-        one starts."""
+        one starts.
+
+        `flight=True` is the flight recorder for loss spikes: a step whose loss is
+        `factor` (4) times the median of the `window` (50) steps before it is a spike
+        event and a finding of the diagnosis, decided before the next step (a
+        breakpoint pauses right there). With `flight={"model": model, "loss":
+        loss_fn}` and `run.step(loss=loss, batch=(x, y))`, the first `keep` (5) spikes
+        are also taken apart, example by example (PyTorch): give the step before
+        `optimizer.step()`, so that the weights are those the step started from."""
         if train is not None and not callable(train):
             raise TypeError("train: a function that trains one epoch of a run")
         if state is not None and not isinstance(state, dict):
@@ -125,6 +139,8 @@ class Run:
         if state is not None:
             _check_state(state)  # now rather than when asked
         self._train, self._state = train, state
+        self._flight = _flight.options(flight)
+        self._epoch_step = 0
         if hyperparams:
             self.hyperparams.update(_plain(hyperparams))
         self.current_epoch = int(epoch)
@@ -147,12 +163,16 @@ class Run:
             meta[_A("forked_from")] = self._forked_from
         if self._train is not None:
             meta[_A("branchable")] = True
+        # Answered, it tells the training that TrainViz decides on its events.
+        meta[_A("decide")] = self._next_decision()
         self._emit({}, meta)
         return self
 
-    def step(self, loss=None, **metrics):
+    def step(self, loss=None, batch=None, **metrics):
         """One training step. Every `every` steps, a step event with the mean loss of
-        those steps. Waits while the run is paused; returns False once it is stopped."""
+        those steps. Waits while the run is paused; returns False once it is stopped.
+        `batch` (`(x, y)`, or `(x, y, index)` with each row's index in the data) is the
+        step's batch, for the flight recorder (`start`)."""
         if self._started is None:
             self.start()
         self._at_epoch_end = False
@@ -161,6 +181,11 @@ class Run:
         if value is not None:
             self._interval.append(value)
             self._epoch_losses.append(value)
+            if self._flight is not None and math.isfinite(value):
+                found = _flight.spike(self._flight, self.steps, value)
+                if found is not None:
+                    self._spike(value, *found, batch)
+        self._epoch_step += 1
         for k, v in metrics.items():
             v = _number(v)
             if v is not None:
@@ -193,16 +218,17 @@ class Run:
         m = _metrics(metrics)
         if "loss" not in m and self._epoch_losses:
             m["loss"] = _mean(self._epoch_losses)
-        self._emit(m, self._meta("epoch"))
-        ended = self.current_epoch
+        meta = self._meta("epoch")
+        meta[_A("decide")] = self._next_decision()
+        self._emit(m, meta)
         self.current_epoch += 1
         self._epoch_losses = []
+        self._epoch_step = 0
         self._ended_epoch = True
         self._last_metrics = m
         self._at_epoch_end = True
         # TrainViz decides on this epoch (a breakpoint, an experiment) before the next.
-        for sink in self._sinks:
-            sink.await_decision(ended)
+        self._await_decision(meta[_A("decide")])
         return self.check()
 
     def examples(self, labels, probs=None, logits=None, index=None):
@@ -540,6 +566,52 @@ class Run:
         self._change({_A("change"): _A("learning_rate"), _A("value"): new,
                       _A("previous"): previous})
 
+    def _spike(self, loss, median, before, batch):
+        """A loss spike: its event, kept with the step's examples taken apart for the
+        first `keep`, and its finding, decided before the training goes on."""
+        f = self._flight
+        f["steps"].append(self.steps)
+        f["last"] = self.steps
+        recorded = None
+        if f["kept"] < f["keep"]:
+            f["kept"] += 1
+            recorded = {_A("index"): self._epoch_step}
+            if f.get("model") is None:
+                pass
+            elif batch is None:
+                recorded[_A("error")] = "no batch: give batch=(x, y) to run.step()"
+            else:
+                try:
+                    recorded[_A("explained")] = _flight.explain(
+                        f["model"], f["loss"], batch, f.get("classes"))
+                except Exception as error:  # the training goes on without it
+                    recorded[_A("error")] = "%s: %s" % (type(error).__name__, error)
+        meta = self._meta("spike")
+        meta.update({_A("median"): median, _A("ratio"): loss / median,
+                     _A("window"): before, _A("flight"): recorded})
+        self._emit({"loss": loss}, meta)
+
+        meta = self._meta("findings")
+        meta.update({
+            _A("source"): "flight",
+            _A("key"): None,
+            _A("findings"): [_flight.finding(f["steps"], self.steps, loss / median,
+                                             len(before))],
+            # TrainViz.Diagnosis decides on it now: Diagnosis.act's :break pauses here.
+            _A("wait"): True,
+            _A("decide"): self._next_decision(),
+        })
+        self._emit({}, meta)
+        self._await_decision(meta[_A("decide")])
+
+    def _next_decision(self):
+        self._decisions += 1
+        return self._decisions
+
+    def _await_decision(self, n):
+        for sink in self._sinks:
+            sink.await_decision(n)
+
     def _change(self, extra):
         meta = self._meta("change")
         meta.update(extra)
@@ -612,7 +684,7 @@ class _File:
             self.file.write(frame(event))
             self.file.flush()
 
-    def await_decision(self, epoch):
+    def await_decision(self, n):
         """Through a file, TrainViz's requests come at the next steps."""
 
     def poll(self, force):
@@ -685,7 +757,7 @@ class _Box:
         self.run = run
         self.status = "run"
         self.changes = []
-        # The last epoch TrainViz has decided on (-1: the start), None until it answers.
+        # The last event TrainViz has decided on (by number), None until it answers.
         self.decided = None
 
     def push(self, status, changes, decided=None):
@@ -715,13 +787,14 @@ class _Pythonx:
     def emit(self, event):
         self.pythonx.send_tagged_object(self.pid, "train_viz", encode(event))
 
-    def await_decision(self, epoch):
-        """Waits until TrainViz has decided on the epoch: a breakpoint pauses the
-        training at its end, an experiment asked starts there. Only once TrainViz has
-        answered (its start), and no more once it does not."""
+    def await_decision(self, n):
+        """Waits until TrainViz has decided on event `n` (the end of an epoch, a loss
+        spike): a breakpoint pauses the training there, an experiment asked starts
+        there. Only once TrainViz has answered (its start), and no more once it does
+        not."""
         box = self.box
         deadline = time.monotonic() + _DECISION_WAIT
-        while box.decided is not None and box.decided < epoch:
+        while box.decided is not None and box.decided < n:
             if time.monotonic() > deadline:
                 box.decided = None
                 return

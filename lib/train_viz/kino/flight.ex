@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
+if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule TrainViz.Kino.Flight do
     @moduledoc """
     The loss spikes of a training, as `TrainViz.Flight` records them, and the examples
@@ -16,9 +16,13 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
     long bar); the example's loss, target and prediction; and the layers the step's
     gradient went to.
 
+    A training in Python with `flight=` in `run.start()` sends its spikes taken apart
+    already (`guides/from_python.md`): `new(run: name)` shows them, without `:model` and
+    `:loss`, and without Axon.
+
     Options:
-      * `:model`, `:loss` — to take the spikes apart (without them, the widget shows the
-        spikes only);
+      * `:model`, `:loss` — to take the spikes of an Axon training apart (without them,
+        the widget shows the spikes only);
       * `:classes` — class names, for targets that are classes;
       * `:run` — only this run's spikes;
       * `:recording` — the spikes of a recording (a `.tvr` file) instead of a live
@@ -45,6 +49,9 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
       if is_nil(opts[:model]) != is_nil(opts[:loss]),
         do: raise(ArgumentError, "TrainViz.Kino.Flight.new/1: model: and loss: go together")
+
+      if opts[:model] != nil and not Code.ensure_loaded?(Axon.Loop),
+        do: raise(ArgumentError, "TrainViz.Kino.Flight.new/1: model: needs Axon")
 
       spikes =
         case opts[:recording] do
@@ -121,30 +128,49 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
     end
 
     # One spike at a time, away from the widget: per-example gradients take a while.
-    defp explain_next(%{assigns: %{model: nil}} = ctx), do: ctx
+    # Those the training took apart itself (in Python) only need reading.
     defp explain_next(%{assigns: %{computing: {_, _}}} = ctx), do: ctx
 
     defp explain_next(ctx) do
       a = ctx.assigns
 
-      case Enum.find_index(Enum.with_index(a.spikes), fn {_, i} ->
-             not Map.has_key?(a.explained, i)
-           end) do
+      next =
+        Enum.find_index(Enum.with_index(a.spikes), fn {s, i} ->
+          not Map.has_key?(a.explained, i) and (Flight.explained?(s) or a.model != nil)
+        end)
+
+      case next do
         nil ->
           ctx
 
         i ->
           spike = Enum.at(a.spikes, i)
-          me = self()
-          opts = if a.classes, do: [classes: a.classes], else: []
 
-          {_pid, ref} =
-            spawn_monitor(fn ->
-              send(me, {:explained, i, Flight.explain(spike, a.model, a.loss, opts)})
-            end)
-
-          assign(ctx, computing: {ref, i})
+          if Flight.explained?(spike) do
+            ctx
+            |> assign(explained: Map.put(a.explained, i, Flight.explain(spike)))
+            |> explain_next()
+          else
+            assign(ctx, computing: {explain_away(spike, i, a), i})
+          end
       end
+    end
+
+    if Code.ensure_loaded?(Axon.Loop) do
+      defp explain_away(spike, i, a) do
+        me = self()
+        opts = if a.classes, do: [classes: a.classes], else: []
+
+        {_pid, ref} =
+          spawn_monitor(fn ->
+            send(me, {:explained, i, Flight.explain(spike, a.model, a.loss, opts)})
+          end)
+
+        ref
+      end
+    else
+      # Without Axon there is no model (new/1 refuses one): never called.
+      defp explain_away(_spike, _i, _a), do: make_ref()
     end
 
     defp payload(a) do
@@ -166,17 +192,18 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
               median: s.median,
               ratio: s.ratio,
               window: s.window || [],
-              kept: match?(%{batch: {_, _}}, s.flight),
-              explain: explanation(a, i)
+              kept: match?(%{batch: {_, _}}, s.flight) or match?(%{explained: _}, s.flight),
+              explain: explanation(a, i, s)
             }
           end)
       }
     end
 
-    defp explanation(a, i) do
+    defp explanation(a, i, spike) do
       case {a.explained[i], a.computing} do
         {nil, {_, ^i}} -> %{state: "computing"}
-        {nil, _} -> nil
+        # An Axon spike, without the model and loss to take it apart.
+        {nil, _} -> if a.model == nil and not Flight.explained?(spike), do: %{state: "model"}
         {:failed, _} -> %{state: "failed"}
         {%{examples: nil, text: text}, _} -> %{state: "none", text: text}
         {r, _} -> encode(r)
@@ -198,7 +225,7 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
         examples:
           Enum.map(
             shown,
-            &Map.take(&1, [:row, :loss, :share, :norm, :target, :prediction, :input])
+            &Map.take(&1, [:row, :index, :loss, :share, :norm, :target, :prediction, :input])
           ),
         layers: r.layers
       }

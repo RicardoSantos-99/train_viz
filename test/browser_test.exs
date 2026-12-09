@@ -163,6 +163,8 @@ defmodule TrainViz.BrowserTest do
     others = [
       flight:
         K.Flight.new(run: "fl", model: fl_model, loss: :mean_squared_error, id: id.(:flight)),
+      # The loss spikes of a training in Python, taken apart where it trained.
+      flight_events: K.Flight.new(run: "pyfl", id: id.(:flight_events)),
       # The examples of a training whose predictions come with its events (from Python).
       examples_events: K.Examples.new(run: "ev", classes: classes, id: id.(:examples_events)),
       # The experiments a training runs itself (Run.what_if in Python), from their events.
@@ -278,6 +280,7 @@ defmodule TrainViz.BrowserTest do
     )
 
     what_if_events()
+    flight_events()
 
     for epoch <- 0..3 do
       {probs, _} = Nx.Random.uniform(Nx.Random.key(epoch), shape: {40, 3})
@@ -558,6 +561,45 @@ defmodule TrainViz.BrowserTest do
 
   # A training that branched after epoch 1, as the Python package sends it: three pairs
   # of branches, the treatment lower by about 0.05, the placebo spread by chance.
+  defp flight_events do
+    example = fn row, loss, share ->
+      %{
+        row: row,
+        index: 1000 + row,
+        loss: loss,
+        share: share,
+        norm: abs(share) * 4,
+        target: 2.0 + row / 10,
+        prediction: 2.1,
+        input: [row / 10, -1.0, 56.6]
+      }
+    end
+
+    examples =
+      [example.(3, 87.0, 0.9), example.(7, 1.2, 0.08)] ++
+        for(r <- [0, 1, 2, 4, 5, 6], do: example.(r, 0.1 * (r + 1), 0.005)) ++
+        [example.(8, 0.4, -0.01)]
+
+    TrainViz.emit(%{"loss" => 6.0}, %{
+      type: :spike,
+      run: "pyfl",
+      epoch: 0,
+      step: 234,
+      median: 1.0,
+      ratio: 6.0,
+      window: for(i <- 1..50, do: 1.0 + rem(i, 5) / 10),
+      flight: %{
+        index: 233,
+        explained: %{
+          n: 9,
+          examples: examples,
+          median_loss: 0.4,
+          layers: [%{name: "0", norm: 3.0}, %{name: "2", norm: 1.0}]
+        }
+      }
+    })
+  end
+
   defp what_if_events do
     emit = fn m, meta -> TrainViz.emit(m, meta) end
     # A training in Python that branches itself when asked (train= and state=).

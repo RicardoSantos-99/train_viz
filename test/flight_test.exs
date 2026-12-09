@@ -262,7 +262,7 @@ defmodule TrainViz.Kino.FlightTest do
     # Only the spikes of the run asked; none without model, nothing taken apart.
     assert %{spikes: []} = connect(TrainViz.Kino.Flight.new(recording: path, run: "other"))
 
-    assert %{spikes: [%{explain: nil}, _], model: false} =
+    assert %{spikes: [%{explain: %{state: "model"}}, _], model: false} =
              connect(TrainViz.Kino.Flight.new(recording: path))
 
     assert_raise ArgumentError, ~r/go together/, fn ->
@@ -271,6 +271,115 @@ defmodule TrainViz.Kino.FlightTest do
 
     assert_raise ArgumentError, ~r/recording:/, fn -> TrainViz.Kino.Flight.new(recording: 3) end
     File.rm_rf!(dir)
+  end
+
+  test "spikes taken apart where they trained (a training in Python)" do
+    example = fn row, loss, share ->
+      %{
+        row: row,
+        index: 40 + row,
+        loss: loss,
+        share: share,
+        norm: share * 3,
+        target: 1.0,
+        prediction: 1.1,
+        input: [row * 1.0]
+      }
+    end
+
+    explained = %{
+      n: 4,
+      examples: [
+        example.(0, 0.1, 0.05),
+        example.(1, 30.0, 0.9),
+        example.(2, 0.2, 0.03),
+        example.(3, 50.0, 0.02)
+      ],
+      median_loss: 0.2,
+      layers: [%{name: "0", norm: 0.5}, %{name: "2", norm: 2.0}]
+    }
+
+    widget = TrainViz.Kino.Flight.new(run: "pyfl", id: :kino_flight_python)
+    assert %{spikes: [], model: false} = connect(widget)
+
+    for {step, flight} <- [
+          {31, %{index: 30, explained: explained}},
+          {40, %{index: 4, error: "no batch: give batch=(x, y) to run.step()"}},
+          {50, %{index: 9}},
+          {60, nil}
+        ] do
+      TrainViz.emit(%{"loss" => 9.0}, %{
+        type: :spike,
+        run: "pyfl",
+        epoch: 0,
+        step: step,
+        median: 1.0,
+        ratio: 9.0,
+        window: [1.0, 1.1],
+        flight: flight
+      })
+    end
+
+    assert_broadcast_event(widget, "update", %{spikes: [_, _, _, _]}, 5000)
+    assert %{model: false, spikes: [a, b, c, d]} = connect(widget)
+
+    assert %{kept: true, batch: 30, explain: %{state: "done", n: 4} = x} = a
+    assert [%{row: 1, index: 41, share: 0.9} | _] = x.examples
+    assert x.carry == %{k: 1, share: 0.9} and hd(x.layers).name == "2"
+
+    assert x.text ==
+             "At step 31 (epoch 0) the loss of the batch was 9× the median of the steps " <>
+               "before. 1 of its 4 examples carries 90% of that step's gradient: example 41 " <>
+               "alone 90%, with a loss of 30 where the median example of the batch has 0.2. " <>
+               "The example with the largest loss, example 43 (50), carries 2% of the " <>
+               "step's gradient."
+
+    assert %{kept: false, explain: %{state: "none", text: "The examples of this step" <> _}} = b
+    assert b.explain.text =~ "no batch: give batch=(x, y) to run.step()."
+    assert %{kept: false, explain: %{state: "none", text: text}} = c
+    assert text =~ "did not take this step apart"
+    assert %{kept: false, explain: %{state: "none", text: text}} = d
+    assert text =~ "keep"
+
+    # explain/4 (with Axon) says the same of them, and explain/2 limits as it does.
+    spike =
+      TrainViz.Flight.spike(%{"loss" => 9.0}, %{
+        step: 31,
+        epoch: 0,
+        median: 1.0,
+        ratio: 9.0,
+        flight: %{explained: explained}
+      })
+
+    assert TrainViz.Flight.explain(spike, F.model(), :mean_squared_error).text =~ "example 41"
+    assert [%{index: 41}] = TrainViz.Flight.explain(spike, limit: 1).examples
+    assert_raise ArgumentError, ~r/limit/, fn -> TrainViz.Flight.explain(spike, limit: 0) end
+
+    TrainViz.stop(:kino_flight_python)
+
+    # Without a model, a kept Axon spike asks for one, while one beyond keep says why.
+    axon = TrainViz.Kino.Flight.new(run: "axfl", id: :kino_flight_axon)
+    kept = %{batch: {Nx.tensor([[1.0]]), Nx.tensor([[1.0]])}, index: 0, model_state: %{}}
+
+    for {step, flight} <- [{31, kept}, {40, nil}] do
+      TrainViz.emit(%{"loss" => 9.0}, %{
+        type: :spike,
+        run: "axfl",
+        epoch: 0,
+        step: step,
+        median: 1.0,
+        ratio: 9.0,
+        window: [],
+        flight: flight
+      })
+    end
+
+    assert_broadcast_event(axon, "update", %{spikes: [_, _]}, 5000)
+
+    assert %{spikes: [%{explain: %{state: "model"}}, %{explain: %{state: "none"}}]} =
+             connect(axon)
+
+    TrainViz.stop(:kino_flight_axon)
   end
 
   test "targets given as class indices are shown by their names" do

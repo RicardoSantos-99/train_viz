@@ -64,7 +64,9 @@ defmodule TrainViz.Python do
             hyperparams status completed halted failed value previous reason error
             checkpoint nan infinity neg_infinity examples index label p margin predicted
             confidence forked_from what_if experiment role seed seeds variant treatment
-            placebo fork variants branchable asked adopt)a
+            placebo fork variants branchable asked adopt decide spike median ratio window
+            flight explained findings source key wait id level title detail hint row share
+            norm target prediction input n median_loss layers name)a
 
   @doc false
   def atoms, do: @atoms
@@ -163,12 +165,13 @@ defmodule TrainViz.Python do
     case decode(object) do
       {_t, measurements, %{type: type, run: run} = meta} when is_map(measurements) ->
         if type == :start, do: TrainViz.Control.reset(run)
-        # The handlers have decided on it (TrainViz.Diagnosis, at the end of an epoch).
+        # The handlers have decided on it (TrainViz.Diagnosis: the end of an epoch, a
+        # loss spike).
         TrainViz.emit(measurements, meta)
 
         cond do
           type == :done -> %{state | boxes: Map.delete(state.boxes, to_string(run))}
-          type in [:start, :epoch] -> decided(state, to_string(run), type, meta)
+          is_integer(meta[:decide]) -> decided(state, to_string(run), meta.decide)
           true -> state
         end
 
@@ -185,17 +188,15 @@ defmodule TrainViz.Python do
     _ -> nil
   end
 
-  # The end of an epoch waits until it is decided (train_viz's Run.epoch): the
-  # requests made meanwhile (a breakpoint's pause, an experiment) go with the answer.
-  defp decided(state, run, type, meta) do
+  # The training waits until the events it numbers (`decide`: the end of an epoch, a
+  # loss spike) are decided (train_viz's Run): the requests made meanwhile (a
+  # breakpoint's pause, an experiment) go with the answer.
+  defp decided(state, run, decided) do
     case state.boxes[run] do
       nil ->
         state
 
       b ->
-        epoch = if is_integer(meta[:epoch]), do: meta.epoch, else: 0
-        decided = if type == :start, do: epoch - 1, else: epoch
-
         case push(run, b, decided) do
           nil -> %{state | boxes: Map.delete(state.boxes, run)}
           b -> put_in(state.boxes[run], b)

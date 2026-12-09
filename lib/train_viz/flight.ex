@@ -1,101 +1,173 @@
-if Code.ensure_loaded?(Axon.Loop) do
-  defmodule TrainViz.Flight do
-    @moduledoc """
-    A flight recorder for loss spikes: which examples made the loss jump?
+defmodule TrainViz.Flight do
+  @moduledoc """
+  A flight recorder for loss spikes: which examples made the loss jump?
 
-    The loss of a training goes up from one step to the next by a factor of five, then
-    comes back down. The curve shows that it happened, not why. The recorder keeps, at
-    every step, the batch about to be trained on and the state the step starts from
-    (references, not copies); when the loss of a step is far above the steps before it,
-    it keeps those two, and `explain/4` takes the step apart, example by example.
+  The loss of a training goes up from one step to the next by a factor of five, then
+  comes back down. The curve shows that it happened, not why. The recorder keeps, at
+  every step, the batch about to be trained on and the state the step starts from
+  (references, not copies); when the loss of a step is far above the steps before it,
+  it keeps those two, and `explain/4` takes the step apart, example by example.
 
-        loop
-        |> TrainViz.Axon.attach(run: "r", flight: true)
-        |> Axon.Loop.run(TrainViz.Flight.batches(train), Axon.ModelState.empty(), epochs: 10)
+      loop
+      |> TrainViz.Axon.attach(run: "r", flight: true)
+      |> Axon.Loop.run(TrainViz.Flight.batches(train), Axon.ModelState.empty(), epochs: 10)
 
-        TrainViz.Kino.Flight.new(run: "r", model: model, loss: :mean_squared_error)
+      TrainViz.Kino.Flight.new(run: "r", model: model, loss: :mean_squared_error)
 
-    `flight: true` in `TrainViz.Axon.attach/2` measures the loss of each step (from
-    Axon's running mean: a read of the loss at every step) and calls a step a **spike**
-    when its loss is `factor` times (4) the median of the last `window` (50) steps
-    (from the 21st step of a training on, and 4 steps at least after the previous one). A
-    spike is a `:spike` event (its step, its loss, the median, the losses before it)
-    and a finding of the diagnosis (`"loss_spike"`, source `flight`), so that
-    `TrainViz.Diagnosis.act(%{"loss_spike" => :break})` stops the training right after
-    it. The first `keep`
-    (5) spikes of a training also keep their batch and the weights before the step, as
-    a checkpoint does: in the event, and in the recording.
+  `flight: true` in `TrainViz.Axon.attach/2` measures the loss of each step (from
+  Axon's running mean: a read of the loss at every step) and calls a step a **spike**
+  when its loss is `factor` times (4) the median of the last `window` (50) steps
+  (from the 21st step of a training on, and 4 steps at least after the previous one). A
+  spike is a `:spike` event (its step, its loss, the median, the losses before it)
+  and a finding of the diagnosis (`"loss_spike"`, source `flight`), so that
+  `TrainViz.Diagnosis.act(%{"loss_spike" => :break})` stops the training right after
+  it. The first `keep`
+  (5) spikes of a training also keep their batch and the weights before the step, as
+  a checkpoint does: in the event, and in the recording.
 
-    The batch is only known when the data goes through `batches/1`, which tells the
-    training process which batch it is about to train on.
+  The batch is only known when the data goes through `batches/1`, which tells the
+  training process which batch it is about to train on.
 
-    ## What explain/4 says
+  A training in Python (PyTorch) finds its spikes the same way and takes them apart
+  itself (`flight=` in `run.start()`: see `guides/from_python.md`); its spikes carry
+  the shares already, and `explain/2` reads them, without Axon. `spikes/1`,
+  `collect/1` and `TrainViz.Kino.Flight` take both.
 
-    The gradient of a step is the sum of the gradients of its examples. Each example's
-    **share** is how much of that sum goes its way: its gradient projected on the
-    step's gradient, divided by the step's gradient's length squared. The shares add up
-    to 1; a negative share pulls against the step. A spike carried by a few examples
-    (one mislabeled point, an outlier of the target) shows as one or two shares near 1;
-    a spike spread over the batch (a learning rate too high, an unlucky batch) as many
-    small ones. The shares are computed with the weights before the step, in inference
-    mode (no dropout).
-    """
+  ## What explain/4 says
 
-    alias TrainViz.Checkpoint
+  The gradient of a step is the sum of the gradients of its examples. Each example's
+  **share** is how much of that sum goes its way: its gradient projected on the
+  step's gradient, divided by the step's gradient's length squared. The shares add up
+  to 1; a negative share pulls against the step. A spike carried by a few examples
+  (one mislabeled point, an outlier of the target) shows as one or two shares near 1;
+  a spike spread over the batch (a learning rate too high, an unlucky batch) as many
+  small ones. The shares are computed with the weights before the step, in inference
+  mode (no dropout).
+  """
 
-    @doc """
-    Passes the batches of `data` through, telling the training process which one it is
-    about to train on, for the flight recorder of `TrainViz.Axon.attach/2`
-    (`flight: true`). Give it to `Axon.Loop.run/4` instead of `data`.
-    """
-    def batches(data) do
-      Stream.transform(data, 0, fn batch, k ->
-        Process.put({__MODULE__, :batch}, {k, batch})
-        {[batch], k + 1}
-      end)
+  @doc """
+  Passes the batches of `data` through, telling the training process which one it is
+  about to train on, for the flight recorder of `TrainViz.Axon.attach/2`
+  (`flight: true`). Give it to `Axon.Loop.run/4` instead of `data`.
+  """
+  def batches(data) do
+    Stream.transform(data, 0, fn batch, k ->
+      Process.put({__MODULE__, :batch}, {k, batch})
+      {[batch], k + 1}
+    end)
+  end
+
+  @doc """
+  Collects the spikes of the trainings that run from now on (option `:run`: only this
+  one), for `spikes/1`. Returns the collector's pid. Collecting again with the same
+  `:id` (default `TrainViz.Flight`) and `:run` replaces the previous collector.
+  """
+  def collect(opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(run id)a, "TrainViz.Flight.collect/1")
+    {:ok, pid} = Agent.start(fn -> [] end)
+    id = Keyword.get(opts, :id, __MODULE__)
+
+    TrainViz.listen(
+      id,
+      fn m, meta ->
+        if meta[:type] == :spike, do: Agent.update(pid, &(&1 ++ [spike(m, meta)]))
+      end,
+      Keyword.take(opts, [:run])
+    )
+
+    pid
+  end
+
+  @doc """
+  The spikes collected by `collect/1` (a pid), or those of a recording (a path), in
+  order: maps with `:run`, `:epoch`, `:step`, `:loss`, `:median`, `:ratio`,
+  `:window` (the losses of the steps before) and `:flight` (`%{batch, index,
+  model_state}` for Axon, `%{index, explained}` or `%{index, error}` from Python, or
+  `nil` beyond the first `keep`).
+  """
+  def spikes(pid) when is_pid(pid), do: Agent.get(pid, & &1)
+
+  def spikes(path) when is_binary(path) do
+    for %{measurements: m, metadata: %{type: :spike} = meta} <- TrainViz.Recorder.read(path),
+        do: spike(m, meta)
+  end
+
+  @doc false
+  def spike(m, meta) do
+    meta
+    |> Map.take([:run, :epoch, :step, :median, :ratio, :window, :flight])
+    |> Map.put(:loss, m["loss"])
+  end
+
+  @doc """
+  Takes apart a spike that the training took apart itself (a training in Python with
+  `flight={"model": model, "loss": loss_fn}`: see `guides/from_python.md`): the same
+  result as `explain/4`, from the shares it sent. Option `:limit`.
+  """
+  def explain(spike, opts \\ []) when is_list(opts) do
+    TrainViz.Args.options!(opts, [:limit], "TrainViz.Flight.explain/2")
+    limit!(opts[:limit])
+    head = head(spike)
+
+    case spike[:flight] do
+      %{explained: %{examples: [_ | _] = examples} = x} ->
+        ranked = Enum.sort_by(examples, &(-&1.share))
+
+        head
+        |> Map.merge(%{
+          n: x.n,
+          examples: ranked,
+          carry: carry(ranked),
+          median_loss: x.median_loss,
+          layers: Enum.sort_by(x.layers, &(-&1.norm))
+        })
+        |> with_text()
+        |> limited(opts[:limit])
+
+      %{error: error} ->
+        Map.merge(head, %{
+          examples: nil,
+          text: "The examples of this step could not be taken apart: #{error}."
+        })
+
+      %{} ->
+        Map.merge(head, %{
+          examples: nil,
+          text:
+            "The training did not take this step apart: in Python, give flight=" <>
+              "{\"model\": model, \"loss\": loss_fn} to run.start() and batch=(x, y) to " <>
+              "run.step()."
+        })
+
+      nil ->
+        Map.merge(head, %{
+          examples: nil,
+          text:
+            "Only the first spikes of a training keep their batch to be taken apart " <>
+              "(keep, in the flight recorder's options: 5 by default)."
+        })
     end
+  end
 
-    @doc """
-    Collects the spikes of the trainings that run from now on (option `:run`: only this
-    one), for `spikes/1`. Returns the collector's pid. Collecting again with the same
-    `:id` (default `TrainViz.Flight`) and `:run` replaces the previous collector.
-    """
-    def collect(opts \\ []) do
-      TrainViz.Args.options!(opts, ~w(run id)a, "TrainViz.Flight.collect/1")
-      {:ok, pid} = Agent.start(fn -> [] end)
-      id = Keyword.get(opts, :id, __MODULE__)
+  @doc false
+  # Can explain/2 say all there is (taken apart where it trained, or tried to be; or
+  # not kept), rather than explain/4 here with Axon?
+  def explained?(%{flight: nil}), do: true
+  def explained?(%{flight: %{index: _} = flight}), do: not Map.has_key?(flight, :model_state)
+  def explained?(_spike), do: false
 
-      TrainViz.listen(
-        id,
-        fn m, meta ->
-          if meta[:type] == :spike, do: Agent.update(pid, &(&1 ++ [spike(m, meta)]))
-        end,
-        Keyword.take(opts, [:run])
-      )
+  defp head(spike) do
+    spike
+    |> Map.take([:step, :epoch, :loss, :median, :ratio])
+    |> Map.put(:batch, get_in(spike, [:flight, :index]))
+  end
 
-      pid
-    end
+  defp limit!(limit) do
+    unless limit == nil or (is_integer(limit) and limit > 0),
+      do: raise(ArgumentError, "limit: must be a positive integer, got: #{inspect(limit)}")
+  end
 
-    @doc """
-    The spikes collected by `collect/1` (a pid), or those of a recording (a path), in
-    order: maps with `:run`, `:epoch`, `:step`, `:loss`, `:median`, `:ratio`,
-    `:window` (the losses of the steps before) and `:flight` (`%{batch, model_state}`,
-    or `nil` beyond the first `keep`).
-    """
-    def spikes(pid) when is_pid(pid), do: Agent.get(pid, & &1)
-
-    def spikes(path) when is_binary(path) do
-      for %{measurements: m, metadata: %{type: :spike} = meta} <- TrainViz.Recorder.read(path),
-          do: spike(m, meta)
-    end
-
-    @doc false
-    def spike(m, meta) do
-      meta
-      |> Map.take([:run, :epoch, :step, :median, :ratio, :window, :flight])
-      |> Map.put(:loss, m["loss"])
-    end
-
+  if Code.ensure_loaded?(Axon.Loop) do
     @doc """
     Takes a spike apart: the loss and the share of the step's gradient of each example
     of its batch (see the moduledoc), with `model` (the Axon model trained) and `loss`
@@ -117,18 +189,19 @@ if Code.ensure_loaded?(Axon.Loop) do
     def explain(spike, model, loss, opts \\ []) do
       TrainViz.Args.options!(opts, ~w(classes limit)a, "TrainViz.Flight.explain/4")
 
-      unless opts[:limit] == nil or (is_integer(opts[:limit]) and opts[:limit] > 0),
-        do:
-          raise(ArgumentError, "limit: must be a positive integer, got: #{inspect(opts[:limit])}")
-
-      head =
-        spike
-        |> Map.take([:step, :epoch, :loss, :median, :ratio])
-        |> Map.put(:batch, get_in(spike, [:flight, :index]))
+      limit!(opts[:limit])
+      head = head(spike)
 
       case spike[:flight] do
+        # Taken apart in Python already.
+        %{} = f when not is_map_key(f, :model_state) ->
+          explain(spike, Keyword.take(opts, [:limit]))
+
         %{batch: {x, y}, model_state: %{} = state} when not is_nil(x) ->
-          head |> Map.merge(take_apart(state, x, y, model, loss, opts)) |> with_text()
+          head
+          |> Map.merge(take_apart(state, x, y, model, loss, opts))
+          |> with_text()
+          |> limited(opts[:limit])
 
         %{batch: nil} ->
           Map.merge(head, %{
@@ -149,7 +222,7 @@ if Code.ensure_loaded?(Axon.Loop) do
     end
 
     defp take_apart(state, x, y, model, loss, opts) do
-      state = Checkpoint.copy(state)
+      state = TrainViz.Checkpoint.copy(state)
       {_init, predict} = Axon.build(model)
       per_example = per_example(loss)
       summed = fn y, p -> per_example.(y, p) |> Nx.sum() end
@@ -188,7 +261,7 @@ if Code.ensure_loaded?(Axon.Loop) do
 
       %{
         n: n,
-        examples: if(opts[:limit], do: Enum.take(ranked, opts[:limit]), else: ranked),
+        examples: ranked,
         carry: carry(ranked),
         median_loss: losses |> Enum.sort() |> Enum.at(div(n, 2)),
         layers:
@@ -270,40 +343,57 @@ if Code.ensure_loaded?(Axon.Loop) do
     end
 
     defp sum_sq(t), do: t |> Nx.multiply(t) |> Nx.sum() |> Nx.to_number()
-
-    defp carry(ranked) do
-      Enum.reduce_while(ranked, {0, 0.0}, fn e, {k, sum} ->
-        if sum >= 0.5, do: {:halt, {k, sum}}, else: {:cont, {k + 1, sum + e.share}}
-      end)
-      |> then(fn {k, share} -> %{k: k, share: share} end)
-    end
-
-    defp with_text(r) do
-      head =
-        "At step #{r.step} (epoch #{r.epoch}) the loss of the batch was " <>
-          "#{TrainViz.WhatIf.num(r.ratio)}× the median of the steps before. "
-
-      %{k: k, share: share} = r.carry
-      top = hd(r.examples)
-
-      body =
-        cond do
-          k <= 2 and k * 4 <= r.n ->
-            "#{k} of its #{r.n} examples #{if k == 1, do: "carries", else: "carry"} " <>
-              "#{pct(share)} of that step's gradient: " <>
-              "row #{top.row} alone #{pct(top.share)}, with a loss of " <>
-              "#{TrainViz.WhatIf.num(top.loss)} where the median example of the batch has " <>
-              "#{TrainViz.WhatIf.num(r.median_loss)}."
-
-          true ->
-            "No few examples explain it: it takes #{k} of the #{r.n} to carry half of the " <>
-              "step's gradient, which points at the step as a whole (the learning rate, " <>
-              "the batch's mix) rather than at its examples."
-        end
-
-      Map.put(r, :text, head <> body)
-    end
-
-    defp pct(x), do: "#{round(x * 100)}%"
   end
+
+  defp carry(ranked) do
+    Enum.reduce_while(ranked, {0, 0.0}, fn e, {k, sum} ->
+      if sum >= 0.5, do: {:halt, {k, sum}}, else: {:cont, {k + 1, sum + e.share}}
+    end)
+    |> then(fn {k, share} -> %{k: k, share: share} end)
+  end
+
+  defp with_text(r) do
+    head =
+      "At step #{r.step} (epoch #{r.epoch}) the loss of the batch was " <>
+        "#{TrainViz.WhatIf.num(r.ratio)}× the median of the steps before. "
+
+    %{k: k, share: share} = r.carry
+    top = hd(r.examples)
+    largest = Enum.max_by(r.examples, & &1.loss)
+
+    body =
+      cond do
+        k <= 2 and k * 4 <= r.n ->
+          "#{k} of its #{r.n} examples #{if k == 1, do: "carries", else: "carry"} " <>
+            "#{pct(share)} of that step's gradient: " <>
+            "#{who(top)} alone #{pct(top.share)}, with a loss of " <>
+            "#{TrainViz.WhatIf.num(top.loss)} where the median example of the batch has " <>
+            "#{TrainViz.WhatIf.num(r.median_loss)}."
+
+        true ->
+          "No few examples explain it: it takes #{k} of the #{r.n} to carry half of the " <>
+            "step's gradient, which points at the step as a whole (the learning rate, " <>
+            "the batch's mix) rather than at its examples."
+      end
+
+    # The loss of an example and its pull on the weights can differ: an outlier of the
+    # inputs pulls hard with a small loss; a wrong target where the model is flat, little.
+    tail =
+      if largest.row != top.row and largest.loss > top.loss,
+        do:
+          " The example with the largest loss, #{who(largest)} " <>
+            "(#{TrainViz.WhatIf.num(largest.loss)}), carries #{pct(largest.share)} of the " <>
+            "step's gradient.",
+        else: ""
+
+    Map.put(r, :text, head <> body <> tail)
+  end
+
+  defp who(%{index: index}) when index != nil, do: "example #{index}"
+  defp who(e), do: "row #{e.row}"
+
+  defp limited(r, nil), do: r
+  defp limited(r, limit), do: %{r | examples: Enum.take(r.examples, limit)}
+
+  defp pct(x), do: "#{round(x * 100)}%"
 end

@@ -379,6 +379,63 @@ defmodule TrainViz.PythonTest do
     TrainViz.stop(:python_asked_widget)
   end
 
+  # A training whose loss jumps at step 30, with the flight recorder: it prints the step
+  # it was paused at (a step that waited).
+  @spikes """
+  import sys, time
+  sys.path.insert(0, sys.argv[1])
+  import train_viz
+
+  run = train_viz.Run("pyspike", path=sys.argv[2], git=False)
+  run.start(epochs=2, steps_per_epoch=40, flight=True)
+  paused_at = None
+  for epoch in range(2):
+      for step in range(40):
+          i = epoch * 40 + step + 1
+          began = time.monotonic()
+          run.step(loss=9.0 if i == 30 else 1.0 + (i % 3) / 10)
+          if paused_at is None and time.monotonic() - began > 0.3:
+              paused_at = i
+          time.sleep(0.01)
+      run.epoch()
+  run.done()
+  print(paused_at)
+  """
+
+  test "a loss spike in Python: its finding breaks the training, its recording keeps it",
+       %{tmp_dir: dir} do
+    path = Path.join(dir, "spikes.tvr")
+    script = Path.join(dir, "spikes.py")
+    File.write!(script, @spikes)
+
+    TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "pyspike", id: :python_spike_act)
+    tail = Remote.tail(path, poll: 30, id: :python_spike_tail, from: :start)
+    training = Task.async(fn -> python([script, Python.path(), path]) end)
+
+    assert_receive {:event, %{"loss" => 9.0}, %{type: :spike, run: "pyspike"} = spike}, 10_000
+    assert %{step: 30, epoch: 0, flight: %{index: 29}} = spike
+    assert length(spike.window) == 29 and spike.median == 1.1
+
+    assert_receive {:event, _, %{type: :findings, source: "flight", wait: true} = f}, 5000
+    assert [%{id: "loss_spike", title: "Loss spike at step 30"}] = f.findings
+    assert_receive {:event, _, %{type: :change, change: :break, run: "pyspike"}}, 5000
+
+    Process.sleep(500)
+    Control.request("pyspike", :resume)
+    assert {:ok, {out, 0}} = Task.yield(training, 30_000)
+    # Through a file, the pause comes a few steps after the spike.
+    assert String.to_integer(String.trim(out)) in 30..40
+    Remote.stop(tail)
+    TrainViz.stop(:python_spike_act)
+    Control.reset("pyspike")
+
+    assert [%{step: 30, loss: 9.0, flight: %{index: 29}} = read] = TrainViz.Flight.spikes(path)
+    assert TrainViz.Flight.explain(read).text =~ "did not take this step apart"
+
+    widget = TrainViz.Kino.Flight.new(recording: path)
+    assert %{live: false, spikes: [%{step: 30, explain: %{state: "none"}}]} = connect(widget)
+  end
+
   test "the listener emits what Python sends, and forgets a run once done" do
     pid = Python.listen(id: :python_listen, path: false)
 

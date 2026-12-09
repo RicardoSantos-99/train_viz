@@ -71,8 +71,9 @@ Python run:
 * **Breakpoints**: at the end of each epoch, `run.epoch` waits until TrainViz has
   decided on it, as an Axon training does: a finding that `TrainViz.Diagnosis.act/2`
   (or `TrainViz.Kino.Diagnosis` with `on:`) answers with `:break` pauses the training
-  *at the end of that epoch*, before the next one starts. Without a decision to make,
-  the wait is the time Elixir takes to read the event: a few milliseconds.
+  *at the end of that epoch*, before the next one starts; a loss spike (below), right
+  after its step. Without a decision to make, the wait is the time Elixir takes to read
+  the event: a few milliseconds.
 
 `TrainViz.Python` writes these into the Python run while it trains (Python takes them
 at its next step, or at the end of the epoch). In a training that holds Python's lock
@@ -160,6 +161,44 @@ class predicted and its probability, computed in Python. `index` is the examples
 in the data, so the widget names them as the dataset does. A recording keeps them;
 `TrainViz.Examples.track/1` follows them without Kino. In Elixir, a loop that computes
 its own predictions sends the same with `TrainViz.Examples.emit/3`.
+
+## Loss spikes: which examples?
+
+`flight=` in `run.start()` is the flight recorder of `TrainViz.Flight`: a step whose
+loss is 4 times the median of the 50 steps before it is a spike, an event and a finding
+of the diagnosis (`"loss_spike"`, source `flight`), decided before the next step. Given
+the model and the loss function, the training takes the step apart itself, in Python,
+with the weights the step started from: the gradient of the step is the sum of its
+examples' gradients, and each example's share is how much of that sum goes its way
+(one example with most of it is a wrong target or an outlier).
+
+```python
+run.start(epochs=10, optimizer=optimizer,
+          flight={"model": model, "loss": torch.nn.functional.mse_loss})
+for epoch in range(10):
+    for x, y, index in loader:            # index: the rows of the batch in the data
+        loss = loss_fn(model(x), y)
+        optimizer.zero_grad()
+        loss.backward()
+        if not run.step(loss=loss, batch=(x, y, index)):   # before optimizer.step()
+            break
+        optimizer.step()
+    run.epoch(validation_loss=val_loss)
+```
+
+```elixir
+TrainViz.Kino.Flight.new(run: "resnet")
+```
+
+`flight=True` finds the spikes without taking them apart. The options are those of the
+Axon adapter (`factor`, `window`, `keep`: the first 5 spikes are taken apart), with
+`classes` (names, for targets that are classes). `run.step` before `optimizer.step()`
+gives the spike the weights its step started from; after it, the weights it left. The
+model's `.grad` and its mode (train or eval) are left as they were; dropout is off while
+the step is taken apart. Only the shares, losses, targets, predictions and the first 8
+inputs of each example cross, and a recording keeps them: `TrainViz.Kino.Flight.new(
+recording: path)` and `TrainViz.Flight.explain/2` read them back. Taking a step apart
+costs a backward pass per example of its batch.
 
 ## What if, against chance
 
@@ -261,11 +300,15 @@ next steps, so they run at the end of the next epoch.
 The weights stay in Python: the widgets that predict or look inside a model
 (Regression, Decision, Histograms, GradientFlow, Landscape) need an Axon model or a
 `TrainViz.Topology`. Sending tensors to Nx would cost a copy per epoch and Python's lock
-while it is made; it may come later. The examples cross as their predictions only, and
-the experiments of `run.what_if` as their branches' metrics (see above).
+while it is made; it may come later. The examples cross as their predictions only, the
+experiments of `run.what_if` as their branches' metrics, and the loss spikes as their
+examples' shares (see above).
 
 `notebooks/python.livemd` trains a PyTorch network on California housing, twice, drawn
 by the progress widget and the comparison, recorded, and stopped from the widget; then
 asks whether a lower learning rate from epoch 6 helps, with three pairs of branches
 (unclear) and eight (it helped, by less than chance alone spreads them), and offers
-the same question in the widget, asked of the training while it trains.
+the same question in the widget, asked of the training while it trains. Last, three
+prices typed with an extra zero: the flight recorder finds each typo's spikes, and
+three spikes of the data itself (an island district whose standardized indicator is
+56 standard deviations, and two prices at the census's cap).

@@ -25,7 +25,7 @@ dependencies = [
 Most neural networks are trained in Python. Can TrainViz's widgets draw a training
 written in PyTorch, and pause it, stop it or change its learning rate while it runs?
 And can it ask, as for an Axon training, whether a change would have helped or whether
-that was chance?
+that was chance, or which examples made the loss jump?
 
 Here the training is in Python cells (Livebook runs them with Pythonx, in the same
 operating system process as Elixir). The `train_viz` Python package, in this library's
@@ -273,6 +273,93 @@ run.done()
 
 The cell returns the learning rate the training ended with, and the change it went on
 with, if any.
+
+## Loss spikes
+
+Three prices of the training data are typed here with an extra zero, as happens: rows
+211, 977 and 1430 (1.08 becomes 10.8, and so on). The training goes on regardless: the
+mean of 32 losses hides one wrong target, except at the steps whose batch holds it,
+where the loss jumps.
+
+`flight=` in `run.start()` is the flight recorder (as `flight: true` is for Axon, in
+`notebooks/loss_spikes.livemd`): a step whose loss is four times the median of the 50
+steps before it is a spike, an event and a finding of the diagnosis. Given the model
+and the loss function, the training also takes the step apart, example by example: the
+gradient of a step is the sum of its examples' gradients, and each example's **share**
+is how much of that sum goes its way (the shares add up to 1). The batch goes to
+`run.step` with the rows' indices in the data, before `optimizer.step()`, so that the
+step is taken apart from the weights it started from; `keep` is how many spikes are
+taken apart (5 by default).
+
+```elixir
+TrainViz.Kino.Flight.new(run: "adam, typos")
+```
+
+A breakpoint on the finding would pause the training right after the step that jumped
+(the training waits for TrainViz's decision before its next step):
+
+<!-- livebook:{"force_markdown":true} -->
+
+```elixir
+TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "adam, typos")
+```
+
+```python
+typos = [211, 977, 1430]
+y_typed = y.clone()
+y_typed[typos] *= 10
+
+torch.manual_seed(0)
+model = net()
+optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+mse = torch.nn.functional.mse_loss
+run = train_viz.Run("adam, typos", pid=tv, hyperparams={"optimizer": "Adam"})
+run.start(epochs=3, steps_per_epoch=len(x) // 32, optimizer=optimizer,
+          flight={"model": model, "loss": mse, "keep": 10})
+for e in range(3):
+    order = torch.randperm(len(x))
+    for i in range(0, len(x) - 31, 32):
+        idx = order[i:i + 32]
+        loss = mse(model(x[idx]), y_typed[idx])
+        optimizer.zero_grad()
+        loss.backward()
+        # Before optimizer.step(): the step is taken apart from the weights it started from.
+        if not run.step(loss=loss, batch=(x[idx], y_typed[idx], idx)):
+            break
+        optimizer.step()
+    with torch.no_grad():
+        if not run.epoch(validation_loss=mse(model(xv), yv)):
+            break
+run.done()
+[(t, round(y[t].item(), 2), round(y_typed[t].item(), 1)) for t in typos]
+```
+
+Ten spikes in three epochs, and seven have a typo in their batch, found again each time
+its batch comes round: row 211 at steps 234, 909 and 1246, with 93% to 104% of each
+step's gradient; 977 at 887 and 1120 (73% and 55%); 1430 at 520 (33%) and at 370.
+
+Three spikes are the data's own. At step 196, district 10024, valued at 4.5 and
+predicted at 20.7, carries 103% of the step:
+
+```elixir
+{Enum.at(x_train, 10024), Enum.at(y_train, 10024)}
+```
+
+It is on Santa Catalina Island (longitude -118.32, latitude 33.34), one of the five
+`ISLAND` districts, all five in the training data. The column that marks them is 1 for
+one district in 3,200 and 0 for the others; standardized, it is 56.6 for an island, and
+the weights that read it get a gradient 56 times what a 1 would give them. At step 370 it is another island,
+13995, that carries 90% of the step's gradient with a loss of 2.17, while the largest
+loss of the batch, the typo of row 1430 (54), carries 5%: the loss jumped for one
+example and the weights for another. At step 1449, two districts valued at 5.00001,
+the cap of the census (a house above 500,000 is 500,001), carry 74%. One spike only,
+at step 1254, is spread over its batch: it takes 4 of its 32 examples to carry half of
+it.
+
+Without the typos, the same training spikes twice: at step 196 for the island, and at
+1449 for the capped districts. Standardizing the eight numbers only, and leaving the
+five indicator columns as 0 and 1, the island's spike is gone; the cap's stays, as it
+should: it is in the data.
 
 ## Afterwards
 

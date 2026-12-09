@@ -5,6 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import doctest
+import importlib.util
 import math
 import random
 import struct
@@ -18,6 +19,7 @@ from train_viz import etf, run as run_module, state as state_module
 from train_viz.etf import decode, encode, frame, read_frames
 
 A = Atom
+HAS_TORCH = importlib.util.find_spec("torch") is not None
 
 
 def load_tests(loader, tests, ignore):
@@ -356,6 +358,109 @@ class RunTest(unittest.TestCase):
         finally:
             run_module._DECISION_WAIT = wait
         self.assertIsNone(sink.box.decided)
+
+    def test_loss_spikes(self):
+        run = Run("fl", path=self.path, git=False)
+        run.start(epochs=2, steps_per_epoch=30, flight={"keep": 1, "window": 20})
+        for i in range(1, 61):
+            loss = 10.0 if i in (25, 27, 31) else 1.0 + (i % 5) / 10
+            run.step(loss=loss)
+            if i % 30 == 0:
+                run.epoch()
+        run.done()
+
+        evs = [(m, meta) for (_, m, meta) in events(self.path)[1:]]
+        spikes = [(m, meta) for m, meta in evs if meta["type"] == "spike"]
+        # Step 27 is too close to 25; 31 is the second spike, beyond keep.
+        self.assertEqual([meta["step"] for _, meta in spikes], [25, 31])
+        (m, first), (_, second) = spikes
+        self.assertEqual((m["loss"], first["epoch"], first["median"]), (10.0, 0, 1.2))
+        self.assertAlmostEqual(first["ratio"], 10.0 / 1.2)
+        self.assertEqual(len(first["window"]), 20)  # the steps before, as many as window
+        self.assertEqual(first["flight"], {"index": 24})
+        self.assertEqual((second["epoch"], second["flight"]), (1, None))
+
+        findings = [meta for _, meta in evs if meta["type"] == "findings"]
+        self.assertEqual([f["source"] for f in findings], ["flight", "flight"])
+        self.assertTrue(all(f["wait"] for f in findings))
+        self.assertEqual([f["findings"][0]["title"] for f in findings],
+                         ["Loss spike at step 25", "2 loss spikes, the last at step 31"])
+        self.assertIn("spikes at steps 25, 31.", findings[1]["findings"][0]["detail"])
+        # The events TrainViz decides on, numbered in order: the start, the spike, the
+        # end of the epoch, the second spike, the end of the next.
+        self.assertEqual([meta["decide"] for _, meta in evs if "decide" in meta],
+                         [1, 2, 3, 4, 5])
+        self.assertEqual([meta["type"] for _, meta in evs if "decide" in meta],
+                         ["start", "findings", "epoch", "findings", "epoch"])
+
+        for flight, error in [("x", TypeError), ({"model": object()}, ValueError),
+                              ({"loss": len}, ValueError), ({"factor": 1}, ValueError),
+                              ({"window": 10}, ValueError), ({"keep": -1}, ValueError),
+                              ({"model": object(), "loss": 3}, TypeError),
+                              ({"windo": 50}, ValueError)]:
+            with self.assertRaises(error, msg=repr(flight)):
+                Run("x", path=self.path, git=False).start(flight=flight)
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch is not installed")
+    def test_loss_spikes_taken_apart(self):
+        import torch
+
+        torch.manual_seed(0)
+        model = torch.nn.Sequential(torch.nn.Linear(4, 8), torch.nn.Tanh(),
+                                    torch.nn.Dropout(0.5), torch.nn.Linear(8, 1))
+        model[2].eval()  # kept in eval mode by the training: it stays so
+        opt = torch.optim.SGD(model.parameters(), lr=0.05)
+        w = torch.tensor([[1.0], [-2.0], [0.5], [3.0]])
+        loss_fn = torch.nn.functional.mse_loss
+        run = Run("pt", path=self.path, git=False)
+        run.start(epochs=1, steps_per_epoch=40,
+                  flight={"model": model, "loss": loss_fn, "keep": 2})
+        for i in range(40):
+            x = torch.randn(16, 4)
+            y = x @ w
+            if i in (30, 36):
+                y[5] = y[5] * 10 + 40  # a target typed wrong
+            loss = loss_fn(model(x), y)
+            opt.zero_grad()
+            loss.backward()
+            grads = [p.grad.clone() for p in model.parameters()]
+            # Before optimizer.step(): the weights are those the step starts from.
+            # The rows' indices in the data, as a shuffled training knows them.
+            run.step(loss=loss.item(),
+                     batch=(x, y, torch.arange(16) + 100 * i) if i != 36 else None)
+            self.assertEqual([m.training for m in model], [True, True, False, True])
+            for p, g in zip(model.parameters(), grads):
+                self.assertTrue(torch.equal(p.grad, g))  # .grad as the training left it
+            opt.step()
+        run.epoch()
+        run.done()
+
+        spikes = [meta for (_, _, meta) in events(self.path)[1:] if meta["type"] == "spike"]
+        self.assertEqual([s["step"] for s in spikes], [31, 37])
+        x = spikes[0]["flight"]["explained"]
+        self.assertEqual((spikes[0]["flight"]["index"], x["n"], len(x["examples"])), (30, 16, 16))
+        shares = {e["row"]: e["share"] for e in x["examples"]}
+        self.assertAlmostEqual(sum(shares.values()), 1.0, places=4)
+        self.assertEqual(max(shares, key=shares.get), 5)
+        self.assertGreater(shares[5], 0.5)
+        self.assertGreater(x["examples"][5]["loss"], 10 * x["median_loss"])
+        self.assertEqual((x["examples"][5]["row"], x["examples"][5]["index"]), (5, 3005))
+        self.assertEqual(sorted(layer["name"] for layer in x["layers"]), ["0", "3"])
+        self.assertEqual(spikes[1]["flight"],
+                         {"index": 36, "error": "no batch: give batch=(x, y) to run.step()"})
+
+        # A loss it cannot apply: the spike says why, and the training goes on.
+        run = Run("bad", path=self.path + "2", git=False)
+        run.start(flight={"model": model, "loss": lambda p, t: p.foo})
+        for i in range(30):
+            run.step(loss=1.0 if i not in (21, 27) else 9.0,
+                     batch=(torch.randn(2, 4), torch.zeros(2, 1), [7] if i == 27 else None))
+        run.done()
+        spikes = [meta for (_, _, meta) in events(self.path + "2")[1:]
+                  if meta["type"] == "spike"]
+        self.assertIn("AttributeError", spikes[0]["flight"]["error"])
+        self.assertEqual(spikes[1]["flight"]["error"],
+                         "ValueError: batch: 1 indices for 2 rows")
 
     def test_events_as_attach_emits_them(self):
         opt = Optimizer(0.01)

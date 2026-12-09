@@ -109,6 +109,9 @@ TrainViz.Diagnosis.act(%{"loss_spike" => :break}, run: "r")
 
 pauses the training right after the step, with the weights it left.
 
+A training in Python finds its spikes and takes them apart itself (`flight=` in
+`run.start()`, `batch=` in `run.step()`): see `guides/from_python.md`.
+
 ## Everything in one place
 
 Health is one analysis among several that find problems: the timing
