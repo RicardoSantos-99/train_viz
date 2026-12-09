@@ -101,7 +101,9 @@ defmodule TrainViz.Kino.GraphTest do
       model =
         Axon.input("x", shape: {nil, 2}) |> Axon.dense(3, activation: :tanh) |> Axon.dense(1)
 
-      %{opts: opts, history: [], stats: []} = connect(Graph.new(model, id: :test_views))
+      # Its own run: the trainings of other tests running at the same time are not its.
+      %{opts: opts, history: [], stats: []} =
+        connect(Graph.new(model, id: :test_views, run: "test_views"))
 
       assert opts.neurons
       assert opts.view == "neurons"

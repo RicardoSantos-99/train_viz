@@ -119,7 +119,8 @@ defmodule TrainViz.PerformanceTest do
       steps = Enum.filter(metas, &(&1.type == :step))
       epochs = Enum.filter(metas, &(&1.type == :epoch))
 
-      assert [%{timing: %{steps: 5} = t} | _] = steps
+      # Step events come after 5, 10... steps; the first step of the run is left out.
+      assert [%{step: 5, timing: %{steps: 4}}, %{step: 10, timing: %{steps: 5} = t} | _] = steps
       assert t.data >= 5 * 0.004
       assert t.compute > 0 and is_number(t.first_step)
 

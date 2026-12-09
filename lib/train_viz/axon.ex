@@ -16,7 +16,7 @@ if Code.ensure_loaded?(Axon) do
         )
 
     Options:
-      * `:every` — emit metrics every N iterations (default 10). Never on every step.
+      * `:every` — emit metrics after every N steps (default 10). Never on every step.
       * `:params` — include the parameters in the epoch events (default `true`; `false`
         keeps only the metrics, for widgets that do not need the weights).
       * `:run` — name of this training run, added to every event; widgets created with
@@ -173,7 +173,7 @@ if Code.ensure_loaded?(Axon) do
           loop,
           :iteration_completed,
           &step(&1, counter, every, run, timing?),
-          every: every
+          every_steps(every)
         )
 
       gradients = prepare_gradients(opts)
@@ -214,6 +214,7 @@ if Code.ensure_loaded?(Axon) do
           # resumed or forked state left off.
           {i, total} = resumed(state.step_state)
           :counters.put(counter, 1, i)
+          Process.put({__MODULE__, counter, :first_step}, i)
           Process.put({__MODULE__, {counter, :step}}, {i, total})
           Process.put({__MODULE__, {counter, :epoch}}, {i, total})
 
@@ -580,12 +581,28 @@ if Code.ensure_loaded?(Axon) do
       })
     end
 
+    # After `every` steps, then `2 * every`...: Axon's own `every: n` filter fires after
+    # steps 1, n + 1, 2n + 1...
+    defp every_steps(1), do: :always
+
+    defp every_steps(every), do: fn state, _event -> rem(steps(state), every) == 0 end
+
+    # The iterations of this run of the loop, from Axon's count of its events.
+    defp steps(%{event_counts: counts}) do
+      case counts[:iteration_completed] do
+        %{total: n} -> n
+        n when is_integer(n) -> n
+        _ -> 0
+      end
+    end
+
     # The first iteration of training is skipped: Axon still reports the loss as 0.0 there.
     defp step(%{epoch: 0, iteration: 0} = state, _, _, _, _), do: {:continue, state}
 
-    defp step(state, counter, every, {run, hyper}, timing?) do
+    defp step(state, counter, _every, {run, hyper}, timing?) do
       began = now()
-      :counters.add(counter, 1, every)
+      # The steps done so far (counted from those of a resumed state).
+      :counters.put(counter, 1, Process.get({__MODULE__, counter, :first_step}, 0) + steps(state))
 
       metrics = state.metrics |> TrainViz.to_numbers() |> interval_loss(state, {counter, :step})
 

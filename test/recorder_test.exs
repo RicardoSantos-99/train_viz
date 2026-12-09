@@ -88,7 +88,7 @@ defmodule TrainViz.RecorderTest do
     assert match?(%Axon.ModelState{}, result) or match?(%Axon.Loop.State{}, result)
     assert_received {:replayed, _, %{type: :start, run: "life"}}
     assert_received {:replayed, _, %{type: :epoch, run: "life", epoch: 1}}
-    assert_received {:replayed, _, %{type: :done, status: :completed, run: "life", step: 1}}
+    assert_received {:replayed, _, %{type: :done, status: :completed, run: "life", step: 2}}
     refute_received {:replayed, _, %{type: :done}}
   end
 
