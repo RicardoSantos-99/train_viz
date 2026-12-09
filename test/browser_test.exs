@@ -162,6 +162,8 @@ defmodule TrainViz.BrowserTest do
     others = [
       flight:
         K.Flight.new(run: "fl", model: fl_model, loss: :mean_squared_error, id: id.(:flight)),
+      # The examples of a training whose predictions come with its events (from Python).
+      examples_events: K.Examples.new(run: "ev", classes: classes, id: id.(:examples_events)),
       regression:
         K.Regression.new(reg_model, x, reg_y,
           features: ["a", "b"],
@@ -270,6 +272,12 @@ defmodule TrainViz.BrowserTest do
       Axon.ModelState.empty(),
       epochs: 2
     )
+
+    for epoch <- 0..3 do
+      {probs, _} = Nx.Random.uniform(Nx.Random.key(epoch), shape: {40, 3})
+      probs = Nx.divide(probs, Nx.sum(probs, axes: [1], keep_axes: true))
+      TrainViz.Examples.emit(probs, y[0..39], run: "ev", epoch: epoch)
+    end
 
     TrainViz.Search.run(
       %{lr: {:log, 1.0e-3, 1.0}, act: [:relu, :tanh]},

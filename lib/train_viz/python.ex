@@ -6,7 +6,9 @@ defmodule TrainViz.Python do
   The Python side is the `train_viz` package in this library's `priv/python` (no
   dependencies; `pip install "git+https://github.com/RicardoSantos-99/train_viz#subdirectory=priv/python"`
   elsewhere). Its `train_viz.Run` emits the events of `TrainViz.Axon.attach/2`: a start,
-  a step event every few steps, an epoch with its metrics, the end.
+  a step event every few steps, an epoch with its metrics, the end; and, with
+  `run.examples`, how a classifier sees a fixed sample of examples each epoch, for
+  `TrainViz.Kino.Examples.new/1`.
 
   ## Inside Livebook
 
@@ -46,8 +48,8 @@ defmodule TrainViz.Python do
   `train_viz.lightning.TrainVizCallback` and `train_viz.hf.TrainVizCallback` do it for
   Lightning and the Hugging Face Trainer; see `guides/from_python.md`.
 
-  Metrics only: weights stay in Python (the widgets that predict or look inside a model
-  need an Axon model).
+  The weights stay in Python (the widgets that predict or look inside a model need an
+  Axon model).
   """
 
   use GenServer
@@ -60,7 +62,8 @@ defmodule TrainViz.Python do
   # this module is loaded, which a script may not have done for the modules using them.
   @atoms ~w(start step epoch done change type run epochs iterations learning_rate
             hyperparams status completed halted failed value previous reason error
-            checkpoint nan infinity neg_infinity)a
+            checkpoint nan infinity neg_infinity examples index label p margin predicted
+            confidence)a
 
   @doc false
   def atoms, do: @atoms

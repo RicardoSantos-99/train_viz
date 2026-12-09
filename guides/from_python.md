@@ -128,12 +128,40 @@ which the Python run reads every quarter of a second. Afterwards the recording i
 like any other: `TrainViz.Kino.Runs`, `TrainViz.Report.write/3`, `TrainViz.diagnose/2`.
 Both `path=` and `pid=` can be given.
 
+## The examples it gets wrong
+
+A classifier can say how it sees each example of a fixed sample, every epoch, and
+`TrainViz.Kino.Examples` sorts them as it does for Axon models: probably mislabeled,
+never learned, forgotten, unstable, easy.
+
+```python
+sample = torch.arange(0, len(x), 20)   # the same examples every epoch
+
+for epoch in range(epochs):
+    ...                                 # the epoch's steps
+    with torch.no_grad():
+        probs = model(x[sample]).softmax(dim=1)
+    run.examples(y[sample], probs=probs, index=sample)   # or logits=
+    run.epoch(validation_loss=val_loss)
+```
+
+```elixir
+TrainViz.Kino.Examples.new(run: "resnet", classes: ["cat", "dog", "bird"])
+```
+
+Only four numbers per example cross: the probability of its label, its margin, the
+class predicted and its probability, computed in Python. `index` is the examples' rows
+in the data, so the widget names them as the dataset does. A recording keeps them;
+`TrainViz.Examples.track/1` follows them without Kino. In Elixir, a loop that computes
+its own predictions sends the same with `TrainViz.Examples.emit/3`.
+
 ## What does not cross
 
-Metrics only. The weights stay in Python: the widgets that predict or look inside a
-model (Regression, Examples, Decision, Histograms, GradientFlow, Landscape) need an
-Axon model or a `TrainViz.Topology`. Sending tensors to Nx would cost a copy per epoch
-and Python's lock while it is made; it may come later.
+The weights stay in Python: the widgets that predict or look inside a model
+(Regression, Decision, Histograms, GradientFlow, Landscape) need an Axon model or a
+`TrainViz.Topology`. Sending tensors to Nx would cost a copy per epoch and Python's lock
+while it is made; it may come later. The examples cross as their predictions only (see
+above).
 
 `notebooks/python.livemd` trains a PyTorch network on California housing, twice, drawn
 by the progress widget and the comparison, recorded, and stopped from the widget.

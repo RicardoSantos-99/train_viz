@@ -5,6 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import doctest
+import math
 import struct
 import tempfile
 import threading
@@ -73,6 +74,37 @@ class RunTest(unittest.TestCase):
 
     def tearDown(self):
         self.dir.cleanup()
+
+    def test_examples(self):
+        run = Run("ex", path=self.path, git=False)
+        run.start(epochs=2)
+        # Logits and one-hot labels, a probability of 0 (its margin is bounded), an index.
+        ex = run.examples([[0, 1, 0], [1, 0, 0]], logits=[[0.0, 2.0, 0.0], [-50.0, 50.0, 0.0]],
+                          index=(4, 9))
+        self.assertEqual(ex["label"], [1, 0])
+        self.assertEqual(ex["predicted"], [1, 1])
+        self.assertEqual(ex["index"], [4, 9])
+        self.assertAlmostEqual(ex["p"][0], math.exp(2) / (math.exp(2) + 2))
+        self.assertAlmostEqual(ex["margin"][0], 2.0)
+        self.assertAlmostEqual(ex["margin"][1], math.log(1e-7))
+        self.assertAlmostEqual(ex["confidence"][1], 1.0)
+        run.epoch(loss=1.0)
+        run.done()
+
+        _, m, meta = events(self.path)[2]
+        self.assertEqual((m, meta["type"], meta["epoch"]), ({}, "examples", 0))
+        self.assertEqual(meta["examples"]["index"], [4, 9])
+        self.assertEqual(meta["examples"]["label"], [1, 0])
+
+        for bad in [dict(), dict(probs=[[1.0, 0.0]], logits=[[1.0, 0.0]])]:
+            with self.assertRaisesRegex(ValueError, "probs= or logits="):
+                run.examples([0], **bad)
+        with self.assertRaisesRegex(ValueError, "rows of probabilities"):
+            run.examples([0, 1], probs=[[0.5, 0.5]])
+        with self.assertRaisesRegex(ValueError, "out of the 2 classes"):
+            run.examples([2], probs=[[0.5, 0.5]])
+        with self.assertRaisesRegex(ValueError, "index"):
+            run.examples([0], probs=[[0.5, 0.5]], index=[1, 2])
 
     def test_events_as_attach_emits_them(self):
         opt = Optimizer(0.01)

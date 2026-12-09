@@ -44,6 +44,13 @@ defmodule TrainViz.Examples do
 
   Classification only: `y` holds one-hot rows or class indices, as in
   `TrainViz.Embeddings.labels/1`.
+
+  ## Without the model
+
+  A training whose predictions are computed elsewhere sends them as `:examples` events
+  instead: the Python package's `Run.examples`, or `emit/3` from a loop without
+  `TrainViz.Axon`. `track/1` and `TrainViz.Kino.Examples.new/1` follow those, with no
+  model and no data: the examples and their labels come with the events.
   """
 
   defmodule Tracker do
@@ -278,8 +285,57 @@ defmodule TrainViz.Examples do
     %Tracker{agent: agent, id: id, labels: labels, indices: indices}
   end
 
+  @doc """
+  Starts following the examples of the `:examples` events (see `emit/3`), for a training
+  whose predictions are computed elsewhere: another framework, such as the Python
+  package's `Run.examples`, or a loop without `TrainViz.Axon`. The examples and their
+  labels come with the events; events about other examples than the ones followed so
+  far, and a `:start` event, start over. Options: `:run`, `:id`.
+  """
+  def track(opts) when is_list(opts) do
+    TrainViz.Args.options!(opts, ~w(id run)a, "TrainViz.Examples.track/1")
+    id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
+    empty = %{labels: [], indices: [], observations: []}
+    {:ok, agent} = Agent.start(fn -> empty end)
+
+    TrainViz.listen(
+      id,
+      fn _measurements, meta ->
+        case meta do
+          %{type: :start} ->
+            Agent.update(agent, fn _ -> empty end)
+
+          %{type: :examples} ->
+            with {labels, indices, obs} <- from_event(meta),
+                 do: Agent.update(agent, &add_event(&1, labels, indices, obs))
+
+          _ ->
+            :ok
+        end
+      end,
+      Keyword.take(opts, [:run])
+    )
+
+    %Tracker{agent: agent, id: id}
+  end
+
+  @doc false
+  # The same examples: one more observation. Others: start over.
+  def add_event(%{labels: labels, indices: indices} = s, labels, indices, obs),
+    do: %{s | observations: [obs | s.observations]}
+
+  def add_event(_, labels, indices, obs),
+    do: %{labels: labels, indices: indices, observations: [obs]}
+
   @doc "The analysis so far (see `analyze/4`), with its options."
-  def result(tracker, opts \\ []) do
+  def result(tracker, opts \\ [])
+
+  def result(%Tracker{labels: nil} = tracker, opts) do
+    s = Agent.get(tracker.agent, & &1)
+    analyze(Enum.reverse(s.observations), s.labels, s.indices, opts)
+  end
+
+  def result(tracker, opts) do
     observations = tracker.agent |> Agent.get(& &1) |> Enum.reverse()
     analyze(observations, tracker.labels, tracker.indices, opts)
   end
@@ -289,6 +345,78 @@ defmodule TrainViz.Examples do
     TrainViz.stop(tracker.id)
     Agent.stop(tracker.agent)
   end
+
+  ## Examples observed elsewhere
+
+  @doc """
+  Emits one epoch's observation of the examples as an `:examples` event, for a training
+  that computes its own predictions (a loop without `TrainViz.Axon`; the Python
+  package's `Run.examples` sends the same event): `probs` the model's probabilities
+  (`{n, classes}`), `labels` the class indices (or one-hot rows). `track/1` and
+  `TrainViz.Kino.Examples.new/1` follow these events.
+
+  Options: `:run`, `:epoch`, `:index` (the rows of the examples in the data; default
+  0 to n − 1).
+  """
+  def emit(probs, labels, opts \\ []) do
+    TrainViz.Args.options!(opts, ~w(run epoch index)a, "TrainViz.Examples.emit/3")
+    probs = TrainViz.Args.tensor!(probs, "probs")
+    labels = labels!(TrainViz.Args.tensor!(labels, "labels"), "TrainViz.Examples.emit/3")
+    n = length(labels)
+
+    unless Nx.rank(probs) == 2 and Nx.axis_size(probs, 0) == n,
+      do:
+        raise(ArgumentError, "probs: expected {#{n}, classes}, got: #{inspect(Nx.shape(probs))}")
+
+    index = Keyword.get_lazy(opts, :index, fn -> Enum.to_list(0..(n - 1)//1) end)
+
+    unless is_list(index) and length(index) == n,
+      do: raise(ArgumentError, "index: expected a list of #{n} rows, got: #{inspect(index)}")
+
+    obs = observe(probs, labels)
+
+    TrainViz.emit(%{}, %{
+      type: :examples,
+      run: opts[:run],
+      epoch: opts[:epoch],
+      examples: %{
+        index: index,
+        label: labels,
+        p: obs.p,
+        margin: obs.margin,
+        predicted: obs.predicted,
+        confidence: obs.confidence
+      }
+    })
+  end
+
+  @doc false
+  # An :examples event as {labels, indices, observation}; nil when it is not well formed.
+  def from_event(%{examples: %{label: labels} = ex} = meta) when is_list(labels) do
+    n = length(labels)
+    index = Map.get(ex, :index) || Enum.to_list(0..(n - 1)//1)
+    columns = [index | Enum.map(~w(p margin predicted confidence)a, &Map.get(ex, &1))]
+
+    if Enum.all?(columns, &(is_list(&1) and length(&1) == n)) and
+         Enum.all?(labels, &is_integer/1) do
+      {labels, index,
+       %{
+         epoch: Map.get(meta, :epoch),
+         p: Enum.map(ex.p, &float/1),
+         margin: Enum.map(ex.margin, &float/1),
+         predicted: ex.predicted,
+         confidence: Enum.map(ex.confidence, &float/1)
+       }}
+    end
+  end
+
+  def from_event(_), do: nil
+
+  defp float(v) when is_number(v), do: v * 1.0
+  # A margin of -inf (a probability of 0) comes as an atom from Python.
+  defp float(:neg_infinity), do: -16.0
+  defp float(:infinity), do: 16.0
+  defp float(_), do: 0.0
 
   ## Using the result
 

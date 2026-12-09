@@ -259,7 +259,9 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   under the margin), never learned, forgotten, unstable (forgetting events), easy,
   learned. A data map (confidence × variability), one tab per category with each
   example's curve, and `indices/2` and `rows/2` to act on them. On spirals with 10% of the
-  labels flipped, eight or nine in ten of the suspects were flipped.
+  labels flipped, eight or nine in ten of the suspects were flipped. Without an Axon
+  model, it follows the predictions a training sends itself (`TrainViz.Examples.emit/3`,
+  or `run.examples` from Python).
 * `TrainViz.Kino.Samples`: what the model produces, epoch by epoch, from a function of
   the weights: text, answers marked right or wrong against the expected ones, or images,
   one epoch at a time or as a timeline.
@@ -302,7 +304,11 @@ Guide: [`guides/from_python.md`](guides/from_python.md).
   `False` once stopped; the optimizer's `param_groups` (and a scheduler's base rates)
   take a new rate. `train_viz.lightning.TrainVizCallback` and
   `train_viz.hf.TrainVizCallback` do it all for Lightning and the Hugging Face Trainer.
-* Metrics only: the weights stay in Python.
+* The examples it gets wrong: `run.examples(labels, probs=...)` each epoch sends four
+  numbers per example of a fixed sample (the probability of its label, its margin, the
+  class predicted and its probability), and `TrainViz.Kino.Examples.new/1` sorts them
+  as it does for Axon models: probably mislabeled, never learned, forgotten, easy.
+* The weights stay in Python.
 
 ### Beyond Axon, across runs, outside Livebook
 

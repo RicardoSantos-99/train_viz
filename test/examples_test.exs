@@ -131,6 +131,53 @@ defmodule TrainViz.ExamplesTest do
     # A straight cut: most examples end up right.
     assert Enum.count(result.examples, & &1.right) >= 40
   end
+
+  test "examples observed elsewhere: emit/3 and track/1 without a model" do
+    tracker = TrainViz.Examples.track(run: "elsewhere", id: :examples_elsewhere)
+    probs = Nx.tensor([[0.9, 0.1], [0.3, 0.7], [0.6, 0.4]])
+
+    for epoch <- 0..2 do
+      TrainViz.Examples.emit(probs, Nx.tensor([0, 1, 1]),
+        run: "elsewhere",
+        epoch: epoch,
+        index: [7, 8, 9]
+      )
+    end
+
+    # Another run, and a malformed event: not followed.
+    TrainViz.Examples.emit(probs, Nx.tensor([1, 1, 1]), run: "other", epoch: 3)
+
+    TrainViz.emit(%{}, %{
+      type: :examples,
+      run: "elsewhere",
+      examples: %{label: [0], p: [0.5, 0.5]}
+    })
+
+    result = TrainViz.Examples.result(tracker)
+    assert result.epochs == [0, 1, 2]
+    assert Enum.map(result.examples, & &1.index) == [7, 8, 9]
+    assert Enum.map(result.examples, & &1.label) == [0, 1, 1]
+    assert Enum.find(result.examples, &(&1.index == 9)).right == false
+
+    # Other examples start over.
+    TrainViz.Examples.emit(Nx.tensor([[0.2, 0.8]]), Nx.tensor([[0.0, 1.0]]),
+      run: "elsewhere",
+      epoch: 3
+    )
+
+    assert %{epochs: [3], examples: [%{index: 0, label: 1, right: true}]} =
+             TrainViz.Examples.result(tracker)
+
+    assert_raise ArgumentError, ~r/probs: expected \{2, classes\}/, fn ->
+      TrainViz.Examples.emit(probs, Nx.tensor([0, 1]))
+    end
+
+    assert_raise ArgumentError, ~r/index:/, fn ->
+      TrainViz.Examples.emit(probs, Nx.tensor([0, 1, 1]), index: [1])
+    end
+
+    TrainViz.Examples.stop(tracker)
+  end
 end
 
 defmodule TrainViz.Kino.ExamplesTest do

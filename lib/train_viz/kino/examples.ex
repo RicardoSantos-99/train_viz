@@ -21,6 +21,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     A new run (`:start` event) starts over, so give it `run:` when several runs train in
     the same notebook.
 
+    `new/1`, without a model, follows the `:examples` events instead: the predictions
+    are computed by the training itself, in another framework (the Python package's
+    `Run.examples`) or in a loop that calls `TrainViz.Examples.emit/3`. The examples and
+    their labels come with the events; there are no inputs to show.
+
     Options:
       * `:samples` — how many rows of `x` are followed (default 1000), evenly spaced;
       * `:classes` — names for the classes, by index;
@@ -45,6 +50,59 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @flush 200
     @shown_features 8
 
+    @doc """
+    The examples of the `:examples` events (see `TrainViz.Examples.emit/3`), with no
+    model. Options: `:classes`, `:confident`, `:easy`, `:run`, `:id`.
+    """
+    def new(opts) when is_list(opts) do
+      TrainViz.Args.options!(
+        opts,
+        ~w(classes confident easy run id)a,
+        "TrainViz.Kino.Examples.new/1"
+      )
+
+      client = %{
+        n: 0,
+        indices: [],
+        labels: [],
+        classes: [],
+        inputs: [],
+        features: [],
+        images: nil,
+        linked: false
+      }
+
+      widget =
+        Kino.JS.Live.new(__MODULE__, %{
+          client: client,
+          predict: nil,
+          x: nil,
+          labels: [],
+          indices: [],
+          link: nil,
+          names: opts[:classes],
+          analysis: Keyword.take(opts, [:confident, :easy])
+        })
+
+      TrainViz.listen(
+        Keyword.get(opts, :id, :train_viz_examples),
+        fn _measurements, meta ->
+          case meta do
+            %{type: :start} -> Kino.JS.Live.cast(widget, :start)
+            %{type: :examples} -> Kino.JS.Live.cast(widget, {:examples, meta})
+            _ -> :ok
+          end
+        end,
+        Keyword.take(opts, [:run])
+      )
+
+      widget
+    end
+
+    @doc """
+    The examples of `x` and `y` (a sample of them), predicted by `model` with the
+    weights of each epoch. See the moduledoc for the options.
+    """
     def new(model, x, y, opts \\ []) do
       TrainViz.Args.options!(
         opts,
@@ -142,6 +200,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          labels: opts.labels,
          indices: opts.indices,
          link: opts.link,
+         names: Map.get(opts, :names),
          options: opts.analysis,
          observations: [],
          pending: [],
@@ -169,6 +228,43 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       {:noreply, assign(ctx, observations: [], pending: [], stats: nil)}
     end
 
+    def handle_cast({:examples, meta}, ctx) do
+      case Examples.from_event(meta) do
+        nil ->
+          {:noreply, ctx}
+
+        {labels, indices, obs} ->
+          a = ctx.assigns
+
+          ctx =
+            if labels == a.labels and indices == a.indices do
+              ctx
+            else
+              # Other examples than the ones followed so far: start over with these.
+              client = %{
+                a.client
+                | n: length(labels),
+                  labels: labels,
+                  indices: indices,
+                  classes: classes(labels, a.names)
+              }
+
+              broadcast_event(ctx, "examples", client)
+
+              assign(ctx,
+                client: client,
+                labels: labels,
+                indices: indices,
+                observations: [],
+                pending: [],
+                stats: nil
+              )
+            end
+
+          {:noreply, add(ctx, obs)}
+      end
+    end
+
     def handle_cast({:epoch, epoch, params}, ctx) do
       try do
         obs =
@@ -177,13 +273,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           |> Examples.observe(ctx.assigns.labels)
           |> Map.put(:epoch, epoch)
 
-        ctx =
-          assign(ctx,
-            observations: [obs | ctx.assigns.observations],
-            pending: [obs | ctx.assigns.pending]
-          )
-
-        {:noreply, schedule(ctx)}
+        {:noreply, add(ctx, obs)}
       rescue
         e ->
           message = Exception.message(e)
@@ -217,6 +307,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def handle_event("select", %{"row" => row}, ctx) do
       TrainViz.Selection.publish(ctx.assigns.link, row)
       {:noreply, ctx}
+    end
+
+    defp add(ctx, obs) do
+      ctx
+      |> assign(
+        observations: [obs | ctx.assigns.observations],
+        pending: [obs | ctx.assigns.pending]
+      )
+      |> schedule()
     end
 
     defp schedule(%{assigns: %{scheduled: true}} = ctx), do: ctx

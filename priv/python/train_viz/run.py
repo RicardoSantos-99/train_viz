@@ -155,6 +155,60 @@ class Run:
         self._epoch_losses = []
         return self.check()
 
+    def examples(self, labels, probs=None, logits=None, index=None):
+        """How the model sees some examples at this epoch, for `TrainViz.Kino.Examples`
+        without a model: probably mislabeled, never learned, forgotten, easy... Give
+        their class labels (indices, or one-hot rows) and the model's probabilities
+        (`probs`, rows that sum to 1) or its `logits`, as lists, NumPy arrays or tensors,
+        and `index`, their rows in the data (default 0 to n - 1). Call it before
+        `epoch()`, with the same examples every epoch: a fixed sample of the training
+        data, a few thousand at most.
+
+        Four numbers per example are sent: the probability of its label, the margin (the
+        log-probability of its label minus the largest other one), the class predicted,
+        and its probability.
+
+        >>> import tempfile, os
+        >>> d = tempfile.mkdtemp()
+        >>> run = Run("doc", path=os.path.join(d, "doc.tvr"), git=False)
+        >>> ex = run.examples([0, 1], probs=[[0.9, 0.1], [0.8, 0.2]])
+        >>> ex["predicted"], [round(m, 3) for m in ex["margin"]]
+        ([0, 0], [2.197, -1.386])
+        >>> run.done()
+        """
+        if self._started is None:
+            self.start()
+        if (probs is None) == (logits is None):
+            raise ValueError("give probs= or logits=")
+        rows = [[float(v) for v in r] for r in _rows(probs if probs is not None else logits)]
+        if logits is not None:
+            rows = [_softmax(r) for r in rows]
+        labels = [_label(v) for v in _rows(labels)]
+        if len(rows) != len(labels):
+            raise ValueError("%d rows of probabilities for %d labels" % (len(rows), len(labels)))
+        index = list(range(len(labels))) if index is None else [int(i) for i in _rows(index)]
+        if len(index) != len(labels):
+            raise ValueError("index: %d rows for %d examples" % (len(index), len(labels)))
+
+        ex = {"index": index, "label": labels, "p": [], "margin": [], "predicted": [],
+              "confidence": []}
+        for row, label in zip(rows, labels):
+            if len(row) < 2 or not 0 <= label < len(row):
+                raise ValueError("label %d out of the %d classes of a row" % (label, len(row)))
+            own = row[label]
+            other = max(v for j, v in enumerate(row) if j != label)
+            top = max(range(len(row)), key=row.__getitem__)
+            ex["p"].append(own)
+            # As TrainViz.Examples.observe/2: probabilities below 1e-7 count as 1e-7.
+            ex["margin"].append(math.log(max(own, 1e-7)) - math.log(max(other, 1e-7)))
+            ex["predicted"].append(top)
+            ex["confidence"].append(row[top])
+
+        meta = self._meta("examples")
+        meta[_A("examples")] = {_A(k): v for k, v in ex.items()}
+        self._emit({}, meta)
+        return ex
+
     def done(self, status=None):
         """The end of the training: `"completed"`, `"halted"` (the default once stopped)
         or `"failed"`."""
@@ -466,6 +520,31 @@ def _reason(r):
     if isinstance(r, (bytes, bytearray)):
         return bytes(r).decode("utf-8", "replace")
     return r if isinstance(r, str) else str(r)
+
+
+def _rows(x):
+    """A list from a list, a NumPy array or a tensor (to the CPU first)."""
+    if hasattr(x, "detach"):
+        x = x.detach()
+    if hasattr(x, "cpu"):
+        x = x.cpu()
+    if hasattr(x, "tolist"):
+        x = x.tolist()
+    return list(x)
+
+
+def _label(v):
+    """A class index from an index or a one-hot row."""
+    if isinstance(v, (list, tuple)):
+        return max(range(len(v)), key=lambda j: v[j])
+    return int(v)
+
+
+def _softmax(row):
+    top = max(row)
+    e = [math.exp(v - top) for v in row]
+    s = sum(e)
+    return [v / s for v in e]
 
 
 def _as_list(x):
