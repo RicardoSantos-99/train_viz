@@ -2,6 +2,7 @@ defmodule TrainViz.DoctestTest do
   use ExUnit.Case, async: false
 
   doctest TrainViz
+  doctest TrainViz.Architecture
   doctest TrainViz.Blocks
   doctest TrainViz.Control
   doctest TrainViz.Genetic

@@ -174,7 +174,7 @@ defmodule TrainViz.Report do
       for kind <- kinds do
         {module, _} = @widgets[kind]
         opts = [run: as, id: {base, kind}]
-        args = if kind == :graph, do: [run.topology, opts], else: [opts]
+        args = if kind == :graph, do: [TrainViz.Run.model(run), opts], else: [opts]
         {kind, apply(module, :new, args)}
       end
 
@@ -279,11 +279,13 @@ defmodule TrainViz.Report do
       <meta name="generator" content="TrainViz">
       <title>#{escape(title)} · TrainViz report</title>
       <style>
-        body { max-width: 1120px; margin: 28px auto; padding: 0 20px; background: #fff; color: #1f2937; font-family: Inter, system-ui, sans-serif; }
-        section { margin: 36px 0; }
-        section > h2 { font-size: 18px; margin: 0 0 10px; padding-top: 12px; border-top: 1px solid #e5e7eb; }
-        .tv-error { color: #b91c1c; white-space: pre-wrap; font-size: 12px; }
-        footer { color: #9ca3af; font-size: 12px; margin: 40px 0 10px; }
+        body { max-width: 1120px; margin: 32px auto; padding: 0 24px; background: #fff; color: #191919;
+          font: 13px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+        section { margin: 40px 0; }
+        section > h2 { font-size: 17px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 12px; padding-top: 14px; border-top: 1px solid #e3e3e6; }
+        .tv-error { color: #c42b2c; white-space: pre-wrap; font-size: 12px; }
+        footer { color: #949494; font-size: 12px; margin: 48px 0 12px; }
+        @media print { section { break-inside: avoid; } body { margin: 0 auto; } }
       </style>
       </head>
       """,
@@ -367,13 +369,16 @@ defmodule TrainViz.Report do
         const queue = el.dataset.events ? read(el.dataset.events) : [];
         const ctx = {
           root: el,
-          // As Livebook does, an event that came before its handler is handed to it as
-          // soon as it is registered, inside init: the first one of its kind here, the
-          // others after init.
+          // As Livebook does, events that came before their handler are handed over as
+          // soon as it is registered, inside init, in the order they were sent: from the
+          // head of the queue, while the next one has a handler. The rest after init.
           handleEvent(event, fun) {
             (handlers[event] = handlers[event] || []).push(fun);
-            const i = queue.findIndex(([e]) => e === event);
-            if (i >= 0) { const [[, payload]] = queue.splice(i, 1); w.events++; fun(payload); }
+            while (queue.length && handlers[queue[0][0]]) {
+              const [[name, payload]] = queue.splice(0, 1);
+              w.events++;
+              for (const h of handlers[name]) h(payload);
+            }
           },
           // Nobody answers: kept for the tests, which answer and load the page again.
           pushEvent(event, payload) { if (w.pushed.length < 20) w.pushed.push([event, payload === undefined ? null : payload]); },
@@ -406,6 +411,10 @@ defmodule TrainViz.Report do
           const w = report.widgets[el.dataset.key];
           const canvases = [...el.querySelectorAll("canvas")].filter(c => c.width > 0 && c.height > 0);
           w.text = el.innerText.trim().length;
+          // What it says, to compare a widget fed event by event with one opened at the end.
+          w.content = el.innerText.replace(/\s+/g, " ").trim().slice(0, 6000);
+          // Widgets still waiting for data although they were given some.
+          w.waiting = /\b(waiting for|No epochs yet|No predictions yet|No data\.)/i.test(el.innerText);
           // A widget that shows an error of its server ("Could not explain: ...").
           w.complaint = el.innerText.split("\n").find(line => /^Could not /.test(line.trim())) || null;
           w.canvases = canvases.length;

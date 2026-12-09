@@ -161,6 +161,7 @@ defmodule TrainViz.Runs do
       params: summary.params,
       forked_from: Map.get(summary, :forked_from),
       topology: Map.get(header, :topology),
+      architecture: Map.get(header, :architecture),
       data: Map.get(header, :data),
       backend: Map.get(header, :backend),
       compiler: Map.get(header, :compiler),

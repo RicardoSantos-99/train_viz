@@ -50,11 +50,28 @@ validation dashed when there is one, and a table with each run's last and best v
 TrainViz.Kino.Graph.new(model, samples: x, labels: y)
 ```
 
-For small dense networks: each neuron a node, each weight an edge (blue positive, red
-negative, wider when larger), redrawn every epoch. In *activations* mode, pick an input
-and see the signal go through the network with the weights of the epoch shown.
-`heatmaps: true` paints each neuron with how much it activates over the input plane:
-the shapes the network builds its answer from.
+Two views of the same network, redrawn every epoch.
+
+**Neurons**, for dense networks: each unit a node, the strongest connections as edges
+(blue positive, red negative, wider when larger). Pick a sample, or jump to the next
+one the network gets wrong, and see the signal go through it with the weights of the
+epoch shown. Layers wider than two dozen units become grids of cells; an image input
+(`{nil, 28, 28, 1}` flattened by the model, or `image: {28, 28}`) is drawn as the
+image, and you can draw on it to see what the network makes of your own digit. Hover
+a unit of the first hidden layer for the pattern its weights look for.
+`heatmaps: true` paints each neuron with how much it activates over the input plane
+(two inputs): the shapes the network builds its answer from.
+
+**Map**, for any Axon model, and the only view for convolutions, residual connections
+or attention: one block per layer with its output shape and parameters. Dotted names
+(`encoder.blocks.0.attention.query`) become nested boxes you open and close. Each layer
+is colored by how much its weights moved in the last epoch, relative to their size: a
+layer far below the others barely learns, one far above may be unstable. Click one for
+its numbers over the epochs and the histogram of its weights.
+
+```elixir
+TrainViz.Kino.Graph.new(conv_model, view: :map)
+```
 
 ## The decision map
 

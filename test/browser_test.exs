@@ -18,6 +18,10 @@ defmodule TrainViz.BrowserTest do
 
   setup :configure_livebook_bridge
 
+  # Widgets whose text depends on more than the events: the clock, a process still
+  # answering, the files on disk.
+  @own_pace []
+
   test "every widget draws, from its first payload and events, and from its last", %{
     tmp_dir: dir
   } do
@@ -110,6 +114,27 @@ defmodule TrainViz.BrowserTest do
     {raw, _} = Nx.Random.uniform(Nx.Random.key(0), shape: {2, 2, 5, 5})
     attention = Nx.divide(raw, Nx.sum(raw, axes: [-1], keep_axes: true))
 
+    # A bigger network on images (the neuron view as cells, the input drawn as the image)
+    # and a residual one, drawn as a map.
+    img_model =
+      Axon.input("x", shape: {nil, 28, 28, 1})
+      |> Axon.flatten()
+      |> Axon.dense(32, activation: :relu)
+      |> Axon.dense(10, activation: :softmax)
+
+    {img_x, _} = Nx.Random.uniform(Nx.Random.key(5), shape: {12, 28, 28, 1})
+    img_y = Nx.iota({12}) |> Nx.remainder(10)
+
+    res_in = Axon.input("x", shape: {nil, 6, 6, 1})
+    res_a = Axon.conv(res_in, 2, kernel_size: 3, padding: :same, activation: :relu)
+    res_b = Axon.conv(res_a, 2, kernel_size: 3, padding: :same)
+
+    res_model =
+      Axon.add(res_a, res_b)
+      |> Axon.relu()
+      |> Axon.flatten()
+      |> Axon.dense(3, activation: :softmax)
+
     # A regression: a number from the same points.
     reg_y = x |> Nx.dot(Nx.tensor([1.5, -0.5])) |> Nx.add(Nx.sin(Nx.multiply(x[[.., 0]], 6)))
 
@@ -138,6 +163,9 @@ defmodule TrainViz.BrowserTest do
           tokens: ~w(the cat sat on it)
         ),
       data: K.Data.new(x, y, test: {x[0..29], y[0..29]}),
+      graph_image:
+        K.Graph.new(img_model, samples: img_x, labels: img_y, id: id.(:graph_image), run: "g"),
+      graph_map: K.Graph.new(res_model, view: :map, id: id.(:graph_map), run: "res"),
       race: K.Race.new(:himmelblau, [sgd: 0.01, adam: 0.1], steps: 40),
       search: K.Search.new(id: id.(:search)),
       seeds: K.Seeds.new(id: id.(:seeds)),
@@ -180,6 +208,21 @@ defmodule TrainViz.BrowserTest do
     conv_state = init.(Nx.template({1, 6, 6, 1}, :f32), Axon.ModelState.empty())
     TrainViz.emit(%{}, %{type: :start, run: "c", epoch: 0, params: conv_state.data})
     TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, run: "c", epoch: 0, params: conv_state.data})
+
+    # Two epochs of made-up weights: the second moved a little from the first.
+    bump = fn params ->
+      Map.new(params, fn {layer, ps} ->
+        {layer, Map.new(ps, fn {k, t} -> {k, Nx.add(t, 0.01)} end)}
+      end)
+    end
+
+    for {m, template, run} <- [{img_model, {1, 28, 28, 1}, "g"}, {res_model, {1, 6, 6, 1}, "res"}] do
+      {init_fn, _} = Axon.build(m)
+      params = init_fn.(Nx.template(template, :f32), Axon.ModelState.empty()).data
+      TrainViz.emit(%{}, %{type: :start, run: run, epoch: 0, params: params})
+      TrainViz.emit(%{"loss" => 1.0}, %{type: :epoch, run: run, epoch: 0, params: params})
+      TrainViz.emit(%{"loss" => 0.9}, %{type: :epoch, run: run, epoch: 1, params: bump.(params)})
+    end
 
     reg_model
     |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.05),
@@ -257,10 +300,25 @@ defmodule TrainViz.BrowserTest do
       end
     end
 
-    # The widgets that follow a training did receive its events.
-    for kind <- (Keyword.keys(training) -- [:samples]) ++ [:regression, :seeds] do
-      assert result["widgets"]["#{kind}-live"]["events"] > 0, "#{kind} got no events"
+    # The widgets that follow a training did receive its events, and show them.
+    for kind <-
+          (Keyword.keys(training) -- [:samples]) ++
+            [:regression, :seeds, :graph_image, :graph_map] do
+      live = result["widgets"]["#{kind}-live"]
+      assert live["events"] > 0, "#{kind} got no events"
+      refute live["waiting"], "#{kind} got its events but still waits: #{live["content"]}"
     end
+
+    # Fed event by event, a widget ends where the same widget opened at the end starts.
+    differ =
+      for {kind, _} <- widgets,
+          kind not in @own_pace,
+          live = result["widgets"]["#{kind}-live"]["content"],
+          last = result["widgets"]["#{kind}-last"]["content"],
+          live != last,
+          do: "#{kind}:\n  live: #{live}\n  last: #{last}"
+
+    assert differ == [], Enum.join(differ, "\n\n")
   end
 
   test "a report draws every part, offline", %{tmp_dir: dir} do

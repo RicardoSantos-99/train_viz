@@ -32,6 +32,17 @@ topology = TrainViz.Topology.new(2, [{6, :tanh}, {1, :sigmoid}])
 TrainViz.Kino.Graph.new(topology)
 ```
 
+When the inputs are the pixels of an image, say so and the graph draws the input as
+the image, which you can draw on:
+
+```elixir
+topology = TrainViz.Topology.new(784, [{64, :relu}, {10, :softmax}])
+TrainViz.Kino.Graph.new(topology, image: {28, 28}, samples: images, labels: digits)
+```
+
+Both views of the graph work from a topology: the neurons, and the map with one block
+per layer.
+
 ## Genetic algorithms and neuroevolution
 
 ```elixir

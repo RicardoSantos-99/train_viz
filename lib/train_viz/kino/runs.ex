@@ -130,7 +130,7 @@ if Code.ensure_loaded?(Kino) do
             :gradient_flow -> TrainViz.Kino.GradientFlow.new(run: as, id: id.(:gradient_flow))
             :performance -> TrainViz.Kino.Performance.new(run: as, id: id.(:performance))
             :generations -> TrainViz.Kino.Generations.new(run: as, id: id.(:generations))
-            :graph -> TrainViz.Kino.Graph.new(run.topology, run: as, id: id.(:graph))
+            :graph -> TrainViz.Kino.Graph.new(TrainViz.Run.model(run), run: as, id: id.(:graph))
           end
         end
 

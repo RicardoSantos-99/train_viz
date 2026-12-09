@@ -86,9 +86,13 @@ Guide: [`guides/is_it_learning.md`](guides/is_it_learning.md).
 * `TrainViz.Kino.Compare`: several runs overlaid, one color per run, with
   TensorBoard-style smoothing, validation dashed in the run's color, and a table with the
   last and best value of each metric.
-* `TrainViz.Kino.Graph`: the network as a graph, built from the Axon model: weights,
-  activations for one input, per-neuron heatmaps, named inputs and outputs, epoch
-  slider. See the options in `TrainViz.Kino.Graph`.
+* `TrainViz.Kino.Graph`: the network, two ways. **Neurons**, for dense networks: every
+  unit and its strongest connections, a sample run through the network with the
+  weights of any epoch, wide layers as grids, an image input drawn as the image (and
+  you can draw on it), per-neuron heatmaps for two inputs. **Map**, for any Axon model
+  (convolutions, residual connections, attention): one block per layer, dotted names
+  grouped into boxes you open and close, each layer colored by how much it moves, its
+  numbers and weight histogram on a click. See the options in `TrainViz.Kino.Graph`.
 * `TrainViz.Kino.Decision`: a large decision map for any dense network: the class chosen
   at each point, a smooth boundary, samples with errors highlighted, a readout under the
   mouse.

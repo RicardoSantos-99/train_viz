@@ -369,6 +369,7 @@ defmodule TrainViz.Recorder do
       started_at: DateTime.utc_now(),
       run: run,
       topology: topology(Keyword.get(opts, :model)),
+      architecture: architecture(Keyword.get(opts, :model)),
       hyperparams: Map.new(Keyword.get(opts, :hyperparams, %{})),
       note: Keyword.get(opts, :note),
       tags: opts |> Keyword.get(:tags, []) |> List.wrap() |> Enum.map(&to_string/1),
@@ -517,6 +518,14 @@ defmodule TrainViz.Recorder do
     TrainViz.Topology.from(model)
   rescue
     ArgumentError -> nil
+  end
+
+  # The map of the layers, for the graph's map view; any Axon model has one.
+  defp architecture(model) do
+    if Code.ensure_loaded?(Axon) and is_struct(model, Axon),
+      do: apply(TrainViz.Architecture, :from_axon, [model])
+  rescue
+    _ -> nil
   end
 
   defp data(nil), do: nil

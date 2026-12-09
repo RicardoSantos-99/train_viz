@@ -26,7 +26,10 @@ defmodule TrainViz.Run do
       `:changes` (made while it trained: see `TrainViz.Control.change/2`);
     * `:forked_from` — `%{run: name, epoch: e}` for a branch of `TrainViz.Fork`;
     * `:params` — the number of parameters of the model, when the weights went by;
-    * `:topology` — the model's layers, when the recording was given the model;
+    * `:topology` — the model's layers, when the recording was given a chain of dense
+      layers;
+    * `:architecture` — the map of the model's layers (`TrainViz.Architecture`), when the
+      recording was given an Axon model;
     * `:data` — `%{fingerprint: ..., shapes: [...]}` of the data given as `data:`;
     * `:backend`, `:compiler`, `:versions` (Elixir, OTP, Nx, Axon, TrainViz);
     * `:git` — `%{commit: sha, dirty: boolean}` of the folder it was recorded in, if it
@@ -50,6 +53,7 @@ defmodule TrainViz.Run do
     :steps,
     :params,
     :topology,
+    :architecture,
     :data,
     :backend,
     :compiler,
@@ -222,9 +226,13 @@ defmodule TrainViz.Run do
   end
 
   @doc false
+  # What TrainViz.Kino.Graph draws for a recorded run: its topology and its map.
+  def model(%__MODULE__{topology: t, architecture: a}), do: %{topology: t, architecture: a}
+
+  @doc false
   # The analyses a run's events allow, in the order they are shown (by
   # TrainViz.Kino.Runs and TrainViz.Report).
-  def analyses(%__MODULE__{has: has, topology: topology}) do
+  def analyses(%__MODULE__{has: has} = run) do
     has = MapSet.new(has)
 
     [
@@ -235,7 +243,7 @@ defmodule TrainViz.Run do
       {:gradient_flow, MapSet.member?(has, :gradients)},
       {:performance, MapSet.member?(has, :timing)},
       {:generations, MapSet.member?(has, :generations)},
-      {:graph, topology != nil and MapSet.member?(has, :params)}
+      {:graph, (run.topology != nil or run.architecture != nil) and MapSet.member?(has, :params)}
     ]
     |> Enum.filter(&elem(&1, 1))
     |> Enum.map(&elem(&1, 0))

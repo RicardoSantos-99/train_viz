@@ -58,6 +58,7 @@ defmodule TrainViz.Topology do
   def forward(topology, params, x) do
     topology = from(topology)
     h = Nx.as_type(x, :f32)
+    h = if Nx.rank(h) > 2, do: Nx.reshape(h, {Nx.axis_size(h, 0), :auto}), else: h
 
     topology.layers
     |> Enum.map_reduce(h, fn %{name: name, activation: activation}, h ->
@@ -157,7 +158,20 @@ defmodule TrainViz.Topology do
         raise ArgumentError, "the network must start with an Axon.input/2"
       end
 
-      input = %{name: names[first.id], units: input_units(first)}
+      # An image input flattened right away ({nil, 28, 28, 1} |> flatten) is a chain too:
+      # its units are the pixels, and the image's shape is kept to draw it.
+      {input, rest} =
+        case {first.opts[:shape], rest} do
+          {{_, h, w}, [%{op_name: :flatten} | rest]} when is_integer(h) and is_integer(w) ->
+            {%{name: names[first.id], units: h * w, image: [h, w, 1]}, rest}
+
+          {{_, h, w, c}, [%{op_name: :flatten} | rest]}
+          when is_integer(h) and is_integer(w) and is_integer(c) ->
+            {%{name: names[first.id], units: h * w * c, image: [h, w, c]}, rest}
+
+          _ ->
+            {%{name: names[first.id], units: input_units(first)}, rest}
+        end
 
       layers =
         rest

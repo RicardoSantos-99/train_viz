@@ -1,32 +1,45 @@
 if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule TrainViz.Kino.Graph do
     @moduledoc """
-    The network as a graph, updated every epoch.
-
-    Pass the Axon model and the graph is built right away, even before training:
+    The network, drawn two ways and updated every epoch.
 
         TrainViz.Kino.Graph.new(model, samples: x, labels: y)
 
-    There are two ways to look at the network:
+      * **Neurons** — for a chain of dense layers (an MLP), every unit of every layer and
+        the connections between them. Small layers are circles; wide ones become grids of
+        cells, and an input shaped like an image (`{nil, 28, 28, 1}` flattened by the
+        model, or `:image`) is drawn as the image, which you can draw on. Pick a sample
+        (or the next mistake) and the widget runs the network on it, with the weights of
+        the epoch shown: color = activation, blue above zero and red below; the
+        connections drawn are the strongest signals (`weight × input`). Hover a unit to
+        see its strongest connections and, right after an image, the pattern its weights
+        look for; click it to keep it highlighted.
+      * **Map** — for any Axon model (convolutions, residual connections, attention,
+        several inputs): one block per layer, with what it outputs and the parameters it
+        holds, an activation or a dropout folded into the layer before it. Layers named
+        with dots (`encoder.blocks.0.attention.query`, as in Bumblebee) are grouped into
+        boxes; the outer levels start open while the map stays readable (about two dozen
+        blocks), the deeper ones closed: click a group to open or close it, or find a
+        layer by name. During training each layer is colored
+        by how much it moved (the size of the last update relative to its weights),
+        its gradient norm or its weight norm; click a layer for its numbers over the
+        epochs and the histogram of its weights.
 
-      * **weights** — edge: color = sign of the weight (blue +, red −), width = |weight|;
-        node: color = bias.
-      * **activations** (needs the model, to know each layer's activation) — pick an
-        input (sliders or "random sample") and the widget computes the forward pass with
-        the weights of the epoch shown. Node: color = activation (amber +, purple −) and a
-        ring on the most activated neurons. Edge: the signal going through it,
-        `weight × source activation`.
-
-    The epoch slider goes back to any epoch already seen; "live" jumps back to the end.
+    The epoch slider goes back to any epoch already seen; ▶ replays them.
 
     Options:
-      * `:inputs`, `:outputs` — names of the input and output nodes, for example
-        `inputs: ["obstacle distance", "speed"], outputs: ["jump", "duck"]`.
-        In activations mode the output chosen by the network is highlighted: the largest
-        one or, with a sigmoid, every one above 0.5;
-      * `:samples` — an `{n, inputs}` tensor to draw inputs from (up to 1000 rows);
-      * `:labels` — the right answers for those samples, to compare with the output. With
-        several outputs, use the class index (shown with its name from `:outputs`);
+      * `:view` — `:neurons` or `:map` to start with (default: neurons when the model is
+        a chain of dense layers, map otherwise);
+      * `:inputs`, `:outputs` — names of the input and output units, for example
+        `inputs: ["obstacle distance", "speed"], outputs: ["jump", "duck"]` (or class
+        names). The output chosen by the network is highlighted: the largest one or, with
+        a sigmoid, every one above 0.5;
+      * `:samples` — an `{n, ...}` tensor to take inputs from (up to 1000 rows). Rows
+        with more than one axis (`{n, 28, 28}`, `{n, 28, 28, 1}`) are images;
+      * `:labels` — the right answers for those samples (class indices with several
+        outputs), to find mistakes and show the answer next to the output;
+      * `:image` — `{height, width}` or `{height, width, channels}`: draw a flat input as
+        an image;
       * `:activations` — how to show the activation above each layer: `:plot` (default, a
         small plot of the function), `:name` (a label with its name), `:both` or `false`;
       * `:thickness` — maximum edge width, in px (default `3`);
@@ -34,7 +47,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:shape` — neuron shape: `:circle` (default) or `:square`;
       * `:heatmaps` — `true` paints each neuron with a heatmap: for every point of the
         input plane, how much that neuron activates (needs the model). Looks best with
-        `shape: :square`. In activations mode a white dot marks the current input;
+        `shape: :square`. A dot marks the current input;
       * `:axes` — which two inputs make the map's plane (default `{0, 1}`); the others
         stay fixed at the sliders' values;
       * `:resolution` — map pixels per side (default 24, from 8 to 64);
@@ -44,7 +57,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:id` — listener id (default `:train_viz_graph`).
 
     Without a model, dense layers come from the events themselves, in natural name order
-    (`dense_2` before `dense_10`), and only weights mode is available.
+    (`dense_2` before `dense_10`), and only the weights are shown. The neuron view needs
+    every weight of the network at every epoch: past #{1_500_000} weights only the map is
+    drawn.
     """
 
     use Kino.JS
@@ -52,6 +67,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use TrainViz.Kino.Assets, "graph.js"
 
     @max_samples 1000
+    @max_weights 1_500_000
 
     def new(model_or_opts \\ [], opts \\ [])
 
@@ -60,12 +76,37 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, opts) do
       TrainViz.Args.options!(
         opts,
-        ~w(inputs outputs samples labels activations thickness edges shape heatmaps axes resolution range layers run id)a,
+        ~w(view inputs outputs samples labels image activations thickness edges shape heatmaps axes resolution range layers run id)a,
         "TrainViz.Kino.Graph.new/2"
       )
 
       id = Keyword.get(opts, :id, :train_viz_graph)
-      topology = topology(model)
+      {topology, map} = describe(model)
+      topology = topology && with_image(topology, opts[:image], opts[:samples])
+      weights = topology && weights(topology)
+      neurons? = model == nil or (topology != nil and weights <= @max_weights)
+
+      view =
+        case Keyword.get(opts, :view) do
+          nil ->
+            if(neurons?, do: "neurons", else: "map")
+
+          :neurons when neurons? ->
+            "neurons"
+
+          :neurons ->
+            raise ArgumentError,
+                  ":view :neurons needs a chain of dense layers of at most #{@max_weights} weights"
+
+          :map when map != nil ->
+            "map"
+
+          :map ->
+            raise ArgumentError, ":view :map needs the model (an Axon model or a topology)"
+
+          other ->
+            raise ArgumentError, ":view must be :neurons or :map, got: #{inspect(other)}"
+        end
 
       order =
         if topology,
@@ -74,6 +115,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
+          view: view,
+          neurons: neurons?,
+          map: map,
           inputs: Keyword.get(opts, :inputs, []),
           outputs: Keyword.get(opts, :outputs, []),
           topology: topology,
@@ -92,8 +136,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       TrainViz.listen(
         id,
         fn
+          _measurements, %{type: :start} ->
+            Kino.JS.Live.cast(widget, :start)
+
           _measurements, %{type: :epoch, params: params} = meta ->
-            Kino.JS.Live.cast(widget, {:snapshot, Map.get(meta, :epoch), layers(params, order)})
+            layers = if neurons?, do: layers(params, order), else: nil
+
+            Kino.JS.Live.cast(
+              widget,
+              {:snapshot, Map.get(meta, :epoch), layers, params, meta[:gradients]}
+            )
 
           _, _ ->
             :ok
@@ -104,8 +156,77 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       widget
     end
 
-    defp topology(nil), do: nil
-    defp topology(model), do: TrainViz.Topology.from(model)
+    # {topology | nil, map | nil} from what new/2 was given.
+    defp describe(nil), do: {nil, nil}
+
+    defp describe(%{topology: t, architecture: a}),
+      do: {t, a || (t && TrainViz.Architecture.from_topology(t))}
+
+    defp describe(%{nodes: [_ | _]} = map), do: {nil, map}
+
+    defp describe(%{input: _, layers: _} = topology) do
+      topology = TrainViz.Topology.from(topology)
+      {topology, TrainViz.Architecture.from_topology(topology)}
+    end
+
+    defp describe(model) do
+      if Code.ensure_loaded?(Axon) and is_struct(model, Axon) do
+        topology =
+          case TrainViz.Topology.try_from(model) do
+            {:ok, t} -> t
+            :error -> nil
+          end
+
+        {topology, apply(TrainViz.Architecture, :from_axon, [model])}
+      else
+        raise ArgumentError, "expected an Axon model or a topology, got: #{inspect(model)}"
+      end
+    end
+
+    defp weights(%{input: %{units: n}, layers: layers}) do
+      {_, total} =
+        Enum.reduce(layers, {n, 0}, fn l, {prev, acc} -> {l.units, acc + (prev + 1) * l.units} end)
+
+      total
+    end
+
+    # The input drawn as an image: from :image, from the topology (an input flattened by the
+    # model) or from samples with more than one axis per row.
+    defp with_image(topology, image, samples) do
+      image =
+        case {image, samples} do
+          {{h, w}, _} ->
+            [h, w, 1]
+
+          {{h, w, c}, _} ->
+            [h, w, c]
+
+          {nil, %Nx.Tensor{shape: {_, h, w}}} ->
+            [h, w, 1]
+
+          {nil, %Nx.Tensor{shape: {_, h, w, c}}} when c in [1, 3] ->
+            [h, w, c]
+
+          {nil, _} ->
+            topology.input[:image]
+
+          {other, _} ->
+            raise ArgumentError,
+                  ":image must be {height, width} or {height, width, channels}, got: #{inspect(other)}"
+        end
+
+      cond do
+        image == nil ->
+          topology
+
+        Enum.product(image) == topology.input.units ->
+          put_in(topology, [:input, :image], image)
+
+        true ->
+          raise ArgumentError,
+                "an image of #{Enum.join(image, "×")} has #{Enum.product(image)} values, the network has #{topology.input.units} inputs"
+      end
+    end
 
     defp activations(true), do: "plot"
     defp activations(f) when f in [false, nil], do: false
@@ -148,8 +269,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp samples(nil), do: nil
 
-    defp samples(%Nx.Tensor{} = t),
-      do: t |> Nx.slice_along_axis(0, min(Nx.axis_size(t, 0), @max_samples)) |> Nx.to_list()
+    defp samples(%Nx.Tensor{} = t) do
+      n = min(Nx.axis_size(t, 0), @max_samples)
+
+      t
+      |> Nx.slice_along_axis(0, n)
+      |> Nx.reshape({n, :auto})
+      |> Nx.as_type(:f32)
+      |> Nx.to_list()
+      |> Enum.map(fn row -> Enum.map(row, &round4/1) end)
+    end
 
     defp labels(nil), do: nil
 
@@ -164,8 +293,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def layers(params, order \\ nil) do
       dense =
         for {name, %{"kernel" => %Nx.Tensor{shape: {_, _}} = k} = p} <- params do
-          bias = with %Nx.Tensor{} = b <- p["bias"], do: Nx.to_flat_list(b)
-          %{name: to_string(name), kernel: Nx.to_list(k), bias: bias}
+          bias =
+            with %Nx.Tensor{} = b <- p["bias"], do: b |> Nx.to_flat_list() |> Enum.map(&round4/1)
+
+          %{
+            name: to_string(name),
+            kernel: k |> Nx.to_list() |> Enum.map(fn r -> Enum.map(r, &round4/1) end),
+            bias: bias
+          }
         end
 
       case order do
@@ -178,20 +313,62 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       end
     end
 
+    # Weights travel as JSON: five significant digits are plenty to draw them and halve
+    # the size of a snapshot.
+    defp round4(x) when is_float(x) do
+      if x == 0.0,
+        do: 0.0,
+        else: Float.round(x, max(0, 4 - floor(:math.log10(abs(x)))) |> min(15))
+    end
+
+    defp round4(x), do: x
+
     @impl true
-    def init(opts, ctx), do: {:ok, assign(ctx, opts: opts, history: [])}
+    def init(opts, ctx), do: {:ok, assign(ctx, opts: opts, history: [], stats: [], previous: nil)}
 
     @impl true
     def handle_connect(ctx) do
-      {:ok, %{opts: ctx.assigns.opts, history: Enum.reverse(ctx.assigns.history)}, ctx}
+      {:ok,
+       %{
+         opts: ctx.assigns.opts,
+         history: Enum.reverse(ctx.assigns.history),
+         stats: Enum.reverse(ctx.assigns.stats)
+       }, ctx}
     end
 
     @impl true
-    def handle_cast({:snapshot, epoch, layers}, ctx) do
-      snap = %{epoch: epoch, layers: layers}
-      broadcast_event(ctx, "snapshot", snap)
-      max = TrainViz.History.budget(numbers(layers))
-      {:noreply, update(ctx, :history, &TrainViz.History.push(&1, snap, max))}
+    def handle_cast(:start, ctx) do
+      broadcast_event(ctx, "reset", %{})
+      {:noreply, assign(ctx, history: [], stats: [], previous: nil)}
+    end
+
+    def handle_cast({:snapshot, epoch, layers, params, gradients}, ctx) do
+      ctx =
+        if layers do
+          snap = %{epoch: epoch, layers: layers}
+          broadcast_event(ctx, "snapshot", snap)
+          max = TrainViz.History.budget(numbers(layers))
+          update(ctx, :history, &TrainViz.History.push(&1, snap, max))
+        else
+          ctx
+        end
+
+      ctx =
+        if ctx.assigns.opts.map do
+          stats = %{epoch: epoch, layers: stats(params, ctx.assigns.previous, gradients)}
+          broadcast_event(ctx, "stats", stats)
+          assign(ctx, stats: [stats | ctx.assigns.stats], previous: params)
+        else
+          ctx
+        end
+
+      {:noreply, ctx}
+    end
+
+    defp stats(params, previous, gradients) do
+      TrainViz.Architecture.layer_stats(params, previous, gradients)
+    rescue
+      _ -> %{}
     end
 
     defp numbers(layers),

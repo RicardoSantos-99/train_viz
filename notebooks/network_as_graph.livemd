@@ -70,6 +70,16 @@ TrainViz.Kino.Decision.new(model, x, y, inputs: ["x1", "x2"], classes: ["same si
 TrainViz.Kino.curves()
 ```
 
+The same widget has a second view, **Map**: one block per layer, with its output shape
+and its parameters, colored during training by how much each layer moved in the last
+epoch. It is the view for models that are not a chain of dense layers (convolutions,
+residual connections, attention); for this one, switch with the Neurons / Map control
+at the top right, or start there:
+
+```elixir
+TrainViz.Kino.Graph.new(model, view: :map)
+```
+
 ## Training
 
 The progress panel shows the epoch, the speed, the time left and the latest metrics.
