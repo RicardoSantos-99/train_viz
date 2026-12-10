@@ -125,6 +125,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       n = Nx.axis_size(x, 0)
       {x, y, indices} = Examples.sample(x, y, Keyword.get(opts, :samples, 1000))
       labels = Examples.labels!(y, "Tycho.Kino.Examples")
+      outputs = Tycho.Predict.outputs(model, x)
+      Tycho.Predict.check_classes!(labels, outputs, "Tycho.Kino.Examples")
       text = Text.rows!(opts[:text], x, indices, n, "Tycho.Kino.Examples.new/4")
 
       client = %{

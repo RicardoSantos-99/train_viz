@@ -115,4 +115,73 @@ defmodule Tycho.AxonTest do
     assert Tycho.Axon.interval_loss(nan, state.(15, :nan), key) == nan
     assert %{"loss" => 0.3} = Tycho.Axon.interval_loss(%{"loss" => 0.3}, state.(20, 0.3), key)
   end
+
+  test "how often always saying the most common class is right goes with the epochs" do
+    b = &Tycho.Axon.baseline/1
+    assert b.(Nx.tensor([[0], [0], [0], [1]])) == %{rows: 4, accuracy: 0.75}
+    assert b.(Nx.tensor([2, 0, 2, 1, 2])) == %{rows: 5, accuracy: 0.6}
+    assert b.(Nx.tensor([[0, 1], [0, 1], [1, 0], [0, 1]])) == %{rows: 4, accuracy: 0.75}
+    # A number to predict, or several.
+    assert b.(Nx.tensor([[0.5], [1.5]])) == nil
+    assert b.(Nx.tensor([[1, 1], [0, 1]])) == nil
+  end
+
+  test "a model with several inputs: validation and gradients" do
+    a = Axon.input("a", shape: {nil, 1})
+    b = Axon.input("b", shape: {nil, 1})
+    model = Axon.concatenate([a, b]) |> Axon.dense(1)
+    x = Nx.iota({2000, 1}, type: :f32) |> Nx.divide(2000)
+    data = {%{"a" => x, "b" => Nx.multiply(x, 2)}, Nx.multiply(x, 3)}
+    me = self()
+    Tycho.listen(:multi_test, fn m, meta -> if meta.type == :epoch, do: send(me, {m, meta}) end)
+
+    run = fn validation ->
+      model
+      |> Axon.Loop.trainer(:mean_squared_error, :sgd, log: 0)
+      |> Tycho.Axon.attach(
+        model: model,
+        loss: :mean_squared_error,
+        gradients: data,
+        validation: validation
+      )
+      |> Axon.Loop.run([data], Axon.ModelState.empty(), epochs: 1)
+
+      assert_receive {m, meta}, 2000
+      assert meta.gradients["dense_0"]["kernel"].shape == {2, 1}
+      m["validation_loss"]
+    end
+
+    assert is_float(run.(data))
+    assert is_float(run.([data, data]))
+    assert_raise ArgumentError, ~r/validation: takes/, fn -> run.({x, x, x}) end
+    Tycho.stop(:multi_test)
+  end
+
+  test "recurrent layers whose gradient this Nx gets wrong" do
+    net = fn opts ->
+      {o, _} = Axon.input("x", shape: {nil, 6, 2}) |> Axon.gru(3, opts)
+      o |> Axon.nx(& &1[[.., -1, ..]]) |> Axon.dense(1)
+    end
+
+    # What it says is what finite differences say.
+    {init, predict} = Axon.build(net.([]), seed: 0)
+    {x, _} = Nx.Random.normal(Nx.Random.key(0), shape: {1, 6, 2})
+    s = init.(x, Axon.ModelState.empty())
+    f = fn x -> predict.(s, x) |> Nx.sum() end
+    grad = Nx.Defn.grad(x, f)[[0, 4, 0]] |> Nx.to_number()
+    step = Nx.put_slice(Nx.broadcast(0.0, {1, 6, 2}), [0, 4, 0], Nx.tensor([[[1.0e-2]]]))
+    up = f.(Nx.add(x, step)) |> Nx.to_number()
+    down = f.(Nx.subtract(x, step)) |> Nx.to_number()
+    wrong? = abs(grad - (up - down) / 2.0e-2) > 1.0e-3
+
+    if wrong? do
+      assert %{layers: ["gru_0"], nx: nx} = Tycho.Axon.last_step_only(net.([]))
+      assert nx == to_string(Application.spec(:nx, :vsn))
+    else
+      assert Tycho.Axon.last_step_only(net.([])) == nil
+    end
+
+    assert Tycho.Axon.last_step_only(net.(unroll: :static)) == nil
+    assert Tycho.Axon.last_step_only(Axon.input("x", shape: {nil, 2}) |> Axon.dense(1)) == nil
+  end
 end

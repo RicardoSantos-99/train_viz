@@ -774,7 +774,7 @@ defmodule Tycho.WhatIf do
 
   Options: `:classes` (names, for `by_class`), `:limit` (rows listed, default 50),
   `:kind` (`:class` or `:number`, when `y` does not say it: integer-valued floats are
-  read as classes).
+  read as classes, unless the model gives a single number and they go beyond 0 and 1).
 
   Returns `nil` while a branch trains, else `%{kind, n, seeds, improved, worsened,
   expected, p, swaps, as_many, rows: %{improved, worsened}, by_class, text}`; `rows`
@@ -799,7 +799,10 @@ defmodule Tycho.WhatIf do
     if Enum.any?(names, &is_nil(states[&1])) do
       nil
     else
-      kind = Keyword.get_lazy(opts, :kind, fn -> kind(y) end)
+      kind =
+        Keyword.get_lazy(opts, :kind, fn ->
+          if Tycho.Predict.number?(model, x, y), do: :number, else: kind(y)
+        end)
 
       unless kind in [:class, :number],
         do: raise(ArgumentError, "kind: must be :class or :number, got: #{inspect(kind)}")

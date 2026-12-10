@@ -400,7 +400,7 @@ defmodule Tycho.Regression do
   defp setup(y, x, opts, indices) do
     Residuals.setup(targets!(y, opts),
       x: x,
-      features: opts[:features],
+      features: if(x, do: Tycho.Args.features(opts[:features], x), else: opts[:features]),
       indices: indices,
       raw_targets: if(opts[:inverse], do: targets!(y, Keyword.delete(opts, :inverse)))
     )
@@ -412,7 +412,7 @@ defmodule Tycho.Regression do
     width =
       if Nx.rank(x) == 1, do: 1, else: x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
 
-    if length(names) != width,
+    if length(Tycho.Args.features(names, x)) != width,
       do: raise(ArgumentError, "features: needs #{width} names, got #{length(names)}")
   end
 

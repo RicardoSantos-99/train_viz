@@ -92,6 +92,74 @@ defmodule Tycho.AttributionTest do
     assert Nx.shape(r.attribution) == {6, 6, 1}
     assert_in_delta r.check, r.score - r.baseline_score, 1.0e-2
   end
+
+  test "a model that predicts a number: the prediction itself" do
+    m = Axon.input("x", shape: {nil, 3}) |> Axon.dense(2)
+    kernel = Nx.tensor([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+    p = %{"dense_0" => %{"kernel" => kernel, "bias" => Nx.tensor([100.0, 0.0])}}
+    x = Nx.tensor([[1.0, 2.0, -1.0]])
+
+    r = Attribution.explainer(m, task: :regression).(p, x, [])
+    assert r.class == nil and r.probabilities == nil
+    assert_in_delta r.score, 102.0, 1.0e-3
+    assert_in_delta r.baseline_score, 100.0, 1.0e-3
+
+    for {a, b} <- Enum.zip(Nx.to_list(r.attribution), [1, 4, -3]),
+        do: assert_in_delta(a, b, 1.0e-3)
+
+    r = Attribution.explainer(m, task: :regression, output: 1).(p, x, method: :occlusion)
+
+    for {a, b} <- Enum.zip(Nx.to_list(r.attribution), [10, 40, -30]),
+        do: assert_in_delta(a, b, 1.0e-3)
+
+    for {a, b} <- Enum.zip(Nx.to_list(r.without), [10, -20, 50]),
+        do: assert_in_delta(a, b, 1.0e-3)
+
+    assert_raise ArgumentError, ~r/index of an output/, fn ->
+      Attribution.explainer(m, task: :regression, output: :logits)
+    end
+  end
+
+  defp recommender(last) do
+    x = Axon.input("x", shape: {nil, 2})
+    u = x |> Axon.nx(& &1[[.., 0]]) |> Axon.embedding(3, 1, name: "user")
+    v = x |> Axon.nx(& &1[[.., 1]]) |> Axon.embedding(3, 1, name: "movie")
+    Axon.add(u, v) |> Axon.dense(1, activation: last)
+  end
+
+  @stars %{
+    "user" => %{"kernel" => Nx.tensor([[0.0], [1.0], [-1.0]])},
+    "movie" => %{"kernel" => Nx.tensor([[0.0], [2.0], [4.0]])},
+    "dense_0" => %{"kernel" => Nx.tensor([[1.0]]), "bias" => Nx.tensor([0.0])}
+  }
+
+  test "a user and a movie: without one of them is any of them" do
+    rows = Nx.tensor(for u <- 0..2, m <- 0..2, do: [u, m])
+    explain = Attribution.explainer(recommender(:linear), task: :regression)
+    r = explain.(@stars, Nx.tensor([[2, 2]]), baseline: rows)
+    # The average user adds 0 and the average movie 2.
+    assert_in_delta r.score, 3.0, 1.0e-5
+    assert_in_delta r.baseline_score, 2.0, 1.0e-5
+    for {a, b} <- Enum.zip(Nx.to_list(r.attribution), [-1, 2]), do: assert_in_delta(a, b, 1.0e-5)
+    for {a, b} <- Enum.zip(Nx.to_list(r.without), [4, 1]), do: assert_in_delta(a, b, 1.0e-5)
+
+    # Of a class, the average is that of the probability.
+    r =
+      Attribution.explainer(recommender(:sigmoid)).(@stars, Nx.tensor([[2, 2]]),
+        baseline: rows,
+        class: 1
+      )
+
+    s = fn z -> 1 / (1 + :math.exp(-z)) end
+    assert_in_delta Nx.to_number(r.without[0]), (s.(4) + s.(5) + s.(3)) / 3, 1.0e-5
+
+    m = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1)
+
+    assert_raise ArgumentError, ~r/several rows are for method: :occlusion/, fn ->
+      p = %{"dense_0" => %{"kernel" => Nx.tensor([[1.0], [1.0]]), "bias" => Nx.tensor([0.0])}}
+      Attribution.explainer(m).(p, Nx.tensor([[1.0, 1.0]]), baseline: Nx.iota({4, 2}))
+    end
+  end
 end
 
 defmodule Tycho.Kino.AttributionTest do
@@ -181,5 +249,52 @@ defmodule Tycho.Kino.AttributionTest do
     end
 
     Tycho.stop(:attr_tab)
+  end
+
+  test "ratings of a user and a movie: a number, and no padding" do
+    x = Nx.tensor(for u <- 0..2, m <- 0..2, do: [u, m])
+    y = Nx.tensor(for(u <- 0..2, m <- 0..2, do: [1.0 + rem(u + m, 5)]))
+    x_in = Axon.input("x", shape: {nil, 2})
+    u = x_in |> Axon.nx(& &1[[.., 0]]) |> Axon.embedding(3, 1, name: "user")
+    v = x_in |> Axon.nx(& &1[[.., 1]]) |> Axon.embedding(3, 1, name: "movie")
+    m = Axon.add(u, v) |> Axon.dense(1)
+
+    params = %{
+      "user" => %{"kernel" => Nx.tensor([[0.0], [1.0], [-1.0]])},
+      "movie" => %{"kernel" => Nx.tensor([[0.0], [2.0], [4.0]])},
+      "dense_0" => %{"kernel" => Nx.tensor([[1.0]]), "bias" => Nx.tensor([0.0])}
+    }
+
+    widget = Tycho.Kino.Attribution.new(m, x, y: y, features: ["user", "movie"], id: :attr_ids)
+    data = connect(widget)
+    assert data.number and data.ids and data.methods == ["occlusion"]
+    assert data.baseline =~ "64 rows, on average" and Enum.at(data.labels, 5) == 4.0
+
+    Tycho.emit(%{}, %{type: :epoch, epoch: 1, params: params})
+    assert_broadcast_event(widget, "epochs", %{epochs: [%{key: 0}]}, 2000)
+    push_event(widget, "explain", %{"example" => 8, "key" => 0, "method" => "x", "class" => nil})
+
+    assert_receive {:event, "explained", %{values: [a, b], score: 3.0, probabilities: nil}, _},
+                   5000
+
+    assert_in_delta a, -1.0, 1.0e-4
+    assert_in_delta b, 2.0, 1.0e-4
+    Tycho.stop(:attr_ids)
+
+    # 0 and 1, or names for them, are classes; a sigmoid too.
+    linear = Axon.input("x", shape: {nil, 3}) |> Axon.dense(1)
+    x = Nx.iota({4, 3}, type: :f32)
+
+    number? = fn model, opts ->
+      widget = Tycho.Kino.Attribution.new(model, x, [id: :attr_kind] ++ opts)
+      Tycho.stop(:attr_kind)
+      connect(widget).number
+    end
+
+    assert number?.(linear, [])
+    refute number?.(linear, y: Nx.tensor([0, 1, 1, 0]))
+    refute number?.(linear, classes: ["no", "yes"])
+    refute number?.(Axon.sigmoid(linear), [])
+    refute number?.(linear, task: :classification)
   end
 end

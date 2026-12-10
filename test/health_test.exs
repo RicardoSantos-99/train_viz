@@ -264,6 +264,46 @@ defmodule Tycho.HealthTest do
 
     assert "frozen" in ids(s)
   end
+
+  test "answers hardly better than always saying the most common class" do
+    base = %{rows: 40_000, accuracy: 1 - 60 / 40_000}
+
+    run = fn wrongs ->
+      wrongs
+      |> Enum.with_index()
+      |> Enum.reduce(Health.new(), fn {wrong, e}, s ->
+        m = %{"loss" => 0.01 / (e + 1), "validation_accuracy" => 1 - wrong / 40_000}
+        Health.observe(s, m, %{type: :epoch, epoch: e, baseline: base})
+      end)
+    end
+
+    # Every training starts there: nothing before the third epoch.
+    assert ids(run.([60, 60])) == []
+    assert [%{id: "one_class", level: "warning"} = a] = Health.alerts(run.([60, 55, 52]))
+    assert a.detail =~ "wrong 52 times in 40000 (accuracy 99.87%)"
+    assert a.detail =~ "would be 60 times (99.85%)"
+    # Over once it finds them, and then forgotten.
+    assert Health.alerts(run.([60, 55, 52, 20])) == []
+    # Without the share of the most common class, nothing to compare with.
+    s =
+      Health.new()
+      |> epochs(for e <- 0..4, do: {e, %{"loss" => 0.1, "validation_accuracy" => 0.5}})
+
+    refute "one_class" in ids(s)
+  end
+
+  test "a recurrent layer with the gradient of its last step" do
+    meta = %{
+      type: :epoch,
+      epoch: 0,
+      last_step_only: %{layers: ["lstm_0", "lstm_1"], nx: "0.13.1"}
+    }
+
+    assert [a] = Health.new() |> Health.observe(%{"loss" => 0.5}, meta) |> Health.alerts()
+    assert a.id == "last_step_only" and a.level == "critical"
+    assert a.title == "lstm_0, lstm_1 learn from the last step alone"
+    assert a.detail =~ "Nx 0.13.1" and a.hint =~ "unroll: :static"
+  end
 end
 
 defmodule Tycho.Kino.HealthTest do

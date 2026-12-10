@@ -51,7 +51,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       model =
         if is_map(model) and not is_struct(model), do: Tycho.Topology.from(model), else: model
 
-      {xs, labels, indices} =
+      {xs, labels, indices, few} =
         Calibration.prepare!(model, x, y, opts, "Tycho.Kino.Calibration")
 
       id = Keyword.get(opts, :id, :tycho_calibration)
@@ -73,6 +73,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           id: id,
           x: xs,
           labels: labels,
+          few: few,
           opts: Keyword.take(opts, [:bins, :classes])
         })
 
@@ -112,6 +113,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          run: nil,
          x: opts.x,
          labels: opts.labels,
+         few: opts.few,
          opts: opts.opts,
          observations: [],
          epochs: [],
@@ -144,7 +146,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def handle_cast({:epoch, epoch, params, run}, ctx) do
       a = ctx.assigns
       probs = params |> a.predict.(a.x) |> Nx.backend_copy(Nx.BinaryBackend)
-      obs = probs |> Calibration.observe(a.labels, a.opts) |> Map.put(:epoch, epoch)
+
+      obs =
+        probs |> Calibration.observe(a.labels, a.opts) |> Map.merge(%{epoch: epoch, few: a.few})
+
       view = view(obs, probs, a)
 
       ctx =

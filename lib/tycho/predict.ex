@@ -65,6 +65,69 @@ defmodule Tycho.Predict do
   defp output_kind(_), do: :auto
 
   @doc false
+  # How many numbers the model gives per row, or nil when that takes running it (a function,
+  # several inputs).
+  def outputs(%{layers: layers}, _x), do: List.last(layers).units
+
+  def outputs(model, x) do
+    if Code.ensure_loaded?(Axon) and is_struct(model, Axon) do
+      template = Nx.template(put_elem(Nx.shape(x), 0, 1), Nx.type(x))
+
+      case Axon.get_output_shape(model, template) do
+        %Nx.Tensor{shape: shape} -> Tuple.product(shape)
+        shape when is_tuple(shape) -> Tuple.product(shape)
+      end
+    end
+  rescue
+    _ -> nil
+  end
+
+  @doc false
+  # Does the model predict a number and not a class? One output, without a sigmoid, says it
+  # when the targets are beyond 0 and 1, or when nothing is known of them.
+  def number?(model, x, y \\ nil) do
+    cond do
+      y && Nx.rank(y) > 1 && Nx.axis_size(y, Nx.rank(y) - 1) > 1 -> false
+      y && binary?(y) -> false
+      outputs(model, x) != 1 -> false
+      true -> y != nil or output_kind(model) != :probs
+    end
+  end
+
+  defp binary?(y),
+    do: y |> Nx.equal(0) |> Nx.logical_or(Nx.equal(y, 1)) |> Nx.all() |> Nx.to_number() == 1
+
+  @doc false
+  # The labels must be among the classes the model has: the one that is beyond them would
+  # otherwise count as an error like any other.
+  def check_classes!(labels, k, who) when is_integer(k) do
+    top = Enum.max(labels, fn -> 0 end)
+
+    cond do
+      k == 1 and top > 1 ->
+        raise ArgumentError,
+              "#{who}: the model gives one number per row and a target is #{top}: this is a " <>
+                "number to predict and not a class. For those, see Tycho.Kino.Regression"
+
+      top >= max(k, 2) ->
+        raise ArgumentError,
+              "#{who}: a label is #{top}, but the model gives #{max(k, 2)} class " <>
+                "probabilities (labels 0 to #{max(k, 2) - 1})" <>
+                if(k == 2,
+                  do:
+                    ". If it gives one number per row, this is a regression: " <>
+                      "Tycho.Kino.Regression, or task: :regression in Tycho.Slices",
+                  else: ""
+                )
+
+      true ->
+        :ok
+    end
+  end
+
+  def check_classes!(_labels, nil, _who), do: :ok
+
+  @doc false
   def check_input!(%{input: %{units: n}}, x) do
     unless match?({_, ^n}, Nx.shape(x)),
       do: raise(ArgumentError, "x must have shape {samples, #{n}}, got: #{inspect(Nx.shape(x))}")

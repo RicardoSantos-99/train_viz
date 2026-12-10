@@ -71,7 +71,8 @@ defmodule Tycho.Embeddings do
     candidates =
       Enum.reject(nodes, fn n ->
         # A container only gathers the inputs of the layer after it, as Axon.add does.
-        n.op in [:input, :container] or n.op in @same or
+        # The state a recurrent layer starts from says nothing of the example.
+        n.op in [:input, :container, :recurrent_state] or n.op in @same or
           match?([%{op: op}] when op in @activations, children[n.id])
       end)
 
@@ -81,6 +82,7 @@ defmodule Tycho.Embeddings do
     # A layer of one's own may give several tensors at once.
     for n <- candidates,
         is_struct(shapes[n.name], Nx.Tensor),
+        Nx.rank(shapes[n.name]) >= 1,
         do: %{
           name: n.name,
           units: units(shapes[n.name]),

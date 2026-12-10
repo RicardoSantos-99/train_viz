@@ -62,12 +62,31 @@ defmodule Tycho.Attribution do
   and 1 as probabilities do: 1 multiplies the odds by 2.7. With `output: :probabilities` it is
   in probability.
 
+  ## A model that predicts a number
+
+  With `task: :regression` the output itself is explained: `score` is the prediction,
+  `baseline_score` what it would be for the baseline, and the attributions are in the units
+  the model is trained on. There are no classes: `class` and `probabilities` are `nil`, and
+  `without` has the prediction without each input. Of several outputs, `output: 2` explains
+  the third:
+
+      r = Tycho.Attribution.explainer(model, task: :regression).(params, x[3..3], [])
+
+  ## Ids that are not words
+
+  A user and a movie have no padding: "without the user" is not the user 0, but any user. As
+  `baseline:` give rows of `x` (`{rows, ...}`, 64 say): `:occlusion` then puts in the place of
+  each input the one of each of those rows in turn, and tells the average.
+
+      explain.(params, x[3..3], baseline: x[0..63])
+
   ## Options of the explainer's function
 
     * `:class`: the class to explain (default: the predicted one); for a single output,
       0 or 1;
     * `:method`: as above;
-    * `:baseline`: `:zeros` (default), a number, or a tensor of the example's shape: where the
+    * `:baseline`: `:zeros` (default), a number, a tensor of the example's shape, or rows of
+      `x` (see above): where the
       path of `:integrated` starts, or what `:occlusion` puts in the place of an input. It
       should be an example with nothing to say: a black image is one, and so are zeros when
       the features are standardized, but nobody has an age and an income of 0. For features
@@ -92,7 +111,8 @@ defmodule Tycho.Attribution do
   @doc """
   `fn params, example, opts -> result end` for `model` (see the moduledoc). `example` is
   one row with its batch axis (`x[i..i]`). Options: `output: :logits` (default) or
-  `:probabilities`.
+  `:probabilities`; `task: :regression` for a model that predicts a number, with the index of
+  an output as `output:` when it gives several.
 
   `model` can also be a function, `fn params, x -> scores end`, of what Nx can derive
   (`Axon.predict/3` is). What it returns is what is explained, so have it return scores
@@ -102,9 +122,15 @@ defmodule Tycho.Attribution do
   """
   def explainer(model, opts \\ []) do
     ids? = embeds?(model)
-    output = Keyword.get(opts, :output, :logits)
+    {output, column} = output!(Keyword.get(opts, :task, :classification), opts[:output])
     compiled = compiled(model, output)
-    kind = if output == :probabilities, do: :given, else: kind(model)
+
+    kind =
+      cond do
+        column -> :number
+        output == :probabilities -> :given
+        true -> kind(model)
+      end
 
     prepare =
       if is_struct(model, Axon), do: &Predict.model_state/1, else: &Tycho.Landscape.data/1
@@ -117,30 +143,64 @@ defmodule Tycho.Attribution do
       # An id stays an id: only what is derived has to be a float.
       x = if method == :occlusion, do: example, else: Nx.as_type(example, :f32)
       {score, gradient, probabilities} = compiled.(opts[:row])
-      probs = params |> probabilities.(x) |> Nx.to_flat_list()
+      probs = if !column, do: params |> probabilities.(x) |> Nx.to_flat_list()
 
       class =
         case Keyword.get(opts, :class) do
+          _ when column != nil -> column
           nil -> probs |> Enum.with_index() |> Enum.max_by(&elem(&1, 0)) |> elem(1)
           c -> c
         end
 
       base = baseline(x, Keyword.get(opts, :baseline, :zeros))
 
+      if method != :occlusion and Nx.axis_size(base, 0) > 1,
+        do: raise(ArgumentError, "baseline: several rows are for method: :occlusion")
+
       if method == :occlusion do
         params
         |> occluded(x, base, class, score, kind)
-        |> Map.merge(%{class: class, method: method, check: nil, probabilities: probs})
+        |> Map.merge(%{check: nil})
       else
-        derived(params, x, base, class, score, gradient, method, opts)
-        |> Map.merge(%{class: class, method: method, probabilities: probs, without: nil})
+        params
+        |> derived(x, base, class, {score, gradient}, method, Keyword.put(opts, :kind, kind))
+        |> Map.merge(%{without: nil})
       end
+      |> Map.merge(%{
+        class: if(!column, do: class),
+        method: method,
+        probabilities: probs
+      })
     end
   end
 
-  defp derived(params, x, base, class, score, gradient, method, opts) do
+  # What is explained, and the column of the output when it is a number.
+  defp output!(:regression, nil), do: {:probabilities, 0}
+  defp output!(:regression, i) when is_integer(i) and i >= 0, do: {:probabilities, i}
+
+  defp output!(:classification, output) when output in [nil, :logits, :probabilities],
+    do: {output || :logits, nil}
+
+  defp output!(task, _) when task not in [:classification, :regression],
+    do:
+      raise(
+        ArgumentError,
+        "task must be :classification or :regression, got: #{inspect(task)}"
+      )
+
+  defp output!(:regression, other),
+    do:
+      raise(
+        ArgumentError,
+        "output: with task: :regression, the index of an output, got: #{inspect(other)}"
+      )
+
+  defp output!(_, other),
+    do: raise(ArgumentError, "output must be :logits or :probabilities, got: #{inspect(other)}")
+
+  defp derived(params, x, base, class, {score, gradient}, method, opts) do
     own = score.(params, x)
-    single = Nx.axis_size(own, 1) == 1
+    single = Nx.axis_size(own, 1) == 1 and opts[:kind] != :number
 
     # A single output is the score of class 1; class 0 is its opposite.
     {column, sign} = if single, do: {0, if(class == 0, do: -1.0, else: 1.0)}, else: {class, 1.0}
@@ -193,6 +253,66 @@ defmodule Tycho.Attribution do
   # word says over the training set (correlation 0.32 against 0.39 in an LSTM, 0.51 against
   # 0.55 in a convolution, the same 0.91 in a mean of embeddings).
   defp occluded(params, x, base, class, score, kind) do
+    if Nx.axis_size(base, 0) > 1,
+      do: replaced(params, x, base, class, score, kind),
+      else: taken_out(params, x, base, class, score, kind)
+  end
+
+  # Each input replaced by the one of each of several rows: the average over them.
+  defp replaced(params, x, rows, class, score, kind) do
+    shape = Nx.shape(x)
+    width = Tuple.product(shape)
+    size = Nx.axis_size(rows, 0)
+    # Ids stay ids.
+    [x, rows] = for t <- [x, Nx.as_type(rows, Nx.type(x))], do: Nx.reshape(t, {:auto, width})
+
+    tell = fn rows ->
+      params |> score.(Nx.reshape(rows, put_elem(shape, 0, size))) |> told(class, kind)
+    end
+
+    own = Nx.broadcast(x, {size, width}) |> tell.() |> hd()
+    none = rows |> tell.() |> average(kind)
+
+    without =
+      for i <- 0..(width - 1) do
+        here = Nx.equal(Nx.iota({size, width}, axis: 1), i)
+        here |> Nx.select(rows, x) |> tell.() |> average(kind)
+      end
+
+    row = fn values ->
+      values |> Nx.tensor(type: :f32) |> Nx.reshape(Tuple.delete_at(shape, 0))
+    end
+
+    %{
+      attribution: row.(for(w <- without, do: if(own && w, do: own - w, else: 0.0))),
+      without: row.(Enum.map(without, &shown(&1, kind))),
+      score: own,
+      baseline_score: none
+    }
+  end
+
+  # Of log-odds, those of the average probability.
+  defp average(values, kind) do
+    case Enum.reject(values, &is_nil/1) do
+      [] ->
+        nil
+
+      values when kind in [:given, :number] ->
+        Enum.sum(values) / length(values)
+
+      values ->
+        p = Enum.sum(Enum.map(values, &shown(&1, kind))) / length(values)
+        p = min(max(p, 1.0e-12), 1 - 1.0e-12)
+        :math.log(p / (1 - p))
+    end
+  end
+
+  # As the reader wants it: a probability, or the output as it is.
+  defp shown(nil, _kind), do: :nan
+  defp shown(v, kind) when kind in [:given, :number], do: v
+  defp shown(v, _kind), do: 1 / (1 + :math.exp(-max(min(v, 700.0), -700.0)))
+
+  defp taken_out(params, x, base, class, score, kind) do
     width = x |> Nx.shape() |> Tuple.product()
     [flat, flat_base] = for t <- [x, Nx.as_type(base, Nx.type(x))], do: Nx.reshape(t, {1, width})
 
@@ -222,15 +342,9 @@ defmodule Tycho.Attribution do
     shape = x |> Nx.shape() |> Tuple.delete_at(0)
     row = fn f -> 0..(width - 1) |> Enum.map(f) |> Nx.tensor(type: :f32) |> Nx.reshape(shape) end
 
-    p = fn
-      nil -> :nan
-      v when kind == :given -> v
-      v -> 1 / (1 + :math.exp(-max(min(v, 700.0), -700.0)))
-    end
-
     %{
       attribution: row.(&if(own && without[&1], do: own - without[&1], else: 0.0)),
-      without: row.(&p.(Map.get(without, &1, own))),
+      without: row.(&shown(Map.get(without, &1, own), kind)),
       score: own,
       baseline_score: none
     }
@@ -254,6 +368,9 @@ defmodule Tycho.Attribution do
       end
 
     cond do
+      kind == :number ->
+        out[[.., class]]
+
       kind == :given and single and class == 0 ->
         Nx.subtract(1, out[[.., 0]])
 
@@ -352,7 +469,11 @@ defmodule Tycho.Attribution do
   defp baseline(x, %Nx.Tensor{} = t) do
     t = Nx.as_type(t, :f32)
     t = if Nx.rank(t) == Nx.rank(x) - 1, do: Nx.new_axis(t, 0), else: t
-    Nx.broadcast(t, Nx.shape(x))
+
+    # Several rows stay as they are.
+    if Nx.rank(t) == Nx.rank(x) and Nx.axis_size(t, 0) > 1,
+      do: t,
+      else: Nx.broadcast(t, Nx.shape(x))
   end
 
   @doc false

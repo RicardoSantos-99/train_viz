@@ -35,6 +35,39 @@ The three methods, all computed with `Nx.Defn.grad` on the model's score for the
 Axon models (dense, convolutional, anything `Nx.Defn.grad` goes through) and
 `Tycho.Topology`. Its baseline is zeros unless you give another.
 
+## A number
+
+When the model predicts a number, what is explained is the number: how much each input raised
+or lowered it, in its own units. The widget sees it (one output without a sigmoid, and a `y`
+that is not only 0 and 1), and `task: :regression` or `:classification` decides it.
+
+```elixir
+Tycho.Kino.Attribution.new(model, x_test, y: prices, features: names)
+Tycho.Attribution.explainer(model, task: :regression).(params, x[[0..0, ..]], [])
+```
+
+With several outputs, `output: 2` in the explainer takes the third one.
+
+## A user and a movie
+
+An id has no gradient and no mean: between user 12 and user 14 there is no average user. Taken
+out, it is replaced by that of other rows, one at a time, and the prediction averaged over
+them. In a network trained on the MovieLens ratings, "Down Periscope" is predicted 2.64 for
+one user. With other movies in its place the prediction is 1.07 higher, and with other users
+0.05 lower: the movie decides it, and the user hardly counts.
+
+With ids in `x` and `features:`, the widget does this with 64 rows. For anything else,
+`baseline: :rows` asks for it, and in `Tycho.Attribution` `baseline:` takes the rows
+themselves with `method: :occlusion`.
+
+## When the parts do not add up
+
+Integrated gradients should add up to how far the prediction is from that of the baseline, and
+the widget says in red when they are more than 10% off. More `steps:` may fix it. In a
+network with an LSTM or a GRU and Nx before 1.0, only the last step gets any weight, and the
+training has the same problem:
+[see why](something_broken.md#lstm-and-gru-that-learn-from-the-last-step-alone).
+
 ## Which words
 
 The words of a text are ids looked up in an embedding, and there is no gradient by an id.

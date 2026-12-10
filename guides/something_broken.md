@@ -31,6 +31,43 @@ Some checks need more from the adapter:
 `gradients:` computes the loss gradients on that fixed sample at the end of every
 epoch: keep it to a few hundred rows. The rules themselves are in `Tycho.Health`.
 
+### Accuracy with a rare class
+
+In a set of card payments where 1 in 600 is a fraud, a network with a validation accuracy of
+99.88% had found 7 of the 57 frauds. Always answering "not a fraud" gets 99.87%. With
+`validation:` and an accuracy among the metrics, the panel compares the two from the third
+epoch on:
+
+> **The answers are hardly better than always saying the most common class.** On validation it
+> is wrong 50 times in 42721 (accuracy 99.88%), and always saying the most common class would
+> be 57 times (99.87%).
+
+It is about the accuracy, and says nothing of how well the rows are ordered: look at the
+recall of the rare class, and at a threshold other than 0.5.
+
+### LSTM and GRU that learn from the last step alone
+
+With Nx before 1.0, the gradient of a recurrent layer of Axon stops one step before the end,
+without an error: the layer reads the whole sequence, and learns only from its last step.
+The loss falls all the same, less than it could. Asked for the sign of the first of 10
+numbers, where a guess is right half of the time, three trainings of each got:
+
+| Right, of 200 | as it is | with `unroll: :static` |
+|---|---|---|
+| LSTM, Nx 0.13.1 | 115, 116, 123 | 191, 181, 191 |
+| GRU, Nx 0.13.1 | 108, 116, 140 | 197, 199, 198 |
+| LSTM, Nx 1.1 | 184, 191, 183 | 191, 189, 185 |
+| GRU, Nx 1.1 | 187, 200, 199 | 200, 196, 200 |
+
+With `model:` in the adapter, Tycho tries a sequence of two steps on the Nx that is installed,
+and the panel says when a layer of the model is affected. Either fixes it: Nx 1.0 or later
+with Axon 0.9, or the sequence unrolled when the model is compiled, which takes longer to
+compile the longer it is:
+
+```elixir
+{sequence, _state} = Axon.lstm(input, 64, unroll: :static)
+```
+
 ## Gradient flow
 
 ```elixir

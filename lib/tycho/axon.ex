@@ -32,9 +32,10 @@ if Code.ensure_loaded?(Axon) do
       * `:model` and `:loss`: the model being trained and its loss, needed by
         `:validation` and `:gradients`. `:loss` is the name of an `Axon.Losses` function
         or a `(y, predicted) -> scalar` function.
-      * `:validation`: `{x, y}` tensors (or a list of `{x, y}` batches). At the end of
-        each epoch the model is evaluated on them (inference mode: no dropout) and the
-        epoch event gets `"validation_loss"` and one `"validation_<metric>"` per metric.
+      * `:validation`: `{x, y}` tensors (or a list of `{x, y}` batches; with several inputs,
+        `x` is a map of tensors, as the model takes it). At the end of each epoch the model
+        is evaluated on them (inference mode: no dropout) and the epoch event gets
+        `"validation_loss"` and one `"validation_<metric>"` per metric.
       * `:metrics`: validation metrics: names of `Axon.Metrics` functions,
         `{name, opts}` (e.g. `{:accuracy, sparse: true}`) or `{"label", fun}` with
         `fun.(y, predicted)`. Default `:auto`: the training metrics that exist in
@@ -106,6 +107,13 @@ if Code.ensure_loaded?(Axon) do
         done after them: `params` (copying the weights for the event), `gradients`,
         `validation`; and `memory`, the BEAM's (`:erlang.memory(:total)`; tensors on a
         device such as a GPU are not in it).
+
+    With `:validation` and labels that are classes, epoch events carry `meta.baseline`,
+    `%{rows, accuracy}`: how often always saying the most common class is right on them.
+    `Tycho.Health` compares the validation accuracy with it.
+
+    With `:model`, they carry `meta.last_step_only`, `%{layers, nx}`, when the model has
+    recurrent layers whose gradient this version of Nx gets wrong (see `Tycho.Health`).
 
     Measurements of epoch events are the epoch's training metrics plus the validation
     ones. If you use `Axon.Loop.validate/4` instead, its
@@ -214,6 +222,7 @@ if Code.ensure_loaded?(Axon) do
       extras = %{
         gradients: gradients,
         validation: validation,
+        last_step_only: last_step_only(opts[:model]),
         params?: params?,
         counter: counter,
         timing?: timing?
@@ -742,7 +751,18 @@ if Code.ensure_loaded?(Axon) do
         end)
 
       {t_validation, validation} =
-        timed(fn -> if extras.validation, do: extras.validation.(state), else: %{} end)
+        timed(fn -> if extras.validation, do: extras.validation.measure.(state), else: %{} end)
+
+      meta =
+        case extras.validation do
+          %{baseline: %{} = baseline} -> Map.put(meta, :baseline, baseline)
+          _ -> meta
+        end
+
+      meta =
+        if extras.last_step_only,
+          do: Map.put(meta, :last_step_only, extras.last_step_only),
+          else: meta
 
       meta =
         if epoch_timing do
@@ -795,6 +815,69 @@ if Code.ensure_loaded?(Axon) do
 
     def interval_loss(metrics, _state, _key), do: metrics
 
+    ## Recurrent layers
+
+    @doc false
+    # Nx before 1.0 derives a `while` as if only its last turn counted, and that is how Axon
+    # runs a recurrent layer unless it is told `unroll: :static`. The layers of the model it
+    # happens to, or nil.
+    def last_step_only(%Axon{} = model) do
+      layers =
+        for %{id: id, name: name, op: op} <- Tycho.Topology.named_nodes(model),
+            op in [:lstm, :gru, :conv_lstm],
+            model.nodes[id].opts[:unroll] == :dynamic,
+            do: name
+
+      if layers != [] and loses_steps?(),
+        do: %{layers: layers, nx: to_string(Application.spec(:nx, :vsn))}
+    end
+
+    def last_step_only(_), do: nil
+
+    # Asked of Nx itself, once: does the first of two steps have a gradient?
+    defp loses_steps? do
+      key = {__MODULE__, :loses_steps}
+
+      case :persistent_term.get(key, nil) do
+        nil ->
+          answer = first_step_gradient() == 0.0
+          :persistent_term.put(key, answer)
+          answer
+
+        answer ->
+          answer
+      end
+    end
+
+    defp first_step_gradient do
+      {output, _} = Axon.input("x", shape: {nil, 2, 1}) |> Axon.gru(1, unroll: :dynamic)
+      {init, predict} = Axon.build(output, compiler: Nx.Defn.Evaluator)
+
+      Nx.with_default_backend(Nx.BinaryBackend, fn ->
+        x = Nx.tensor([[[0.5], [0.5]]])
+        ones = fn t -> if Nx.Type.float?(Nx.type(t)), do: Nx.broadcast(0.5, t), else: t end
+        %{data: data} = state = init.(x, Axon.ModelState.empty())
+        data = deep_map(data, ones)
+
+        grad =
+          Nx.Defn.jit(
+            fn data, x ->
+              Nx.Defn.grad(x, fn x ->
+                Nx.sum(predict.(%{state | data: data}, x)[[.., 1, ..]])
+              end)
+            end,
+            compiler: Nx.Defn.Evaluator
+          )
+
+        Nx.to_number(grad.(data, x)[[0, 0, 0]])
+      end)
+    rescue
+      _ -> nil
+    end
+
+    defp deep_map(%Nx.Tensor{} = t, fun), do: fun.(t)
+    defp deep_map(%{} = map, fun), do: Map.new(map, fn {k, v} -> {k, deep_map(v, fun)} end)
+
     ## Validation
 
     defp prepare_validation(opts) do
@@ -808,34 +891,102 @@ if Code.ensure_loaded?(Axon) do
           {_init, predict} = Axon.build(model)
           metrics = Keyword.get(opts, :metrics, :auto)
 
-          fn %{step_state: step_state, metrics: train_metrics} ->
+          measure = fn %{step_state: step_state, metrics: train_metrics} ->
             pred = predict_batched(predict, model_state(step_state), x)
 
             metric_fns(metrics, train_metrics)
             |> Map.new(fn {label, fun} -> {"validation_" <> label, number(fun.(y, pred))} end)
             |> Map.put("validation_loss", number(loss.(y, pred)))
           end
+
+          %{measure: measure, baseline: baseline(y)}
       end
     end
 
-    defp join({%Nx.Tensor{}, %Nx.Tensor{}} = data), do: data
+    @doc false
+    # How often always saying the most common class is right, for labels that are classes:
+    # 0 and 1 in one column, an index per row, or one-hot rows. Nil for any other.
+    def baseline(%Nx.Tensor{} = y) do
+      n = Nx.axis_size(y, 0)
+      whole? = fn -> all?(Nx.equal(y, Nx.floor(y))) and all?(Nx.greater_equal(y, 0)) end
 
-    defp join(batches) do
+      most =
+        case Nx.shape(y) do
+          {_} -> if whole?.(), do: commonest(y)
+          {_, 1} -> if whole?.(), do: commonest(Nx.reshape(y, {n}))
+          {_, _} -> if whole?.() and one_hot?(y), do: y |> Nx.sum(axes: [0]) |> Nx.reduce_max()
+          _ -> nil
+        end
+
+      most = if is_struct(most, Nx.Tensor), do: Nx.to_number(most), else: most
+      if most && n > 0, do: %{rows: n, accuracy: most / n}
+    end
+
+    def baseline(_), do: nil
+
+    defp one_hot?(y),
+      do: all?(Nx.less_equal(y, 1)) and all?(Nx.equal(Nx.sum(y, axes: [1]), 1))
+
+    defp all?(t), do: t |> Nx.all() |> Nx.to_number() == 1
+
+    defp commonest(y),
+      do: y |> Nx.to_flat_list() |> Enum.frequencies() |> Map.values() |> Enum.max()
+
+    # The x of a model with several inputs is a map (or a tuple) of tensors.
+    defp join({_x, %Nx.Tensor{}} = data), do: data
+
+    defp join(batches) when not is_tuple(batches) do
       {xs, ys} = batches |> Enum.to_list() |> Enum.unzip()
-      {Nx.concatenate(xs), Nx.concatenate(ys)}
+      {join_inputs(xs), Nx.concatenate(ys)}
+    end
+
+    defp join(other),
+      do:
+        raise(
+          ArgumentError,
+          "validation: takes {x, y} or a list of batches, y being a tensor, got: " <>
+            inspect(other, limit: 5)
+        )
+
+    defp join_inputs([%Nx.Tensor{} | _] = xs), do: Nx.concatenate(xs)
+
+    defp join_inputs([%{} = first | _] = xs),
+      do:
+        Map.new(first, fn {k, _} -> {k, xs |> Enum.map(&Map.fetch!(&1, k)) |> join_inputs()} end)
+
+    defp join_inputs([first | _] = xs) when is_tuple(first) do
+      List.to_tuple(
+        for i <- 0..(tuple_size(first) - 1), do: xs |> Enum.map(&elem(&1, i)) |> join_inputs()
+      )
     end
 
     defp predict_batched(predict, state, x) do
-      if Nx.axis_size(x, 0) <= @batch do
+      n = x |> inputs() |> hd() |> Nx.axis_size(0)
+
+      if n <= @batch do
         predict.(state, x)
       else
         x
-        |> Nx.to_batched(@batch, leftover: :repeat)
+        |> batches()
         |> Enum.map(&predict.(state, &1))
         |> Nx.concatenate()
-        |> Nx.slice_along_axis(0, Nx.axis_size(x, 0))
+        |> Nx.slice_along_axis(0, n)
       end
     end
+
+    defp inputs(%Nx.Tensor{} = t), do: [t]
+    defp inputs(%{} = x), do: x |> Map.values() |> Enum.flat_map(&inputs/1)
+    defp inputs(x) when is_tuple(x), do: x |> Tuple.to_list() |> Enum.flat_map(&inputs/1)
+
+    defp batches(%Nx.Tensor{} = t), do: Nx.to_batched(t, @batch, leftover: :repeat)
+
+    defp batches(%{} = x) do
+      {keys, parts} = Enum.unzip(x)
+      parts |> Enum.map(&batches/1) |> Enum.zip_with(&Map.new(Enum.zip(keys, &1)))
+    end
+
+    defp batches(x) when is_tuple(x),
+      do: x |> Tuple.to_list() |> Enum.map(&batches/1) |> Enum.zip_with(&List.to_tuple/1)
 
     @doc false
     # [{label, fun.(y, predicted)}] for the validation metrics.

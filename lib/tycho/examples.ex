@@ -104,6 +104,8 @@ defmodule Tycho.Examples do
       raise ArgumentError, "expected probabilities with one column per class"
     end
 
+    Tycho.Predict.check_classes!(labels, k, "Tycho.Examples")
+
     label = labels |> Nx.tensor(type: :s32) |> Nx.new_axis(1)
     logp = probs |> Nx.max(1.0e-7) |> Nx.log()
     p = probs |> Nx.take_along_axis(label, axis: 1) |> Nx.reshape({n})
@@ -268,6 +270,7 @@ defmodule Tycho.Examples do
     Tycho.Predict.check_input!(model, x)
     {x, y, indices} = sample(x, y, Keyword.get(opts, :samples, 1000))
     labels = labels!(y)
+    Tycho.Predict.check_classes!(labels, Tycho.Predict.outputs(model, x), "Tycho.Examples")
     predict = Tycho.Predict.build(model, indices)
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
     {:ok, agent} = Agent.start(fn -> [] end)

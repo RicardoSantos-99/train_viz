@@ -66,4 +66,39 @@ defmodule Tycho.PredictTest do
     assert length(chrono) <= 8
     assert chrono == Enum.sort(chrono)
   end
+
+  test "a number or a class: what the model gives decides when the targets do not" do
+    one = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1)
+    five = Axon.input("x", shape: {nil, 2}) |> Axon.dense(5, activation: :softmax)
+    x = Nx.iota({5, 2}, type: :f32)
+    stars = Nx.tensor([[1.0], [5.0], [3.0], [4.0], [2.0]])
+
+    assert Tycho.Predict.outputs(one, x) == 1 and Tycho.Predict.outputs(five, x) == 5
+    assert Tycho.Predict.outputs(fn _, x -> x end, x) == nil
+    assert Tycho.Predict.outputs(Tycho.Topology.new(2, [{3, :softmax}]), x) == 3
+
+    assert Tycho.Predict.number?(one, x, stars)
+    refute Tycho.Predict.number?(one, x, Nx.tensor([0, 1, 1, 0, 1]))
+    refute Tycho.Predict.number?(five, x, Nx.tensor([0, 1, 4, 0, 1]))
+    assert Tycho.Predict.number?(one, x)
+    refute Tycho.Predict.number?(Axon.sigmoid(one), x)
+
+    # Slices reads them as numbers; what needs classes says so at once.
+    t = Tycho.Slices.track(one, x, stars, id: :stars)
+    assert Tycho.Slices.result(t).task == :regression
+    Tycho.Slices.stop(t)
+    t = Tycho.Slices.track(five, x, Nx.tensor([0, 1, 4, 0, 1]), id: :stars)
+    assert Tycho.Slices.result(t).task == :classification
+    Tycho.Slices.stop(t)
+
+    for new <- [&Tycho.Kino.Confusion.new/3, &Tycho.Kino.Examples.new/3, &Tycho.Examples.track/3] do
+      assert_raise ArgumentError, ~r/a number to predict and not a class.*Regression/s, fn ->
+        new.(one, x, stars)
+      end
+    end
+
+    assert_raise ArgumentError, ~r/a label is 5, but the model gives 5 class/, fn ->
+      Tycho.Kino.Calibration.new(five, x, Nx.tensor([0, 1, 5, 0, 1]))
+    end
+  end
 end

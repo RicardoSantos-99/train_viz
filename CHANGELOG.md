@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+* **The confidence, answer by answer.** `Tycho.Calibration` said "well calibrated" of a model
+  that says 71% when it answers "fraud" and is right 10% of the time: frauds are 1 payment in
+  600, and the average does not see them. It now compares the two for each answer, says which
+  ones are off and why a weight in the loss does it, with the formula that takes the weight
+  back. `answers` has `right` and `said`. It also says when too few rows of a rare class are
+  among those followed.
+* **LSTM and GRU that learn from their last step alone**: with Nx before 1.0 their gradient
+  stops there, without an error. `Tycho.Kino.Health` says so (`last_step_only`, critical) and
+  how to fix it. Asked for the first of 10 numbers, three trainings went from 57% to 62% right
+  to 90% to 95%.
+* **An accuracy no better than one answer for all** is told by `Tycho.Kino.Health`
+  (`one_class`), and no longer "Nothing serious found" of a network that is 99.88% right
+  and finds 7 of 57 frauds. Epoch events with `validation:` carry `baseline`.
+* **Ids never seen in training** (`unseen`) in the data check: a test set where 85% of the
+  ratings are from users the network knows nothing of had no finding.
+* **Why this number**: `task: :regression` in `Tycho.Attribution`, and by itself in
+  `Tycho.Kino.Attribution`, explains the number predicted, in its units.
+* **Ids that are not words** (a user, a movie): `Tycho.Attribution` takes rows of `x` as the
+  `baseline:` of `:occlusion` and averages over them, as there is no "no user"
+  (`baseline: :rows` in the widget, by itself for ids with `features:`).
+* **Series**: windows `{n, steps, features}` are no longer taken for images, and their columns
+  are called "temp (step 3)" wherever there are `features:`.
+* `validation:` takes the map of a model with several inputs.
+* The data check tells of columns that repeat another (`same_columns`), and names the column
+  of features that share a name.
 * **Texts**: when `x` holds the ids of words, `text:` says what each row says (a string or the
   tokens of each, or a function of the row), and Examples, Confusion, Embeddings, Regression,
   Slices, Versus, Data and Attribution show the sentences in place of the ids.
@@ -124,6 +149,14 @@
 
 **Fixed**
 
+* **Recurrent layers** broke the map of the network, the embeddings and the convolutions
+  (`Tycho.Kino.Graph`, `Embeddings`, `Conv`), and were missing without a word from the gradient
+  flow, the histograms and the size of the updates. In the map, an LSTM is one box.
+* **A model that predicts a number from 1 to 5** was read as a classifier that is nearly always
+  wrong ("accuracy 6.7%"), and so were its errors in the slices and in `Tycho.Versus`. Slices,
+  Versus and What if see that it has one output; Confusion, Examples and Calibration say that
+  they need classes, and which widget does not.
+* A label beyond the classes of the model raises, with the label and how many there are.
 * `Tycho.LRFinder` often suggested a rate far too small: the steepest descent was the slope
   between two neighbors, mostly noise. In 102 of 480 tests, over six trainings, its rate learned
   less than half of what the best one does. The suggestion is now a tenth of the rate of the

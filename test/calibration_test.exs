@@ -198,7 +198,7 @@ defmodule Tycho.CalibrationTest do
     o = Calibration.observe(same, labels, classes: names)
     assert o.ece < 0.01
 
-    assert hd(o.answers) == %{class: "mole", examples: 67, given: 100}
+    assert %{class: "mole", examples: 67, given: 100, right: 67} = hd(o.answers)
     assert [%{id: "one_answer", level: "warning"} = f] = o.findings
     assert f.title == "The same answer to every example: mole"
     assert f.detail =~ "All 100 got it, and 67 are of it: the accuracy (67.0%)"
@@ -265,6 +265,84 @@ defmodule Tycho.CalibrationTest do
     assert won.detail =~ "stopping there would give up the accuracy won since"
     held = say.([m.(0, 0.6, 1.4), m.(1, 0.79, 1.2), m.(2, 0.79, 1.5)])
     assert held.detail =~ "Stopping there, or temperature scaling"
+  end
+
+  # `count` answers of class `c` said with confidence `p`, `right` of them right.
+  defp answered(c, p, count, right) do
+    other = rem(c + 1, 2)
+    row = if c == 1, do: [1 - p, p], else: [p, 1 - p]
+    {List.duplicate(row, count), List.duplicate(c, right) ++ List.duplicate(other, count - right)}
+  end
+
+  defp observe_answers(groups, opts \\ []) do
+    {rows, labels} =
+      groups |> Enum.map(fn {c, p, n, r} -> answered(c, p, n, r) end) |> Enum.unzip()
+
+    Calibration.observe(rows |> Enum.concat() |> Nx.tensor(), Enum.concat(labels), opts)
+  end
+
+  test "findings: a rare answer far too sure, that the average hides" do
+    # 71% sure of a fraud, and right one time in ten: 2% of the examples.
+    o =
+      observe_answers([{0, 0.995, 9800, 9751}, {1, 0.71, 200, 20}], classes: ["normal", "fraud"])
+
+    assert o.ece < 0.02
+    assert Enum.at(o.answers, 1).right == 20
+    assert_in_delta Enum.at(o.answers, 1).said, 0.71, 1.0e-4
+    f = Enum.find(o.findings, &(&1.id == "answer_confidence"))
+    assert f.level == "warning" and f.title == "Too sure when it answers fraud"
+    assert f.detail =~ "71.0% on average, and it is right 10.0% of the 200 times"
+    assert f.detail =~ "The average over all 10000 examples hides it"
+    assert f.hint =~ "p / (p + w * (1 - p))"
+    # It is not to be taken at its word, then.
+    refute Enum.any?(o.findings, &(&1.id == "calibrated"))
+
+    # As right as it says: nothing, and a few times is not enough to tell.
+    ids = &Enum.map(&1.findings, fn f -> f.id end)
+    o = observe_answers([{0, 0.995, 9800, 9751}, {1, 0.71, 200, 140}])
+    refute "answer_confidence" in ids.(o)
+    assert "calibrated" in ids.(o)
+    refute "answer_confidence" in ids.(observe_answers([{0, 0.99, 900, 891}, {1, 0.7, 9, 2}]))
+  end
+
+  test "findings: too sure of one answer, not enough of the other" do
+    o =
+      observe_answers([{0, 0.9, 500, 385}, {1, 0.8, 500, 480}], classes: ["standing", "sitting"])
+
+    f = Enum.find(o.findings, &(&1.id == "answer_confidence"))
+    assert f.title == "Too sure when it answers standing, and not enough for sitting"
+    assert f.hint =~ "Tycho.Kino.Confusion"
+  end
+
+  test "a rare class of which the rows followed have too few" do
+    x = Nx.iota({5000, 1}, type: :f32)
+    y = Nx.tensor(for i <- 0..4999, do: if(rem(i, 100) == 7, do: 1, else: 0))
+    m = Axon.input("x", shape: {nil, 1}) |> Axon.dense(1, activation: :sigmoid)
+
+    t =
+      Calibration.track(m, x, y,
+        samples: 500,
+        classes: ["normal", "fraud"],
+        id: :few_test,
+        run: "few"
+      )
+
+    few = fn kernel, bias, epoch ->
+      layer = %{"kernel" => Nx.tensor([[kernel]]), "bias" => Nx.tensor([bias])}
+      meta = %{type: :epoch, epoch: epoch, run: "few", params: %{"dense_0" => layer}}
+      Tycho.emit(%{}, meta)
+      findings = Calibration.result(t).findings
+      {Enum.find(findings, &(&1.id == "few_followed")), Enum.map(findings, & &1.id)}
+    end
+
+    # Some rows called fraud, and then none: the model is the same for a rare class not seen.
+    {f, ids} = few.(0.01, -45.0, 0)
+    assert f.level == "info" and f.title == "Too few followed to judge: fraud"
+    assert f.detail =~ "there are 50 in the 5000 given" and f.hint =~ "samples: "
+    refute "one_answer" in ids
+    assert {%{title: "Too few followed to judge: fraud"}, ids} = few.(0.0, -4.0, 1)
+    assert "one_answer" in ids
+    Calibration.stop(t)
   end
 end
 

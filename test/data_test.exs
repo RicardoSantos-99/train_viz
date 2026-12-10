@@ -366,6 +366,59 @@ defmodule Tycho.DataTest do
       assert msg =~ "different sizes"
     end
   end
+
+  test "a feature that orders the rows of a rare class, without a rule that gets more right" do
+    n = 6000
+    y = for i <- 0..(n - 1), do: if(rem(i, 100) == 0, do: 1, else: 0)
+    {noise, _} = Nx.Random.normal(Nx.Random.key(1), shape: {n, 2})
+    given = noise[[.., 0]] |> Nx.add(Nx.multiply(Nx.tensor(y), 2.6))
+    x = Nx.stack([given, noise[[.., 1]]], axis: 1)
+    r = Data.check(x, Nx.tensor(y), features: ["V14", "V2"], classes: ["normal", "fraud"])
+    f = Enum.find(r.findings, &(&1.id == "target_leak"))
+    assert f.detail =~ "in the right order" and f.detail =~ "V14"
+    refute f.detail =~ "a rule gets right"
+  end
+
+  test "columns that repeat another, and names that repeat" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(4), shape: {50, 3})
+    x = Nx.concatenate([x, x[[.., 1..1]]], axis: 1)
+    r = Data.check(x, features: ["a", "mean", "b", "mean"])
+    assert r.same_columns == [{"mean (column 3)", "mean (column 1)"}]
+    f = Enum.find(r.findings, &(&1.id == "same_columns"))
+    assert f.level == "info" and f.detail =~ "1 column says the same as another"
+    assert Data.check(x[[.., 0..2]]).same_columns == []
+  end
+
+  test "ids of the test set that training never shows" do
+    ids = fn users -> Nx.tensor(for u <- users, m <- 0..9, do: [u, m]) end
+    train = ids.(0..39)
+    r = Data.check(train, test: ids.(30..49), features: ["user", "movie"])
+    assert [%{name: "user", rows: 100, values: 10, share: 0.5}] = r.unseen
+    f = Enum.find(r.findings, &(&1.id == "unseen"))
+    assert f.level == "warning" and f.title == "Values of user never seen in training"
+    assert f.detail =~ "100 of the 200 test rows (50.0%)" and f.hint =~ "embedding"
+
+    # Amounts that hardly repeat are new in every row, and say nothing; nor do floats.
+    amounts = &(Nx.iota({200, 1}) |> Nx.multiply(7) |> Nx.add(&1))
+    assert Data.check(amounts.(0), test: amounts.(1)).unseen == []
+    assert Data.check(Nx.as_type(train, :f32), test: Nx.as_type(ids.(30..49), :f32)).unseen == []
+
+    # Of a text, the words of all the positions together.
+    text = fn from -> Nx.iota({200, 5}) |> Nx.remainder(300) |> Nx.add(from) end
+    assert [%{name: nil, values: 100}] = Data.check(text.(0), test: text.(100)).unseen
+    assert Data.check(text.(0), test: text.(0)).unseen == []
+  end
+
+  test "windows of a series are not pictures, and say their step" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(5), shape: {60, 24, 2})
+    r = Data.check(x, features: ["count", "temp"])
+    assert r.image == nil and r.pixels == nil
+    assert Enum.take(r.names, 3) == ["count (step 1)", "temp (step 1)", "count (step 2)"]
+    assert Data.check(x).names |> Enum.at(3) == "feature 1 (step 2)"
+    assert Data.check(x, image: true).image == {24, 2, 1, :last}
+    {x, _} = Nx.Random.uniform(Nx.Random.key(5), shape: {60, 8, 8})
+    assert Data.check(x).image == {8, 8, 1, :last}
+  end
 end
 
 defmodule Tycho.DataTargetTest do

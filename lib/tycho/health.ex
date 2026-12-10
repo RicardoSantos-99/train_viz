@@ -10,11 +10,13 @@ defmodule Tycho.Health do
   | `nan_weights` | critical | some parameter is NaN or infinite                             |
   | `diverging`   | critical | the loss is more than 5× its starting value                  |
   | `exploding`   | critical | a layer's gradient norm is huge or 100× its first value       |
+  | `last_step_only` | critical | a recurrent layer learns from the last step of the sequence alone: Nx before 1.0 gets its gradient wrong, unless it has `unroll: :static` (with the `:model` of `Tycho.Axon.attach/2`) |
   | `spikes`      | warning  | the loss jumps far above its recent values, again and again   |
   | `noisy`       | warning  | the loss bounces a lot and is not going down (and is not yet near 0) |
   | `overfitting` | warning  | validation got worse for 3+ epochs while training improved    |
   | `dead`        | warning  | half or more of a ReLU layer outputs zero for every input     |
   | `big_updates` | warning  | an epoch changed a layer's weights by more than 50%, and the loss did not fall |
+  | `one_class`   | warning  | the validation answers are hardly better than always saying the most common class (needs the share of it, which `Tycho.Axon.attach/2` sends with `:validation`) |
   | `vanishing`   | warning  | a layer's gradient norm is practically zero, or 10⁴× below the largest |
   | `plateau`     | info     | the training loss improved less than 0.5% in 5 epochs (and is not yet near 0) |
   | `frozen`      | info     | a layer's weights stopped changing for 3 epochs               |
@@ -226,12 +228,61 @@ defmodule Tycho.Health do
         else: state
 
     state
+    |> last_step_only(meta[:last_step_only], where)
+    |> one_class(m["validation_accuracy"], meta[:baseline], where)
     |> plateau(where)
     |> overfitting(where)
     |> gradients(meta[:gradients], where)
     |> weights(meta[:params], where)
     |> dead(meta[:params], where)
   end
+
+  # Not the training's fault, and nothing in its curves says it: the loss goes down, on what
+  # the last step tells.
+  defp last_step_only(state, %{layers: [_ | _] = layers, nx: nx}, where) do
+    many? = length(layers) > 1
+
+    raise_alert(
+      state,
+      "last_step_only",
+      "critical",
+      where,
+      "#{Enum.join(layers, ", ")} #{if many?, do: "learn", else: "learns"} from the last step alone",
+      "Nx #{nx} gets the gradient of a recurrent layer wrong: it is that of the last step of " <>
+        "the sequence, and what came before it teaches nothing, neither to the layer nor to " <>
+        "those before it.",
+      "Give #{if many?, do: "each of them", else: "it"} unroll: :static, as in Axon.lstm(x, 32, unroll: :static): the gradient is then right. Or update: it is also right with Nx 1.0 or later (Axon 0.9)."
+    )
+  end
+
+  defp last_step_only(state, _, _), do: state
+
+  # With 1 fraud in 600 payments, a network that finds one in eight of them is right 99.9% of
+  # the time. Its errors say it: as many as those of always giving the same answer. Every
+  # training starts there, so it is only said from the third epoch on, and forgotten when
+  # it is over.
+  defp one_class(state, accuracy, %{rows: n, accuracy: base}, where)
+       when is_number(accuracy) and map_size(state.accuracy) >= 3 do
+    wrong = round((1 - accuracy) * n)
+    always = round((1 - base) * n)
+
+    if always >= 10 and wrong > 0.8 * always do
+      raise_alert(
+        state,
+        "one_class",
+        if(wrong > 0.95 * always or base >= 0.9, do: "warning", else: "info"),
+        where,
+        "The answers are hardly better than always saying the most common class",
+        "On validation it is wrong #{wrong} times in #{n} (accuracy #{pct(accuracy)}), and " <>
+          "always saying the most common class would be #{always} times (#{pct(base)}).",
+        "Look at what it answers for the rare classes (Tycho.Kino.Confusion). If it hardly finds them: train longer or with a higher learning rate, then give them a weight in the loss or resample. The probabilities may already tell them apart, and then another threshold is enough."
+      )
+    else
+      %{state | alerts: Map.delete(state.alerts, "one_class")}
+    end
+  end
+
+  defp one_class(state, _, _, _), do: state
 
   # Almost all of the loss it started with is gone.
   defp learned?(%{first: [_ | _] = first}, loss), do: loss < 0.03 * median(first)
@@ -542,7 +593,15 @@ defmodule Tycho.Health do
           }
 
         a ->
-          %{a | title: title, detail: detail, last: where, count: a.count + 1, active: true}
+          %{
+            a
+            | level: level,
+              title: title,
+              detail: detail,
+              last: where,
+              count: a.count + 1,
+              active: true
+          }
       end
 
     %{state | alerts: Map.put(state.alerts, id, alert)}
@@ -590,6 +649,8 @@ defmodule Tycho.Health do
     {mean, sd}
   end
 
+  # 99.96% is not 100.0%.
+  defp pct(v) when v > 0.99 and v < 1, do: "#{min(Float.round(v * 100.0, 2), 99.99)}%"
   defp pct(v), do: "#{Float.round(v * 100.0, 1)}%"
 
   defp fmt(v) when is_float(v) and abs(v) >= 1000,

@@ -96,8 +96,9 @@ defmodule Tycho.Calibration do
   `bins` is one map per bin, `%{from, to, count, right, confidence, accuracy}`
   (`confidence` and `accuracy` are `nil` in an empty bin); `classes` the ECE of each
   class's probability (`nil` past #{@max_classes} classes); `answers` one map per class,
-  `%{class, examples, given}`: how many examples are of it and how many times it is the
-  answer (the class with the highest probability).
+  `%{class, examples, given, right, said}`: how many examples are of it, how many times it
+  is the answer (the class with the highest probability), how many of those are right, and
+  the mean confidence of those (`nil` when it is never the answer).
 
   Options: `:bins` (default #{@bins}); `:class` to measure one class's probability
   instead of the top label (see the moduledoc); `:classes`, the names of the classes.
@@ -111,14 +112,7 @@ defmodule Tycho.Calibration do
 
     if k < 2, do: raise(ArgumentError, "expected probabilities with one column per class")
 
-    top = Enum.max(labels, fn -> 0 end)
-
-    if top >= k,
-      do:
-        raise(
-          ArgumentError,
-          "a label is #{top}, but the model gives #{k} class probabilities (labels 0 to #{k - 1})"
-        )
+    Tycho.Predict.check_classes!(labels, k, "Tycho.Calibration")
 
     if probs |> Nx.is_nan() |> Nx.any() |> Nx.to_number() == 1,
       do:
@@ -172,7 +166,12 @@ defmodule Tycho.Calibration do
         if(k <= @max_classes and opts[:class] == nil and not Keyword.get(opts, :scaled, false),
           do: class_errors(probs, labels, count)
         ),
-      answers: answers(labels, Nx.to_flat_list(answer), names)
+      answers:
+        answers(
+          labels,
+          Enum.zip(Nx.to_flat_list(answer), Nx.to_flat_list(confidence)),
+          names
+        )
     }
   end
 
@@ -181,11 +180,27 @@ defmodule Tycho.Calibration do
   defp name(nil, c), do: "class #{c}"
   defp name(name, _c), do: to_string(name)
 
-  defp answers(labels, given, names) do
-    [examples, given] = Enum.map([labels, given], &Enum.frequencies/1)
+  defp answers(labels, answers, names) do
+    examples = Enum.frequencies(labels)
 
-    for {name, c} <- Enum.with_index(names),
-        do: %{class: name, examples: Map.get(examples, c, 0), given: Map.get(given, c, 0)}
+    given =
+      labels
+      |> Enum.zip(answers)
+      |> Enum.group_by(fn {_, {c, _}} -> c end, fn {label, {c, said}} -> {label == c, said} end)
+
+    for {name, c} <- Enum.with_index(names) do
+      mine = Map.get(given, c, [])
+      count = length(mine)
+      said = mine |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+
+      %{
+        class: name,
+        examples: Map.get(examples, c, 0),
+        given: count,
+        right: Enum.count(mine, &elem(&1, 0)),
+        said: if(count > 0, do: said / count)
+      }
+    end
   end
 
   # What was given, as one column per class and a list of class indices.
@@ -268,9 +283,9 @@ defmodule Tycho.Calibration do
   The temperature `T` that minimizes the NLL of the probabilities divided by it (in
   logits), and what it changes:
 
-      %{t, nll, nll_scaled, ece, ece_scaled}
+      %{t, nll, nll_scaled, ece, ece_scaled, said}
 
-  Options: `:bins`. See "Temperature scaling" in the moduledoc.
+  `said` is the mean confidence of each answer with it. Options: `:bins`. See "Temperature scaling" in the moduledoc.
   """
   def temperature(probs, labels, opts \\ []) do
     {probs, labels} = given!(probs, labels)
@@ -292,7 +307,8 @@ defmodule Tycho.Calibration do
       nll: before.nll,
       nll_scaled: scaled.nll,
       ece: before.ece,
-      ece_scaled: scaled.ece
+      ece_scaled: scaled.ece,
+      said: Enum.map(scaled.answers, & &1.said)
     }
   end
 
@@ -403,16 +419,26 @@ defmodule Tycho.Calibration do
 
   def findings(metrics, last) do
     case answer_finding(last) do
-      # Of a model that says the same of everyone, how sure it says it tells nothing.
+      # Of a model that says the same of everyone, how sure it says it tells nothing. That
+      # hardly any of them was of another class does.
       %{id: "one_answer"} = one ->
-        [one]
+        Enum.reject([one, few_finding(last)], &is_nil/1)
 
       answers ->
+        off = answers_off(last)
         gap = gap_finding(last)
         # What is well calibrated has nothing to fix.
         sound? = match?(%{level: "good"}, gap)
 
-        [answers, gap, rising_finding(metrics), temperature_finding(last, sound?)]
+        [
+          answers,
+          answers_off_finding(off, last, sound?),
+          # Not at its word, then: the answers it is off on would be taken at it as well.
+          if(off == [] or not sound?, do: gap),
+          rising_finding(metrics),
+          few_finding(last),
+          if(not worse?(off, last), do: temperature_finding(last, sound?))
+        ]
         |> Enum.reject(&is_nil/1)
         |> Enum.sort_by(&@levels[&1.level])
     end
@@ -451,7 +477,7 @@ defmodule Tycho.Calibration do
             if(length(answers) == 2,
               do:
                 " With two classes the probabilities may still tell them apart: another " <>
-                  "threshold (Tycho.Kino.Decision) is then enough.",
+                  "threshold than 0.5 is then enough.",
               else: ""
             )
         )
@@ -497,6 +523,113 @@ defmodule Tycho.Calibration do
 
   defp those([_]), do: "this class"
   defp those(list), do: "these #{length(list)} classes"
+
+  # The answers whose confidence is off by much more than that of the rest. An average over
+  # all the examples does not see them when the class is rare: with 1 fraud in 600 payments,
+  # a model that says 71% when it answers fraud, and is right 10% of the time, has an ECE of
+  # 0.02.
+  @off 0.05
+
+  defp answers_off(%{answers: answers, gap: gap}) do
+    for %{said: said} = a when is_number(said) <- answers,
+        a.given >= @few,
+        by = said - a.right / a.given,
+        abs(by) >= @off and abs(by - gap) >= @off,
+        2 * length(answers) * by_chance(a.given - a.right, a.given * (1 - said)) < 0.01,
+        do: Map.put(a, :off, by)
+  end
+
+  defp answers_off(_), do: []
+
+  # At most how often a model as right as it says would be wrong this many times or more (or
+  # less), when it expects `expected` (Chernoff, for a sum of independent trials).
+  defp by_chance(wrong, expected) do
+    expected = max(expected, 1.0e-9)
+    more = if wrong > 0, do: wrong * :math.log(wrong / expected), else: 0.0
+    :math.exp(max(wrong - expected - more, -700.0))
+  end
+
+  # A rare class is hardly in an even sample of the rows.
+  defp few_finding(%{few: %{rows: rows, classes: [rarest | _] = classes}, n: n}) do
+    enough = min(rows, ceil(rows * 3 * @few / rarest.of / 100) * 100)
+
+    "few_followed"
+    |> finding(
+      "info",
+      "Too few followed to judge: #{Enum.map_join(Enum.take(classes, 3), ", ", & &1.class)}",
+      "#{rarest.examples} of the #{n} examples followed #{if rarest.examples == 1, do: "is", else: "are"} " <>
+        "of #{rarest.class}, and there are #{rarest.of} in the #{rows} given. What is said " <>
+        "here hardly looks at #{if length(classes) == 1, do: "it", else: "them"}."
+    )
+    |> Map.put(:hint, "samples: #{enough} follows about #{round(rarest.of * enough / rows)}.")
+  end
+
+  defp few_finding(_), do: nil
+
+  defp answers_off_finding([], _, _), do: nil
+
+  defp answers_off_finding(off, last, sound?) do
+    worst = Enum.max_by(off, &abs(&1.off))
+    {over, under} = Enum.split_with(off, &(&1.off > 0))
+
+    each =
+      off
+      |> Enum.sort_by(&(-abs(&1.off)))
+      |> Enum.take(3)
+      |> Enum.map_join(", ", fn a ->
+        "#{if length(off) > 1, do: "#{a.class}: "}#{pct(a.said)} on average, and it is right " <>
+          "#{pct(a.right / a.given)} of the #{a.given} times"
+      end)
+
+    average =
+      if sound?,
+        do: " The average over all #{last.n} examples hides it (ECE #{num(last.ece)}).",
+        else: ""
+
+    # Of a class with less than a third of its even share of the examples.
+    rare? = Enum.any?(over, &(&1.examples * 3 * length(last.answers) < last.n))
+
+    "answer_confidence"
+    |> finding(
+      if(abs(worst.off) >= 0.1, do: "warning", else: "info"),
+      cond do
+        under == [] ->
+          "Too sure when it answers #{few_names(over)}"
+
+        over == [] ->
+          "Less sure than it could be when it answers #{few_names(under)}"
+
+        true ->
+          "Too sure when it answers #{few_names(over)}, and not enough for #{few_names(under)}"
+      end,
+      "It says #{each}.#{average}"
+    )
+    |> Map.put(:hint, answers_off_hint(rare?))
+  end
+
+  defp answers_off_hint(true),
+    do:
+      "With a weight in the loss for the rare classes, or resampling, this is expected: the " <>
+        "probabilities are those of the weighted data. For two classes, with the weight w on " <>
+        "class 1, p / (p + w * (1 - p)) takes that back. A temperature does not: it moves all " <>
+        "the answers alike."
+
+  defp answers_off_hint(false),
+    do:
+      "It takes some classes for others, and mostly one way: see which in Tycho.Kino.Confusion. " <>
+        "More training or more examples of them may settle it. Until then, trust those " <>
+        "answers by how often they are right, and not by what it says. A temperature does " <>
+        "not fix it: it moves all the answers alike."
+
+  # A temperature that brings the average closer can leave those answers further off.
+  defp worse?([], _), do: false
+
+  defp worse?(off, %{answers: answers, temperature: %{said: said}}) do
+    then = Map.new(Enum.zip(Enum.map(answers, & &1.class), said))
+    Enum.any?(off, &(abs(then[&1.class] - &1.right / &1.given) > abs(&1.off)))
+  end
+
+  defp worse?(_, _), do: false
 
   defp gap_finding(%{ece: ece, gap: gap, confidence: conf, accuracy: acc}) do
     said = "It says #{pct(conf)} on average, and is right #{pct(acc)} of the time"
@@ -620,7 +753,11 @@ defmodule Tycho.Calibration do
   defp epoch_name(nil), do: "the start"
   defp epoch_name(e), do: "epoch #{e}"
 
-  defp pct(v), do: "#{Float.round(v * 100, 1)}%"
+  # 99.96% is not 100.0%: with a rare class, all that matters is in what is left.
+  defp pct(v) when v > 0.999 and v < 1, do: "#{min(Float.round(v * 100, 2), 99.99)}%"
+  defp pct(v), do: "#{Float.round(v * 100.0, 1)}%"
+
+  defp num(v) when v > 0 and v < 0.01, do: :erlang.float_to_binary(v * 1.0, decimals: 4)
   defp num(v), do: :erlang.float_to_binary(v * 1.0, decimals: 3)
 
   ## Following a training without Kino
@@ -633,7 +770,7 @@ defmodule Tycho.Calibration do
   """
   def track(model, x, y, opts \\ []) do
     Tycho.Args.options!(opts, ~w(samples bins classes id run)a, "Tycho.Calibration.track/4")
-    {x, labels, indices} = prepare!(model, x, y, opts, "Tycho.Calibration")
+    {x, labels, indices, few} = prepare!(model, x, y, opts, "Tycho.Calibration")
     predict = Tycho.Predict.build(model, indices)
     measure_opts = Keyword.take(opts, [:bins, :classes])
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
@@ -651,7 +788,7 @@ defmodule Tycho.Calibration do
               params
               |> predict.(x)
               |> observe(labels, measure_opts)
-              |> Map.put(:epoch, meta[:epoch])
+              |> Map.merge(%{epoch: meta[:epoch], few: few})
 
             all = Agent.get_and_update(agent, &{Enum.reverse([obs | &1]), [obs | &1]})
 
@@ -679,8 +816,26 @@ defmodule Tycho.Calibration do
     Tycho.Predict.check_input!(model, x)
     bins!(opts)
 
-    {[x, y], indices} = Tycho.Args.sample([x, y], Keyword.get(opts, :samples, 2000))
-    {x, Tycho.Examples.labels!(y, who), indices}
+    {[x, taken], indices} = Tycho.Args.sample([x, y], Keyword.get(opts, :samples, 2000))
+    labels = Tycho.Examples.labels!(taken, who)
+    Tycho.Predict.check_classes!(labels, Tycho.Predict.outputs(model, x), who)
+    {x, labels, indices, few(Tycho.Examples.labels!(y, who), labels, opts[:classes])}
+  end
+
+  # The classes with enough examples to judge, of which too few are followed.
+  defp few(all, labels, _names) when length(all) == length(labels), do: nil
+
+  defp few(all, labels, names) do
+    followed = Enum.frequencies(labels)
+
+    classes =
+      for {c, count} <- Enum.frequencies(all),
+          count >= @few,
+          here = Map.get(followed, c, 0),
+          here < @few,
+          do: %{class: name(names && Enum.at(names, c), c), examples: here, of: count}
+
+    if classes != [], do: %{rows: length(all), classes: Enum.sort_by(classes, & &1.of)}
   end
 
   @doc "The analysis so far (see `analyze/1`)."

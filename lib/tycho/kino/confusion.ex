@@ -63,6 +63,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       text = Tycho.Text.rows!(opts[:text], x, indices, n, "Tycho.Kino.Confusion.new/4")
       count = length(indices)
       labels = Tycho.Examples.labels!(y, "Tycho.Kino.Confusion")
+      outputs = Tycho.Predict.outputs(model, x)
+      Tycho.Predict.check_classes!(labels, outputs, "Tycho.Kino.Confusion")
       flat = Nx.reshape(x, {count, :auto})
       n_inputs = Nx.axis_size(flat, 1)
 
@@ -137,7 +139,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     @impl true
     def handle_cast({:params, epoch, params}, ctx) do
-      snap = snapshot(epoch, ctx.assigns.predict.(params, ctx.assigns.x))
+      probs = ctx.assigns.predict.(params, ctx.assigns.x)
+      labels = ctx.assigns.client.labels
+      Tycho.Predict.check_classes!(labels, Nx.axis_size(probs, 1), "Tycho.Kino.Confusion")
+      snap = snapshot(epoch, probs)
       broadcast_event(ctx, "snapshot", snap)
       max = ctx.assigns.client.max_history
       {:noreply, update(ctx, :history, &Tycho.History.push(&1, snap, max))}

@@ -72,4 +72,25 @@ defmodule Tycho.ArgsTest do
     assert Enum.uniq(labels) == [0, 1, 2]
     assert length(indices) == 30 and List.last(indices) == 299
   end
+
+  test "features/2: the names of the columns of a series" do
+    x = Nx.iota({4, 3, 2})
+
+    assert Tycho.Args.features(["a", "b"], x) |> Enum.take(3) == [
+             "a (step 1)",
+             "b (step 1)",
+             "a (step 2)"
+           ]
+
+    given = for(i <- 1..6, do: "c#{i}")
+    assert Tycho.Args.features(given, x) == given
+    assert Tycho.Args.features(["a", "b"], Nx.iota({4, 2})) == ["a", "b"]
+    assert Tycho.Args.features(nil, x) == nil
+  end
+
+  test "several inputs: what to do" do
+    assert_raise ArgumentError, ~r/one tensor, got a map of 2 \("movie", "user"\)/, fn ->
+      Tycho.Args.tensor!(%{"user" => Nx.tensor([1]), "movie" => Nx.tensor([1])}, "x")
+    end
+  end
 end

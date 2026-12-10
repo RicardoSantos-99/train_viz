@@ -101,10 +101,11 @@ defmodule Tycho.Topology do
 
   @doc false
   # The layers of `params` that have a `"kernel"` (dense, convolution...), as
-  # `[{name, %{"kernel" => t, ...}}]`, in the given `order` of names or, without one, in
+  # `[{name, %{"kernel" => t, ...}}]`, and the recurrent ones, all whose kernels (those of the
+  # input and those of the state, one per gate) come as a single flat one. In the given `order` of names or, without one, in
   # natural order (`dense_2` before `dense_10`).
   def kernel_layers(params, order \\ nil) do
-    layers = for {name, %{"kernel" => %Nx.Tensor{}} = p} <- params, do: {to_string(name), p}
+    layers = for {name, %{} = p} <- params, p = with_kernel(p), do: {to_string(name), p}
 
     case order do
       nil ->
@@ -116,6 +117,34 @@ defmodule Tycho.Topology do
         rest = Enum.reject(layers, fn {n, _} -> n in Enum.map(names, &to_string/1) end)
         known ++ Enum.sort_by(rest, fn {name, _} -> natural_order(name) end)
     end
+  end
+
+  defp with_kernel(%{"kernel" => %Nx.Tensor{}} = p), do: p
+
+  defp with_kernel(p) do
+    case for {name, t} <- tensors(p), name =~ "kernel", do: Nx.flatten(t) do
+      [] -> nil
+      kernels -> Map.put(p, "kernel", Nx.concatenate(kernels))
+    end
+  end
+
+  @doc false
+  # The weights of a layer, `[{name, t}]` in the order of their names. A recurrent layer keeps
+  # them by gate (`%{"input_kernel" => %{"wif" => t}}`): `"input_kernel.wif"`. The keys of
+  # random numbers, which some layers keep as well, are no weights.
+  def tensors(%{} = params, prefix \\ "") do
+    params
+    |> Enum.sort()
+    |> Enum.flat_map(fn
+      {name, %Nx.Tensor{} = t} ->
+        if elem(Nx.type(t), 0) in [:f, :bf], do: [{prefix <> to_string(name), t}], else: []
+
+      {name, %{} = inner} when not is_struct(inner) ->
+        tensors(inner, "#{prefix}#{name}.")
+
+      _ ->
+        []
+    end)
   end
 
   @doc false

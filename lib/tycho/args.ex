@@ -66,6 +66,17 @@ defmodule Tycho.Args do
     _ -> raise ArgumentError, "#{name} must be a tensor or a list of numbers"
   end
 
+  def tensor!(%{} = inputs, name) when not is_struct(inputs) and map_size(inputs) > 0,
+    do:
+      raise(
+        ArgumentError,
+        "#{name} must be one tensor, got a map of #{map_size(inputs)} " <>
+          "(#{inputs |> Map.keys() |> Enum.map_join(", ", &inspect/1)}). For a model with " <>
+          "several inputs, put them side by side in a tensor and give, in place of the model, " <>
+          "a function that takes them apart: fn params, x -> Axon.predict(model, params, " <>
+          "%{\"a\" => x[[.., 0]], \"b\" => x[[.., 1]]}) end"
+      )
+
   def tensor!(other, name),
     do: raise(ArgumentError, "#{name} must be a tensor, got: #{inspect(other, limit: 5)}")
 
@@ -80,6 +91,34 @@ defmodule Tycho.Args do
       do: raise(ArgumentError, "#{xn} has #{a} rows but #{yn} has #{b}: they must match")
 
     :ok
+  end
+
+  @doc """
+  The names of the columns of `x` once flat, from those given. A series (`{n, steps,
+  features}`) can be given one name per feature: each then says its step too, from 1.
+  Any other count is left as it came, for who asked to complain.
+  """
+  def features(nil, _x), do: nil
+
+  def features(names, x) do
+    case Nx.shape(x) do
+      {_, steps, k} when steps > 1 and k == length(names) ->
+        for step <- 1..steps, name <- names, do: "#{name} (step #{step})"
+
+      _ ->
+        names
+    end
+  end
+
+  @doc """
+  The names of the features, each a different one: those given to several columns also say
+  which column each is.
+  """
+  def distinct(names) do
+    times = Enum.frequencies(names)
+
+    for {name, i} <- Enum.with_index(names),
+        do: if(times[name] > 1, do: "#{name} (column #{i})", else: name)
   end
 
   defp rows(%Nx.Tensor{shape: {}}), do: 1

@@ -5,7 +5,9 @@ defmodule Tycho.Image do
 
   The layout of one example is read from `x`'s shape:
 
-    * `{n, h, w}`: grayscale;
+    * `{n, h, w}`: grayscale. Where it is only a guess, not when one side is under 16 and
+      the other more than twice as long: 24 hours of 7 measures are a series and not a
+      picture (`image: true` says they are one, `image: false` that they are none);
     * `{n, h, w, c}` with `c` 1 or 3: channels last (Axon's default);
     * `{n, c, h, w}` with `c` 1 or 3: channels first (as `Scidata.MNIST` gives);
     * anything else needs `image: {h, w}` or `{h, w, c}` for rows of `h · w · c`
@@ -48,6 +50,18 @@ defmodule Tycho.Image do
     do: raise(ArgumentError, "image: true is only valid where the layout is guessed")
 
   @doc false
+  # The layout when `x` looks like images, or nil.
+  def guess(x) do
+    case Nx.shape(x) do
+      {_, h, w} when min(h, w) < 16 and max(h, w) > 2 * min(h, w) -> nil
+      shape when tuple_size(shape) >= 3 -> layout(x)
+      _ -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  @doc false
   # The examples of `x` as `%{w, h, c, data}`, `data` being one base64 string of
   # `h · w · c` bytes (row by row, channels last) per example.
   def encode(x, layout \\ nil) do
@@ -85,15 +99,7 @@ defmodule Tycho.Image do
   # The `:image` option of a widget: nil (images when x looks like images: one axis or
   # more besides the batch and the guess works), false (none), true (guess, or raise) or
   # a layout.
-  def option(x, nil) do
-    if Nx.rank(x) >= 3 do
-      try do
-        encode(x)
-      rescue
-        ArgumentError -> nil
-      end
-    end
-  end
+  def option(x, nil), do: if(guess(x), do: encode(x))
 
   def option(_x, false), do: nil
   def option(x, true), do: encode(x)

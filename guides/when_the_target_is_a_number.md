@@ -26,8 +26,10 @@ Tycho.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: names)
   only goes up or down). One near ±1 is flagged as critical: a feature computed from the
   target, or measured after it, gives it away and will not be there when predicting.
 
-A target with a few integer values (a rating from 1 to 5) looks like classes: pass
-`task: :regression`.
+A target with a few integer values (a rating from 1 to 5) looks like classes here, where there
+is no model to ask: pass `task: :regression`. What takes the model (`Tycho.Kino.Slices`,
+Versus, What if, Attribution) sees that it has one output and reads a number. Confusion,
+Examples and Calibration have nothing to say of a number, and raise.
 
 ## During training
 

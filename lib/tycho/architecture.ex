@@ -16,7 +16,8 @@ defmodule Tycho.Architecture do
       #     size: 101770
       #   }
 
-  An activation or a dropout right after a layer is folded into it (`ops` lists them),
+  A recurrent layer gives its sequence and its last state; when only one of them is used,
+  the layer is that one, and the state it starts from is left out. An activation or a dropout right after a layer is folded into it (`ops` lists them),
   as a reader thinks of "a dense layer with relu". Shapes come from tracing the model,
   without running it: `nil` stands for a size the inputs leave open (the batch, a
   sequence length). When the model cannot be traced from its inputs' shapes, nodes
@@ -29,6 +30,7 @@ defmodule Tycho.Architecture do
     @fold ~w(celu elu exp gelu hard_sigmoid hard_silu hard_tanh leaky_relu linear log_sigmoid
              log_softmax mish relu relu6 selu sigmoid silu softmax softplus softsign tanh
              dropout alpha_dropout feature_alpha_dropout spatial_dropout)a
+    @recurrent ~w(lstm gru conv_lstm)a
 
     @doc """
     The map of an Axon model: `%{nodes: [node], size: parameters}`, nodes in the order
@@ -38,7 +40,7 @@ defmodule Tycho.Architecture do
     model state.
     """
     def from_axon(%Axon{nodes: nodes} = model) do
-      named = model |> Tycho.Topology.named_nodes() |> dissolve()
+      named = model |> Tycho.Topology.named_nodes() |> dissolve() |> without_starts()
       {shapes, params} = trace(model)
       children = children(named)
 
@@ -52,6 +54,14 @@ defmodule Tycho.Architecture do
 
               if parent.op != :input and length(Map.get(children, p, [])) == 1,
                 do: Map.put(acc, n.id, Map.get(acc, p, p)),
+                else: acc
+
+            # The sequence or the state of a recurrent layer, when it is all that is used.
+            [p] when n.op == :elem ->
+              parent = Enum.find(named, &(&1.id == p))
+
+              if parent.op in @recurrent and length(Map.get(children, p, [])) == 1,
+                do: Map.put(acc, n.id, p),
                 else: acc
 
             _ ->
@@ -70,14 +80,15 @@ defmodule Tycho.Architecture do
           node_params = if param_names(nodes[n.id]) == [], do: nil, else: params[n.name]
 
           ps =
-            for {pname, t} <- Enum.sort(node_params || %{}),
+            for {pname, t} <- Tycho.Topology.tensors(node_params || %{}),
                 do: %{name: pname, shape: Tuple.to_list(t.shape), size: Nx.size(t)}
 
           %{
             id: Integer.to_string(n.id),
             name: n.name,
             op: Atom.to_string(n.op),
-            ops: Enum.map([n | extra], &Atom.to_string(&1.op)),
+            ops:
+              for(%{op: op} <- [n | extra], op != :elem or n.op == :elem, do: Atom.to_string(op)),
             parents: Enum.map(n.parents, &Integer.to_string(Map.get(host, &1, &1))),
             shape: shapes[last.id],
             params: ps,
@@ -87,6 +98,25 @@ defmodule Tycho.Architecture do
         end
 
       %{nodes: list, size: Enum.sum(Enum.map(list, & &1.size))}
+    end
+
+    # The state a recurrent layer starts from (zeros, or drawn from a key) and its other
+    # constants are part of it.
+    defp without_starts(named) do
+      children = children(named)
+      ops = Map.new(named, &{&1.id, &1.op})
+
+      starts =
+        for n <- named,
+            n.op in [:recurrent_state, :constant],
+            readers = Map.get(children, n.id, []),
+            readers != [] and Enum.all?(readers, &(ops[&1] in @recurrent)),
+            into: MapSet.new(),
+            do: n.id
+
+      for n <- named,
+          n.id not in starts,
+          do: %{n | parents: Enum.reject(n.parents, &(&1 in starts))}
     end
 
     defp children(named) do
@@ -257,7 +287,7 @@ defmodule Tycho.Architecture do
   """
   def layer_stats(params, previous \\ nil, gradients \\ nil) do
     for {layer, %{} = ps} <- params,
-        tensors = for({k, %Nx.Tensor{} = t} <- ps, elem(Nx.type(t), 0) in [:f, :bf], do: {k, t}),
+        tensors = Tycho.Topology.tensors(ps),
         tensors != [],
         into: %{} do
       {_, main} = Enum.max_by(tensors, fn {k, t} -> {k == "kernel", Nx.size(t)} end)
@@ -276,6 +306,8 @@ defmodule Tycho.Architecture do
       stats =
         case previous && previous[layer] do
           %{} = before ->
+            before = before |> Tycho.Topology.tensors() |> Map.new()
+
             diffs =
               for {k, t} <- tensors,
                   b = before[k],
@@ -296,7 +328,7 @@ defmodule Tycho.Architecture do
       stats =
         case gradients && gradients[layer] do
           %{} = gs ->
-            g = for {_, %Nx.Tensor{} = t} <- gs, do: t
+            g = gs |> Tycho.Topology.tensors() |> Enum.map(&elem(&1, 1))
             if g == [], do: stats, else: Map.put(stats, :grad, norm(g))
 
           _ ->

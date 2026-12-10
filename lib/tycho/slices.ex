@@ -173,7 +173,7 @@ defmodule Tycho.Slices do
     flat = if Nx.rank(x) == 2, do: Nx.backend_copy(x, Nx.BinaryBackend), else: x
     flat = Nx.reshape(flat, {n, :auto})
     columns = Nx.axis_size(flat, 1)
-    names = feature_names(opts[:features], columns)
+    names = opts[:features] |> Tycho.Args.features(x) |> feature_names(columns)
     classes = opts[:classes] && Enum.map(opts[:classes], &to_string/1)
 
     text = text!(opts[:text], flat, indices, n, who)
@@ -394,7 +394,7 @@ defmodule Tycho.Slices do
           "features: has #{length(names)} names, but x has #{columns} columns"
         )
 
-    names
+    Tycho.Args.distinct(names)
   end
 
   ## Groupings
@@ -882,7 +882,8 @@ defmodule Tycho.Slices do
       true ->
         raise ArgumentError,
               "the predictions have one number per row, and it is not a class: with more than " <>
-                "two classes, give one score per class"
+                "two classes, give one score per class. If the target is a number to predict " <>
+                "(a rating, a count), say it: task: :regression"
     end
   end
 
@@ -921,8 +922,15 @@ defmodule Tycho.Slices do
     do: raise(ArgumentError, "error: must return a number, got: #{inspect(other)}")
 
   @doc false
-  def predictor(model, %{task: :classification, indices: rows}, _opts),
-    do: Tycho.Predict.build(model, rows)
+  def predictor(model, %{task: :classification, indices: rows, truth: truth}, _opts) do
+    predict = Tycho.Predict.build(model, rows)
+
+    fn params, x ->
+      probs = predict.(params, x)
+      Tycho.Predict.check_classes!(truth, Nx.axis_size(probs, 1), "Tycho.Slices")
+      probs
+    end
+  end
 
   def predictor(model, %{task: :regression, indices: rows}, opts),
     do: Tycho.Regression.predictor(model, opts, rows)
@@ -1713,6 +1721,10 @@ defmodule Tycho.Slices do
   defp value(%{rate?: true}, v), do: pct(v)
   defp value(_setup, v), do: num(v)
 
+  # With a rare class, 0.04% of errors is not none.
+  defp pct(v) when v > 0 and v < 0.001,
+    do: "#{:erlang.float_to_binary(max(v * 100.0, 0.01), decimals: 2)}%"
+
   defp pct(v), do: "#{:erlang.float_to_binary(v * 100.0, decimals: 1)}%"
 
   defp mean([]), do: 0.0
@@ -1901,11 +1913,21 @@ defmodule Tycho.Slices do
   end
 
   @doc false
+  # Ratings from 1 to 5 look like classes, but not to a model that gives one number.
+  def task_of(opts, model, x, y) do
+    if Keyword.get(opts, :task, :auto) == :auto and opts[:classes] == nil and
+         Tycho.Predict.number?(model, x, y),
+       do: Keyword.put(opts, :task, :regression),
+       else: opts
+  end
+
+  @doc false
   def prepare!(model, x, y, opts, who) do
     x = Tycho.Args.tensor!(x, "x")
     y = Tycho.Args.tensor!(y, "y")
     Tycho.Args.same_rows!(x, y)
     Tycho.Predict.check_input!(model, x)
+    opts = task_of(opts, model, x, y)
     {[xs, ys], indices} = Tycho.Args.sample([x, y], Keyword.get(opts, :samples, 4000))
     {setup!(xs, ys, opts, who, indices), xs}
   end

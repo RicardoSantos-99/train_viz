@@ -130,6 +130,21 @@ is how each position gets its own moves. A function that does not need them take
 arguments, `fn params, x -> ... end`. It returns a tensor with a row per row of `x`: scores,
 which get a softmax, or probabilities; with some put to 0, they are divided by what is left.
 
+A model with several inputs goes in a function too. The widgets take rows of one tensor, so
+join the inputs in its columns and take them apart inside:
+
+```elixir
+# x: a {ratings, 2} tensor with the user and the movie of each
+predict = fn params, x ->
+  Axon.predict(model, params, %{"user" => x[[.., 0]], "movie" => x[[.., 1]]})
+end
+
+Tycho.Kino.Regression.new(predict, x_val, ratings_val, features: ["user", "movie"])
+```
+
+`validation:` and `gradients:` of `Tycho.Axon.attach/2` take the map of inputs, as the
+training does.
+
 What draws the layers themselves (the graph, the decision map, the activations, embeddings,
 convolutions) still needs the model.
 

@@ -110,6 +110,48 @@ single number cannot bend), the miscalibration differs between kinds of examples
 look at it class by class, and at the examples it is most confidently wrong about
 (`Tycho.Kino.Examples`, its "mislabeled" and "never learned" tabs).
 
+## Answer by answer
+
+An average does not see a rare class. In a public set of card payments, 1 in 600 is a fraud.
+To find more of them, a network was trained with a weight of 545 on their loss, which is how
+much rarer they are. Over 42,721 payments kept aside its confidence and its accuracy agree:
+an ECE of 0.021, well calibrated. When it answers "fraud" it says 70.7% on average, and it is
+right 10.2% of the 645 times. So the confidence is also compared answer by answer:
+
+> **Too sure when it answers fraud.** It says 70.7% on average, and it is right 10.2% of the
+> 645 times.
+
+It is told of an answer given 10 times or more, 5 points or more from how often it is right,
+and by more than chance gives. In 2,760 models that are right exactly as often as they say, it
+was never told.
+
+With a weight in the loss (or with copies of the rare rows) this is what to expect: the
+network learned the probabilities of the weighted data, where a fraud is as common as the
+rest. A temperature does not fix it, as it moves all the answers alike. For two classes, with
+the weight `w` on class 1, this takes the weight back:
+
+```elixir
+p = probabilities[[.., 1]]
+Nx.divide(p, Nx.add(p, Nx.multiply(w, Nx.subtract(1, p))))
+```
+
+With weights of 10, 50 and 545, the mean probability of fraud came to 0.16%, 0.16% and 0.18%,
+and 0.16% of the payments are. The order of the payments does not change, so neither do the
+ones found with a threshold that moves along.
+
+Two other things it says of rare classes:
+
+* **Too few followed to judge**: the widget follows 2000 rows by default, evenly spaced, and
+  none of the 57 frauds of the validation set was among them. `samples:` takes more, and the
+  finding says how many are enough. Or give it rows chosen for it.
+* The health panel compares the accuracy with that of always giving the most common answer
+  ([Is something broken?](something_broken.md#accuracy-with-a-rare-class)).
+
+Without a weight, the same happens to classes that are taken for one another. A network that
+tells what people are doing from the sensors of their phones has an ECE of 0.015. When it
+answers "standing" it says 91.3% and is right 77.0% of the time; when it answers "sitting",
+82.0% and 96.4%.
+
 ## A model with one answer
 
 Of 1003 photos of skin in a public dataset, 67% are moles. A network that calls every one of

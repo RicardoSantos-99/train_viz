@@ -46,6 +46,8 @@ do about it. The tabs below hold the details:
 | Very different scales | gradient descent struggles | standardize each feature, [inside the model](for_whom_does_it_fail.md#give-it-the-data-in-its-own-units) to keep reading it in its own units |
 | Unbalanced classes | accuracy can look fine while rare classes are ignored | watch per-class recall; class weights or resampling |
 | Duplicated rows | copies weigh more in the loss | usually harmless; many of them mean a join or append went wrong |
+| Values of an id never seen in training | a user or a movie the network knows nothing of | measure those rows apart: [below](#ids-it-has-never-seen) |
+| Columns that repeat another | what the network gives to one is shared between the two, and each looks half as important | drop one |
 | Constant features | no information | drop them |
 | More columns than rows | a network can tell the training rows apart by chance alone | fewer columns, a strong weight decay, and a test set that is not touched |
 | Pixels not scaled | networks train better on inputs around 0 to 1 | divide by the maximum |
@@ -168,6 +170,36 @@ shows it: the loss falls, train and test agree. The check does:
 
 It cannot know when a column is measured. You can: would it be there, with that value, at
 the moment the model has to answer?
+
+With a rare class no rule gets more rows right than always saying the most common one, and the
+finding goes by the order alone: how often a row of one class has a higher value than a row of
+the other (the AUC).
+
+## Ids it has never seen
+
+A user, a movie or a product goes into a network as an id, and the network looks up what it
+has learned of it. Of one that is not in the training set it has learned nothing: what it
+looks up is still what chance gave at the start. In the 100 thousand ratings of MovieLens, a
+random split leaves hardly any of those in the test set. Split by date, as a recommender is
+used, most of the test ratings are from users who came later:
+
+> **Values of user never seen in training.** 17048 of the 20000 test rows (85.2%) have a value
+> of user that no training row has: 192 different ones.
+
+With the random split, a small network had a squared error of 0.85 on the test ratings, and
+always answering the mean one of 1.26. With the split by date the same network had 2.22,
+against 1.25. Measure those rows apart. If new ids will come in use, train one that stands for
+all of them, or give the network something else it can know of them.
+
+It is said from 5% of the test rows on, for columns of whole numbers whose values repeat (5
+rows each, on average), and for the words of a text.
+
+## Series
+
+Windows of a series, `{windows, steps, features}`, get a row per feature and step: with
+`features: ["temp", "wind"]`, "temp (step 3)". A shape like `{n, 28, 28}` is read as images,
+and one with a side under 16 and the other more than twice as long as a series. `image: true`
+or `false` decides it.
 
 ## Text, and other ids
 

@@ -134,4 +134,34 @@ defmodule Tycho.TopologyImageTest do
     [out] = Tycho.Topology.forward(t, params, Nx.iota({2, 2, 2}, type: :f32))
     assert Nx.to_flat_list(out) == [6.0, 22.0]
   end
+
+  test "a recurrent layer is one box, with the weights of its gates" do
+    input = Axon.input("x", shape: {nil, 24, 7})
+    {sequence, {_c, h}} = Axon.lstm(input, 16)
+
+    last = sequence |> Axon.nx(& &1[[.., -1, ..]]) |> Axon.dense(1)
+    map = Tycho.Architecture.from_axon(last)
+    assert Enum.map(map.nodes, & &1.op) == ["input", "lstm", "nx", "dense"]
+    lstm = Enum.at(map.nodes, 1)
+    # 4 gates of 16 units, each with 7 inputs, the 16 of the state and a bias.
+    assert lstm.size == 4 * 16 * (7 + 16 + 1) and lstm.shape == [nil, 24, 16]
+    assert lstm.layer == "lstm_0" and lstm.parents == [hd(map.nodes).id]
+    assert "input_kernel.wif" in Enum.map(lstm.params, & &1.name)
+
+    # Only its last state used.
+    map = Tycho.Architecture.from_axon(Axon.dense(h, 1))
+    assert Enum.map(map.nodes, &{&1.op, &1.shape}) |> Enum.at(1) == {"lstm", [nil, 16]}
+
+    {init, _} = Axon.build(last, seed: 0)
+    params = init.(Nx.template({1, 24, 7}, :f32), Axon.ModelState.empty()).data
+    stats = Tycho.Architecture.layer_stats(params, params)
+    assert stats["lstm_0"].size == lstm.size and stats["lstm_0"].update == 0.0
+
+    # The gradient flow, the histograms and the health read it as they do the others.
+    assert [{"dense_0", _}, {"lstm_0", %{"kernel" => k}}] = Tycho.Topology.kernel_layers(params)
+    assert Nx.shape(k) == {4 * 16 * (7 + 16)}
+    x = Nx.broadcast(0.0, {3, 24, 7})
+    names = last |> Tycho.Embeddings.layers(x) |> Enum.map(& &1.name)
+    assert names == ["input", "lstm_0_output_sequence", "nx_0"]
+  end
 end

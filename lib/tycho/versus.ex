@@ -176,13 +176,15 @@ defmodule Tycho.Versus do
 
     pair = pair!(pair, "{model, params}", "Tycho.Versus.models/4")
     x = Tycho.Args.tensor!(x, "x")
-    setup = Slices.setup!(x, y, setup_options(opts), "Tycho.Versus.models/4")
-
     # All checked before the first prediction, which may take long.
     sides =
       pair
       |> Enum.map(fn {name, given} -> side!(name, given, &is_list/1, "{model, params}") end)
       |> each_run(&model!/2)
+
+    [%{runs: [{first, _} | _]} | _] = sides
+    opts = Slices.task_of(opts, first, x, Tycho.Args.tensor!(y, "y"))
+    setup = Slices.setup!(x, y, setup_options(opts), "Tycho.Versus.models/4")
 
     paired!(sides, opts)
 

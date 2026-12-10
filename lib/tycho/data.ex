@@ -28,6 +28,9 @@ defmodule Tycho.Data do
       training one, such as a photo resized, cropped or mirrored, or, without a test set,
       images almost the same as another; and images that come in groups alike, such as the
       frames of a video;
+    * **values never seen** (`x` of integers, with a test set): test rows with a user, a
+      product, a word that no training row has. Looked up in an embedding, its weights are
+      still the random ones they started with;
     * **drift**: features whose mean moves by more than half a standard deviation
       between train and test, and by more than chance does with so many rows;
     * **outliers**: the rows furthest from the others (for tables, the largest |z| of
@@ -299,7 +302,8 @@ defmodule Tycho.Data do
         %Nx.Tensor{} = xt -> {xt, nil}
       end
 
-    image = image_layout(x, opts[:image])
+    # What has names for its features is no picture.
+    image = image_layout(x, if(opts[:features], do: opts[:image] || false, else: opts[:image]))
     tokens = image == nil and tokens?(x, opts)
     raw = Nx.reshape(x, {n, :auto})
     width = Nx.axis_size(raw, 1)
@@ -313,7 +317,7 @@ defmodule Tycho.Data do
     named? = opts[:classes] != nil
     {labels, targets} = labels_or_targets(y, opts[:task], named?)
     {test_labels, test_targets} = labels_or_targets(y_test, opts[:task], named?)
-    names = feature_names(opts[:features], width, image)
+    names = opts[:features] |> series_names(x, image) |> feature_names(width, image)
 
     # Statistics come from a sample of the rows; counts of NaN, duplicates and leakage
     # from all of them.
@@ -352,6 +356,8 @@ defmodule Tycho.Data do
           do: near({raw, rows, labels}, {raw_test, test_rows, test_labels}, image, opts[:near])
         ),
       groups: sides(opts[:group]),
+      unseen:
+        if(raw_test && image == nil, do: unseen(raw, raw_test, names, tokens, opts[:features])),
       drift: test_stats && if(tokens, do: [], else: drift(stats, test_stats, names, image)),
       outliers:
         if(tokens, do: [], else: outliers(flat, stats, sample_labels || labels, image, picked)),
@@ -360,6 +366,8 @@ defmodule Tycho.Data do
           do: separations(flat, sample_labels || labels, names),
           else: []
         ),
+      same_columns:
+        if(image == nil and not tokens, do: same_columns(flat, raw, stats, names), else: []),
       means: image && class_means(flat, sample_labels || labels),
       target: targets && target(targets, test_targets, flat, picked, names, image)
     }
@@ -388,6 +396,63 @@ defmodule Tycho.Data do
     Nx.to_number(Nx.reduce_min(x)) >= 0 and top > 255 and
       Enum.at(tops, div(length(tops), 2)) >= top / 3
   end
+
+  ## Values never seen
+
+  @unseen 0.05
+  @id_columns 50
+
+  # What the test set holds and no training row does: by column, or of all of them together
+  # when they are the words of a text. Only of integers, and of a column whose values come
+  # back (5 rows each at least), or any amount would be new.
+  defp unseen(raw, test, names, tokens, named) do
+    width = Nx.axis_size(raw, 1)
+    tests = Nx.axis_size(test, 0)
+
+    cond do
+      tests == 0 or not Nx.Type.integer?(Nx.type(raw)) ->
+        []
+
+      tokens and width > 3 and named == nil ->
+        seen = raw |> Nx.to_flat_list() |> MapSet.new()
+
+        rows =
+          test
+          |> Nx.to_flat_list()
+          |> Enum.chunk_every(width)
+          |> Enum.map(&Enum.reject(&1, fn v -> v in seen end))
+
+        unseen_in(nil, rows, tests * width)
+
+      width <= @id_columns ->
+        for {{train, test}, name} <- Enum.zip(Enum.zip(columns(raw), columns(test)), names),
+            seen = MapSet.new(train),
+            length(train) >= 5 * MapSet.size(seen),
+            found <-
+              unseen_in(name, Enum.map(test, &if(&1 in seen, do: [], else: [&1])), tests),
+            do: found
+
+      true ->
+        []
+    end
+  end
+
+  defp unseen_in(name, rows, total) do
+    values = Enum.concat(rows)
+
+    if length(values) >= @unseen * total,
+      do: [
+        %{
+          name: name,
+          rows: Enum.count(rows, &(&1 != [])),
+          values: values |> Enum.uniq() |> length(),
+          share: length(values) / total
+        }
+      ],
+      else: []
+  end
+
+  defp columns(t), do: t |> Nx.transpose() |> Nx.to_list()
 
   ## Labels and classes
 
@@ -749,15 +814,7 @@ defmodule Tycho.Data do
 
   defp image_layout(_x, false), do: nil
 
-  defp image_layout(x, nil) do
-    if Nx.rank(x) >= 3 do
-      try do
-        Tycho.Image.layout(x)
-      rescue
-        ArgumentError -> nil
-      end
-    end
-  end
+  defp image_layout(x, nil), do: Tycho.Image.guess(x)
 
   defp image_layout(x, layout),
     do: Tycho.Image.layout(x, if(layout == true, do: nil, else: layout))
@@ -822,6 +879,16 @@ defmodule Tycho.Data do
 
   defp bad_at(<<>>, _bits, _on, _i, at), do: at
 
+  # The columns of a series say which step they are of.
+  defp series_names(names, x, nil) do
+    case Nx.shape(x) do
+      {_, _, k} -> Tycho.Args.features(names || for(i <- 0..(k - 1), do: "feature #{i}"), x)
+      _ -> names
+    end
+  end
+
+  defp series_names(names, _x, _image), do: names
+
   defp feature_names(nil, width, _), do: Enum.map(0..(width - 1), &"feature #{&1}")
 
   defp feature_names(names, width, _) do
@@ -830,7 +897,25 @@ defmodule Tycho.Data do
     if length(names) != width,
       do: raise(ArgumentError, "features: needs #{width} names, got #{length(names)}")
 
-    names
+    Tycho.Args.distinct(names)
+  end
+
+  # Columns that say the same as an earlier one, in every row: `{name, name of that one}`.
+  defp same_columns(flat, raw, stats, names) do
+    {k, width} = Nx.shape(flat)
+    bin = flat |> Nx.transpose() |> Nx.backend_copy(Nx.BinaryBackend) |> Nx.to_binary()
+    names = List.to_tuple(names)
+
+    for(i <- 0..(width - 1), Enum.at(stats.std, i) not in [nil, 0.0], do: i)
+    |> Enum.group_by(&:erlang.md5(binary_part(bin, &1 * k * 4, k * 4)))
+    |> Map.values()
+    |> Enum.flat_map(fn [first | others] ->
+      for i <- others,
+          raw[[.., i]] |> Nx.equal(raw[[.., first]]) |> Nx.all() |> Nx.to_number() == 1,
+          do: {i, {elem(names, i), elem(names, first)}}
+    end)
+    |> Enum.sort()
+    |> Enum.map(&elem(&1, 1))
   end
 
   # Per feature, ignoring NaN and infinities: lists of count, min, max, mean, std, far,
@@ -1242,10 +1327,12 @@ defmodule Tycho.Data do
       &class_findings/1,
       &class_shift_findings/1,
       &duplicate_findings/1,
+      &unseen_findings/1,
       &drift_findings/1,
       &far_findings/1,
       &scale_findings/1,
       &constant_findings/1,
+      &same_column_findings/1,
       &wide_findings/1,
       &pixel_findings/1,
       &target_bad_findings/1,
@@ -1698,6 +1785,41 @@ defmodule Tycho.Data do
 
   defp far_findings(_), do: []
 
+  defp unseen_findings(%{unseen: [_ | _] = unseen, test_rows: t}) do
+    for %{name: name} = u <- Enum.sort_by(unseen, &(-&1.share)) do
+      level = if u.share >= 0.2, do: "warning", else: "info"
+
+      hint =
+        "If #{if name, do: "it is an id", else: "they are ids"} looked up in an embedding, the " <>
+          "network has learned nothing of the new ones: what it looks up is still what chance " <>
+          "gave at the start. Measure these rows apart. If new ones will come in use as well, " <>
+          "train an id that stands for any of them, or give the network something else it can " <>
+          "know of them; if not, split so that each one is in training too."
+
+      if name,
+        do:
+          finding(
+            "unseen",
+            level,
+            "Values of #{name} never seen in training",
+            "#{u.rows} of the #{t} test rows (#{pct(u.rows, t)}) have a value of #{name} that no " <>
+              "training row has: #{u.values} different ones.",
+            hint
+          ),
+        else:
+          finding(
+            "unseen",
+            level,
+            "Ids never seen in training",
+            "#{pct(u.share, 1)} of the ids of the test set are in no training row: #{u.values} " <>
+              "different ones, in #{u.rows} of the #{t} rows (#{pct(u.rows, t)}).",
+            hint
+          )
+    end
+  end
+
+  defp unseen_findings(_), do: []
+
   defp scale_findings(%{image: nil, tokens: false, features: features}) do
     stds = features |> Enum.map(& &1.std) |> Enum.filter(&(is_number(&1) and &1 > 0))
 
@@ -1752,6 +1874,24 @@ defmodule Tycho.Data do
   end
 
   defp constant_findings(_), do: []
+
+  defp same_column_findings(%{same_columns: [_ | _] = same}) do
+    k = length(same)
+
+    [
+      finding(
+        "same_columns",
+        "info",
+        "Columns that repeat another",
+        "#{k} #{if k == 1, do: "column says", else: "columns say"} the same as another in every row: " <>
+          Enum.map_join(Enum.take(same, 3), ", ", fn {a, b} -> "#{a} and #{b}" end) <>
+          if(k > 3, do: ", and #{k - 3} more.", else: "."),
+        "Nothing is lost by dropping them. With both, what a network attributes to one is shared between the two, and it looks half as important."
+      )
+    ]
+  end
+
+  defp same_column_findings(_), do: []
 
   defp pixel_findings(%{pixels: %{max: max, min: min}}) when max > 1.5 or min < -1.5 do
     [
@@ -1809,11 +1949,7 @@ defmodule Tycho.Data do
           "target_leak",
           if(sure?, do: "critical", else: "warning"),
           "Features that #{if sure?, do: "give", else: "almost give"} the class away",
-          "With one feature alone, a rule gets right " <>
-            Enum.map_join(Enum.take(leaks, 5), ", ", fn s ->
-              "#{pct(s.alone, 1)} of the rows (#{s.name}#{if two?, do: ", AUC #{s.auc}"})"
-            end) <>
-            ". Always saying the most common class gets #{pct(hd(leaks).base, 1)}.",
+          leak_detail(leaks, classes, two?, Enum.any?(leaks, &(removes.(&1) >= 0.5))),
           "Is it known when the model has to predict? What is measured after the fact, or made from the answer, will not be there, and the test score will lie: drop it. If it is known in time, the problem is easy: a rule on it is the score to beat."
         )
       ]
@@ -1821,6 +1957,28 @@ defmodule Tycho.Data do
   end
 
   defp target_leak_findings(_), do: []
+
+  # With a rare class, always saying the other is right nearly always, and so is any rule:
+  # what the feature does is in the order it puts the rows in.
+  defp leak_detail(leaks, classes, true, false) do
+    rare = classes |> Enum.filter(&(&1.train > 0)) |> Enum.min_by(& &1.train)
+
+    "One feature alone puts a row of class #{rare.name} and another one in the right order " <>
+      (leaks
+       |> Enum.sort_by(&(-&1.auc))
+       |> Enum.take(5)
+       |> Enum.map_join(", ", &"#{pct(&1.auc, 1)} of the time (#{&1.name})")) <>
+      ". By chance it would be 50% (this is the AUC). It can still take many of the other " <>
+      "class for it, as there are so many more."
+  end
+
+  defp leak_detail(leaks, _classes, two?, _) do
+    "With one feature alone, a rule gets right " <>
+      Enum.map_join(Enum.take(leaks, 5), ", ", fn s ->
+        "#{pct(s.alone, 1)} of the rows (#{s.name}#{if two?, do: ", AUC #{s.auc}"})"
+      end) <>
+      ". Always saying the most common class gets #{pct(hd(leaks).base, 1)}."
+  end
 
   # Many zeros at the bottom are rarely a cut: no sale, no rain, nothing bought.
   defp target_bad_findings(%{target: %{missing: k, test_missing: t}, rows: n, test_rows: m})
