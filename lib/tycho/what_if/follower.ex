@@ -180,6 +180,7 @@ defmodule Tycho.WhatIf.Follower do
     %{
       base: base,
       hyper: %{},
+      modes: %{},
       status: :waiting,
       epoch: nil,
       history: [],
@@ -228,6 +229,7 @@ defmodule Tycho.WhatIf.Follower do
           epochs: opts[:epochs],
           seeds: opts[:seeds],
           hyperparams: core.hyper,
+          modes: core.modes,
           treatment: [],
           placebo: [],
           asked: ref
@@ -330,6 +332,7 @@ defmodule Tycho.WhatIf.Follower do
     %{
       new(core.base)
       | hyper: hyper,
+        modes: Tycho.Metric.of_event(meta),
         status: :running,
         branchable: Map.get(meta, :branchable) == true
     }
@@ -419,6 +422,7 @@ defmodule Tycho.WhatIf.Follower do
           epochs: Map.get(w, :epochs),
           seeds: seeds,
           hyperparams: core.hyper,
+          modes: core.modes,
           treatment: [],
           placebo: [],
           asked: asked && asked.asked

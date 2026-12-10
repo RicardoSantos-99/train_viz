@@ -133,7 +133,9 @@ defmodule Tycho.Runs do
 
   defp build(path, session, {name, summary}, finished?) do
     header = session.header
-    {final, best} = Run.final_and_best(summary.history)
+    # A summary written by an older version says nothing about the modes.
+    modes = Map.get(summary, :modes, %{})
+    {final, best} = Run.final_and_best(summary.history, modes)
 
     status =
       cond do
@@ -172,6 +174,7 @@ defmodule Tycho.Runs do
       artifacts: [],
       events: summary.events,
       hyperparams: Map.merge(Map.get(header, :hyperparams, %{}), summary.hyperparams),
+      modes: modes,
       metrics: final,
       best: best,
       history: summary.history,
@@ -188,8 +191,14 @@ defmodule Tycho.Runs do
       {:note, note}, run -> %{run | note: note}
       {:tags, tags}, run -> %{run | tags: tags}
       {:artifact, artifact}, run -> %{run | artifacts: run.artifacts ++ [artifact]}
+      {:modes, modes}, run -> with_modes(run, Map.merge(run.modes, modes))
       _, run -> run
     end)
+  end
+
+  defp with_modes(run, modes) do
+    {_, best} = Run.final_and_best(run.history, modes)
+    %{run | modes: modes, best: best}
   end
 
   defp matches?(run, filters) do
@@ -264,12 +273,14 @@ defmodule Tycho.Runs do
 
       Tycho.Runs.annotate(run, note: "best so far", tags: ["baseline"])
       Tycho.Runs.annotate(run, artifact: {:checkpoint, "checkpoints/adam.nx"})
+      Tycho.Runs.annotate(run, modes: [regret: :min])
 
   Options: `:note` (a string, `nil` to clear), `:tags` (a list, replacing the run's),
-  `:artifact` (`{kind, path}` or `%{kind: ..., path: ...}`).
+  `:artifact` (`{kind, path}` or `%{kind: ..., path: ...}`), `:modes` (which way its
+  metrics are better, for a run recorded without `modes:`; its best epochs follow).
   """
   def annotate(%Run{} = run, changes) do
-    Tycho.Args.options!(changes, ~w(note tags artifact)a, "Tycho.Runs.annotate/2")
+    Tycho.Args.options!(changes, ~w(note tags artifact modes)a, "Tycho.Runs.annotate/2")
 
     changes =
       Enum.map(changes, fn
@@ -277,6 +288,7 @@ defmodule Tycho.Runs do
         {:artifact, {kind, path}} -> {:artifact, %{kind: kind, path: to_string(path)}}
         {:artifact, %{kind: _, path: _} = a} -> {:artifact, a}
         {:note, note} -> {:note, note && to_string(note)}
+        {:modes, modes} -> {:modes, Tycho.Metric.modes!(modes, "Tycho.Runs.annotate/2")}
       end)
 
     Recorder.append(run.path, {:tycho_annotation, {run.session, run.name}, Map.new(changes)})

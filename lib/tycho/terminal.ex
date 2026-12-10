@@ -110,6 +110,7 @@ defmodule Tycho.Terminal do
     name = Map.get(meta, :run)
     now = System.monotonic_time(:millisecond)
     run = Map.get(state.runs, name) || new_run(state.config, now)
+    run = %{run | modes: Map.merge(run.modes, Tycho.Metric.of_event(meta))}
     run = observe_health(run, m, meta)
 
     {run, out} = handle(Map.get(meta, :type), run, m, meta, now, state.config, name)
@@ -130,7 +131,8 @@ defmodule Tycho.Terminal do
       done_epochs: 0,
       losses: [],
       history: [],
-      health: config.health && Tycho.Diagnosis.new(),
+      modes: %{},
+      health: if(config.health, do: Tycho.Diagnosis.new()),
       seen: %{},
       bar_at: nil,
       bar: false
@@ -226,7 +228,7 @@ defmodule Tycho.Terminal do
 
   defp handle(:done, run, _m, meta, now, config, name) do
     status = meta[:status] || :completed
-    best = best_text(run.history)
+    best = best_text(run.history, run.modes)
 
     line = [
       clear(run),
@@ -412,9 +414,15 @@ defmodule Tycho.Terminal do
     |> Enum.join("  ")
   end
 
-  defp best_text(history) do
-    preferred = ~w(validation_loss validation_accuracy loss accuracy)
-    names = history |> Enum.flat_map(fn {_, m} -> Map.keys(m) end) |> Enum.uniq()
+  defp best_text(history, modes) do
+    names = history |> Enum.flat_map(fn {_, m} -> Map.keys(m) end) |> Enum.uniq() |> Enum.sort()
+
+    # Without those, a metric the run says the direction of.
+    preferred =
+      ~w(validation_loss validation_accuracy loss accuracy) ++
+        (names
+         |> Enum.filter(&Tycho.Metric.declared?(&1, modes))
+         |> Enum.sort_by(&(not String.starts_with?(&1, "validation_"))))
 
     with name when name != nil <- Enum.find(preferred, &(&1 in names)) do
       {epoch, value} =
@@ -422,8 +430,11 @@ defmodule Tycho.Terminal do
         |> Enum.filter(fn {_, m} -> is_number(m[name]) end)
         |> Enum.map(fn {e, m} -> {e, m[name]} end)
         |> Enum.reduce(nil, fn
-          {e, v}, nil -> {e, v}
-          {e, v}, {be, bv} -> if Tycho.better?(name, v, bv), do: {e, v}, else: {be, bv}
+          {e, v}, nil ->
+            {e, v}
+
+          {e, v}, {be, bv} ->
+            if Tycho.Metric.better?(name, v, bv, modes), do: {e, v}, else: {be, bv}
         end) || {nil, nil}
 
       value && "#{short(name)} #{num(value)} (epoch #{epoch})"

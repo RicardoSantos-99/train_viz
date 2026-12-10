@@ -170,6 +170,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         |> Map.take([:config, :seed, :run, :value, :status, :epochs, :seconds, :error, :metric])
         |> Map.put(:history, old.history)
 
+      # The runs may have declared which way the metric is better.
+      ctx = assign(ctx, mode: Map.get(meta, :mode, ctx.assigns.mode))
       {:noreply, ctx |> put_run(run) |> schedule()}
     end
 

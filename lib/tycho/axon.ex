@@ -24,6 +24,11 @@ if Code.ensure_loaded?(Axon) do
       * `:hyperparams`: map or keyword list with this run's configuration (learning rate,
         layers...), added to every event; `Tycho.Kino.Compare` shows it in its table
         and tooltips.
+      * `:modes`: which way a metric of yours is better, when its name does not say:
+        `modes: [regret: :min, elo: :max]` (it holds for `validation_regret` too). Added to
+        every event, so the curves, the comparisons, the best checkpoint, the runs table
+        and the reports all agree, and recordings keep it. See `Tycho.better?/4` for the
+        names it knows.
       * `:model` and `:loss`: the model being trained and its loss, needed by
         `:validation` and `:gradients`. `:loss` is the name of an `Axon.Losses` function
         or a `(y, predicted) -> scalar` function.
@@ -45,8 +50,8 @@ if Code.ensure_loaded?(Axon) do
       * `:forked_from`: set by `Tycho.Fork` on the loops of its branches:
         `%{run: name, epoch: e}`, carried by the `:start` event.
       * `:checkpoint`: keep the training's state at the best epoch (`true`: by the
-        validation loss, or the loss), by another metric (`best: "validation_accuracy"`)
-        and/or every few epochs (`every: 10`), as `:checkpoint` events that a recording
+        validation loss, or the loss), by another metric (`best: "validation_accuracy"`;
+        see `:modes`) and/or every few epochs (`every: 10`), as `:checkpoint` events that a recording
         keeps. See `Tycho.Checkpoint`.
       * `:flight`: the flight recorder for loss spikes: `true`, or
         `[factor: 4.0, window: 50, keep: 5]`. A step whose loss is `factor` times the
@@ -147,6 +152,7 @@ if Code.ensure_loaded?(Axon) do
           :params,
           :run,
           :hyperparams,
+          :modes,
           :model,
           :loss,
           :validation,
@@ -165,8 +171,15 @@ if Code.ensure_loaded?(Axon) do
 
       every = Keyword.get(opts, :every, 10)
       run = Keyword.get(opts, :run)
-      hyper = Map.new(Keyword.get(opts, :hyperparams, %{}))
-      run = {run, hyper}
+      modes = Tycho.Metric.modes!(Keyword.get(opts, :modes), "Tycho.Axon.attach/2")
+      check_direction(checkpoint, modes)
+
+      # What every event of the run says about it.
+      about =
+        %{hyperparams: Map.new(Keyword.get(opts, :hyperparams, %{}))}
+        |> Tycho.Metric.put(modes)
+
+      run = {run, about}
       counter = :counters.new(1, [])
       timing? = Keyword.get(opts, :timing, true)
 
@@ -213,12 +226,12 @@ if Code.ensure_loaded?(Axon) do
 
     # Axon fires no event when the loop returns, so :done comes from wrapping the output
     # transform.
-    defp lifecycle(loop, counter, {run, hyper}, params?, record, forked_from) do
+    defp lifecycle(loop, counter, {run, about}, params?, record, forked_from) do
       loop =
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
-          Process.put({__MODULE__, :running}, %{counter: counter, run: run, hyper: hyper})
-          if record, do: start_recording(record, run, hyper)
+          Process.put({__MODULE__, :running}, %{counter: counter, run: run, about: about})
+          if record, do: start_recording(record, run, about.hyperparams)
           Tycho.Control.reset(run)
           Process.delete({__MODULE__, counter, :best})
           Process.delete({__MODULE__, counter, :forks})
@@ -230,14 +243,14 @@ if Code.ensure_loaded?(Axon) do
           Process.put({__MODULE__, {counter, :step}}, {i, total})
           Process.put({__MODULE__, {counter, :epoch}}, {i, total})
 
-          meta = %{
-            type: :start,
-            epoch: state.epoch,
-            epochs: state.max_epoch,
-            iterations: if(state.max_iteration > 0, do: state.max_iteration),
-            run: run,
-            hyperparams: hyper
-          }
+          meta =
+            Map.merge(about, %{
+              type: :start,
+              epoch: state.epoch,
+              epochs: state.max_epoch,
+              iterations: if(state.max_iteration > 0, do: state.max_iteration),
+              run: run
+            })
 
           meta = if forked_from, do: Map.put(meta, :forked_from, forked_from), else: meta
 
@@ -255,7 +268,7 @@ if Code.ensure_loaded?(Axon) do
         end)
         |> Axon.Loop.handle_event(
           :iteration_completed,
-          &control(&1, counter, {run, hyper}, false)
+          &control(&1, counter, {run, about}, false)
         )
 
       if @output_transform do
@@ -314,17 +327,15 @@ if Code.ensure_loaded?(Axon) do
       %{state | step_state: %{step_state | optimizer_state: opt}}
     end
 
-    defp change_meta(state, counter, {run, hyper}, change) do
-      Map.merge(
-        %{
-          type: :change,
-          epoch: state.epoch,
-          step: :counters.get(counter, 1),
-          run: run,
-          hyperparams: hyper
-        },
-        change
-      )
+    defp change_meta(state, counter, {run, about}, change) do
+      about
+      |> Map.merge(%{
+        type: :change,
+        epoch: state.epoch,
+        step: :counters.get(counter, 1),
+        run: run
+      })
+      |> Map.merge(change)
     end
 
     defp apply_change({kind, x}, state, counter, run)
@@ -379,20 +390,32 @@ if Code.ensure_loaded?(Axon) do
 
     defp apply_change(_other, state, _counter, _run), do: state
 
-    defp keep(state, counter, {run, hyper}, reason, metric) do
-      Tycho.emit(%{}, %{
-        type: :checkpoint,
-        epoch: state.epoch,
-        step: :counters.get(counter, 1),
-        run: run,
-        hyperparams: hyper,
-        reason: reason,
-        metric: metric,
-        checkpoint: Tycho.Checkpoint.snapshot(state)
-      })
+    defp keep(state, counter, {run, about}, reason, metric) do
+      Tycho.emit(
+        %{},
+        Map.merge(about, %{
+          type: :checkpoint,
+          epoch: state.epoch,
+          step: :counters.get(counter, 1),
+          run: run,
+          reason: reason,
+          metric: metric,
+          checkpoint: Tycho.Checkpoint.snapshot(state)
+        })
+      )
     end
 
     # `checkpoint: true | [best: metric | true, every: n]` -> %{best: name | :auto | nil, every: n | nil}
+    defp check_direction(%{best: name}, modes) when is_binary(name),
+      do:
+        Tycho.Metric.warn_assumed(
+          name,
+          modes,
+          "Tycho.Axon.attach/2: checkpoint: [best: #{inspect(name)}] keeps the epoch with"
+        )
+
+    defp check_direction(_, _), do: :ok
+
     defp prepare_checkpoint(nil), do: nil
     defp prepare_checkpoint(false), do: nil
     defp prepare_checkpoint(true), do: %{best: :auto, every: nil}
@@ -473,7 +496,7 @@ if Code.ensure_loaded?(Axon) do
       end
     end
 
-    defp checkpoints(state, %{best: best, every: every}, measured, counter, run) do
+    defp checkpoints(state, %{best: best, every: every}, measured, counter, {_, about} = run) do
       name =
         case best do
           name when is_binary(name) -> name
@@ -487,7 +510,7 @@ if Code.ensure_loaded?(Axon) do
         if best && is_number(value) do
           case Process.get({__MODULE__, counter, :best}) do
             nil -> true
-            prev -> Tycho.better?(name, value, prev)
+            prev -> Tycho.better?(name, value, prev, Map.get(about, :modes, %{}))
           end
         end
 
@@ -583,14 +606,16 @@ if Code.ensure_loaded?(Axon) do
     end
 
     defp done(running, status) do
-      Tycho.emit(%{}, %{
-        type: :done,
-        status: status,
-        epoch: Map.get(running, :epoch),
-        step: :counters.get(running.counter, 1),
-        run: running.run,
-        hyperparams: running.hyper
-      })
+      Tycho.emit(
+        %{},
+        Map.merge(running.about, %{
+          type: :done,
+          status: status,
+          epoch: Map.get(running, :epoch),
+          step: :counters.get(running.counter, 1),
+          run: running.run
+        })
+      )
     end
 
     # After `every` steps, then `2 * every`...: Axon's own `every: n` filter fires after
@@ -611,20 +636,20 @@ if Code.ensure_loaded?(Axon) do
     # The first iteration of training is skipped: Axon still reports the loss as 0.0 there.
     defp step(%{epoch: 0, iteration: 0} = state, _, _, _, _), do: {:continue, state}
 
-    defp step(state, counter, _every, {run, hyper}, timing?) do
+    defp step(state, counter, _every, {run, about}, timing?) do
       began = now()
       # The steps done so far (counted from those of a resumed state).
       :counters.put(counter, 1, Process.get({__MODULE__, counter, :first_step}, 0) + steps(state))
 
       metrics = state.metrics |> Tycho.to_numbers() |> interval_loss(state, {counter, :step})
 
-      meta = %{
-        type: :step,
-        epoch: state.epoch,
-        step: :counters.get(counter, 1),
-        run: run,
-        hyperparams: hyper
-      }
+      meta =
+        Map.merge(about, %{
+          type: :step,
+          epoch: state.epoch,
+          step: :counters.get(counter, 1),
+          run: run
+        })
 
       meta = if timing?, do: Map.put(meta, :timing, take_timing(counter, :interval)), else: meta
       Tycho.emit(metrics, meta)
@@ -739,14 +764,14 @@ if Code.ensure_loaded?(Axon) do
       end
     end
 
-    defp epoch(state, extras, {run, hyper}) do
-      meta = %{
-        type: :epoch,
-        epoch: state.epoch,
-        step: :counters.get(extras.counter, 1),
-        run: run,
-        hyperparams: hyper
-      }
+    defp epoch(state, extras, {run, about}) do
+      meta =
+        Map.merge(about, %{
+          type: :epoch,
+          epoch: state.epoch,
+          step: :counters.get(extras.counter, 1),
+          run: run
+        })
 
       wall = now()
       epoch_timing = extras.timing? && take_timing(extras.counter, :epoch)
@@ -1034,7 +1059,7 @@ if Code.ensure_loaded?(Axon) do
 
     defp step_loss(_, _), do: {nil, nil}
 
-    defp spike(f, state, flight, loss, median, step, name, {_, hyper}) do
+    defp spike(f, state, flight, loss, median, step, name, {_, about}) do
       kept? = f.kept < flight.keep
       steps = f.steps ++ [step]
 
@@ -1052,17 +1077,17 @@ if Code.ensure_loaded?(Axon) do
           end
         end
 
-      meta = %{
-        type: :spike,
-        run: name,
-        hyperparams: hyper,
-        epoch: state.epoch,
-        step: step,
-        median: median,
-        ratio: loss / median,
-        window: Enum.reverse(f.losses),
-        flight: recorded
-      }
+      meta =
+        Map.merge(about, %{
+          type: :spike,
+          run: name,
+          epoch: state.epoch,
+          step: step,
+          median: median,
+          ratio: loss / median,
+          window: Enum.reverse(f.losses),
+          flight: recorded
+        })
 
       Tycho.emit(%{"loss" => loss}, meta)
 

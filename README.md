@@ -365,7 +365,8 @@ Guides: [`guides/without_axon.md`](guides/without_axon.md),
   `examples/mnist.exs` trains MNIST from a script, with both.
 
 * `run:` in `Tycho.Axon.attach/2` and in the widgets keeps trainings apart in the same
-  notebook; `hyperparams:` records each one's configuration.
+  notebook; `hyperparams:` records each one's configuration, and `modes: [regret: :min]`
+  says which way a metric of yours is better.
 * `record:` in `Tycho.Axon.attach/2` (or `Tycho.record/2`): every training saved to
   a folder with what describes it: hyperparameters, model, data fingerprint, backend,
   versions, git commit, note, tags, and at the end its status, duration, final and best

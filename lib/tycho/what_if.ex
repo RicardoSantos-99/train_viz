@@ -262,8 +262,9 @@ defmodule Tycho.WhatIf do
   end
 
   @doc """
-  What experiment `id` shows so far (see `analyze/3` for the keys). Option `:metric`
-  (default the validation loss, or the loss).
+  What experiment `id` shows so far (see `analyze/3` for the keys). Options: `:metric`
+  (default the validation loss, or the loss) and `:mode` (`:min` or `:max`, which way it
+  is better; default what the run's `modes:` or the metric's name say).
   """
   def result(fork, id, opts \\ []) do
     branches = GenServer.call(fork, :branches)
@@ -319,13 +320,13 @@ defmodule Tycho.WhatIf do
   @doc """
   The results of the experiments recorded in `paths` (files, folders or wildcards, as
   `Tycho.Runs.list/2` takes them), as `analyze/3` gives them. Options: `:run` (only
-  the experiments that branched from this run) and `:metric`.
+  the experiments that branched from this run), `:metric` and `:mode`.
 
   An experiment whose recording stops before its last branch ended is `:running`, its
   verdict `:pending`.
   """
   def recorded(paths, opts \\ []) do
-    Tycho.Args.options!(opts, ~w(run metric)a, "Tycho.WhatIf.recorded/2")
+    Tycho.Args.options!(opts, ~w(run metric mode)a, "Tycho.WhatIf.recorded/2")
     only = opts[:run] && to_string(opts[:run])
 
     {cores, _} =
@@ -337,7 +338,7 @@ defmodule Tycho.WhatIf do
     for {base, core} <- Enum.sort(cores),
         only in [nil, base],
         e <- Tycho.WhatIf.Follower.experiments(core) do
-      analyze(e, Tycho.WhatIf.Follower.branches(core), Keyword.take(opts, [:metric]))
+      analyze(e, Tycho.WhatIf.Follower.branches(core), Keyword.take(opts, [:metric, :mode]))
     end
   end
 
@@ -390,7 +391,9 @@ defmodule Tycho.WhatIf do
     # The branches' own metrics decide (the base may validate where they do not).
     reported = Enum.filter(treatment ++ placebo, &(&1.history != []))
     metric = metric || auto_metric(if(reported != [], do: reported, else: List.wrap(base)))
-    lower = Tycho.lower_is_better?(metric)
+    mode = Tycho.Metric.mode!(opts[:mode], "Tycho.WhatIf")
+    mode = mode || Tycho.Metric.mode(metric, Map.get(e, :modes, %{}))
+    lower = mode == :min
     status = status(e, by_name)
 
     value = fn b, epoch ->

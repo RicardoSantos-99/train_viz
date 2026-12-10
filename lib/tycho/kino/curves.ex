@@ -13,7 +13,9 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         the training curve keeps improving.
 
     Options: `:window` (points kept in the step chart, default 2000), `:run`, `:id`
-    (default `:tycho_curves`).
+    (default `:tycho_curves`) and `:modes`: which way a metric is better when neither its
+    name nor the run (`modes:` of `Tycho.Axon.attach/2`) says: `modes: [regret: :min]`.
+    Until one of them does, the rule marks the **highest** value, and its label says so.
     """
 
     alias VegaLite, as: Vl
@@ -21,7 +23,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     @doc "Creates the widget and registers its listener."
 
     def new(opts \\ []) do
-      Tycho.Args.options!(opts, ~w(window run id)a, "Tycho.Kino.Curves.new/1")
+      Tycho.Args.options!(opts, ~w(window run id modes)a, "Tycho.Kino.Curves.new/1")
+      modes = Tycho.Metric.modes!(opts[:modes], "Tycho.Kino.Curves.new/1")
       id = Keyword.get(opts, :id, :tycho_curves)
       window = Keyword.get(opts, :window, 2_000)
 
@@ -46,7 +49,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
             Kino.VegaLite.push_many(chart, points, window: window)
 
           measurements, %{type: :epoch} = meta ->
-            validation_curves(frame, state, measurements, Map.get(meta, :epoch))
+            modes = Map.merge(Tycho.Metric.of_event(meta), modes)
+            validation_curves(frame, state, measurements, Map.get(meta, :epoch), modes)
 
           _, _ ->
             :ok
@@ -66,7 +70,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       :exit, _ -> :ok
     end
 
-    defp validation_curves(frame, state, measurements, epoch) do
+    defp validation_curves(frame, state, measurements, epoch, modes) do
       pairs =
         for {name, v} <- measurements,
             "validation_" <> base <- [to_string(name)],
@@ -98,23 +102,35 @@ if Code.ensure_loaded?(Kino.VegaLite) do
             b = s |> Map.get(base, %{}) |> Map.get(:best)
 
             b =
-              if b == nil or Tycho.better?(base, val, b.value),
+              if b == nil or Tycho.Metric.better?(base, val, b.value, modes),
                 do: %{epoch: epoch, value: val},
                 else: b
 
             {b, Map.put(s, base, %{chart: chart, last: epoch, best: b})}
           end)
 
-        stale = epoch - best.epoch
-
-        label =
-          "best: epoch #{best.epoch} (#{Float.round(best.value / 1, 4)})" <>
-            if(stale > 0, do: " · #{stale} epochs without improving", else: "")
-
+        label = best_label(base, best, epoch, modes)
         Kino.VegaLite.push(chart, Map.put(best, :label, label), dataset: "best", window: 1)
       end
 
       :ok
+    end
+
+    @doc false
+    def best_label(metric, best, epoch, modes) do
+      stale = epoch - best.epoch
+      at = "epoch #{best.epoch} (#{Float.round(best.value / 1, 4)})"
+
+      cond do
+        not Tycho.Metric.known?(metric, modes) ->
+          "highest: #{at} · lower is better? see modes:"
+
+        stale > 0 ->
+          "best: #{at} · #{stale} epoch#{if stale > 1, do: "s"} without improving"
+
+        true ->
+          "best: #{at}"
+      end
     end
 
     defp train_value(measurements, base) do

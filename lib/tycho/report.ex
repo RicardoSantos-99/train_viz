@@ -73,11 +73,14 @@ defmodule Tycho.Report do
 
     shown = for kind <- kinds, do: {kind, @widgets[kind]}
 
+    steps = steps(run, Keyword.get(opts, :max_points, 2000))
+    directions = Run.directions(Map.keys(steps), run.modes)
+
     header = %{
       title: title,
       generated_at: DateTime.utc_now(),
-      run: Run.to_json(run),
-      steps: steps(run, Keyword.get(opts, :max_points, 2000)),
+      run: run |> Run.to_json() |> Map.update!(:directions, &Map.merge(directions, &1)),
+      steps: steps,
       smoothing: opts |> Keyword.get(:smoothing, 0.6) |> max(0.0) |> min(0.99),
       sections: for({kind, {_, t}} <- shown, do: %{id: to_string(kind), title: t})
     }

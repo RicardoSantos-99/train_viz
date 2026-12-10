@@ -624,6 +624,26 @@ class RunTest(unittest.TestCase):
             run.done("finished")
         run.done()
 
+    def test_which_way_a_metric_is_better(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.tycho")
+            run = Run("m", path=path, modes={"val/moves": "min"}, git=False)
+            run.start(epochs=1)
+            run.epoch(val_moves=3)
+            run.done()
+            metas = [f[2] for f in events(path)[1:]]  # after the header
+            self.assertEqual(len(metas), 3)
+            for meta in metas:
+                self.assertEqual(meta[A("modes")], {"validation_moves": A("min")})
+            # Without it, nothing is added to the events.
+            run = Run("n", path=path, git=False)
+            run.start(epochs=1)
+            run.done()
+            self.assertNotIn(A("modes"), events(path)[-1][2])
+        for wrong in ({"moves": "lower"}, "min"):
+            with self.assertRaises(ValueError):
+                Run("m", path="m.tycho", modes=wrong)
+
     def test_metric_names(self):
         self.assertEqual([metric_name(n) for n in ["val_loss", "eval_loss", "val/acc", "train_loss",
                                                    "acc", "f1"]],

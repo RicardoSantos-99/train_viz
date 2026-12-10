@@ -35,14 +35,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     `run.start()` is asked from the widget too (`:changes`): it runs the branches at the
     end of its current epoch, while it waits, and **Continue with it** has the training
     itself go on with the change. Options `:run` (required), `:changes`, `:epochs`,
-    `:seeds`, `:metric`, `:id`. A process of `Tycho.WhatIf.follow/1` can be given in
+    `:seeds`, `:metric`, `:mode`, `:id`. A process of `Tycho.WhatIf.follow/1` can be given in
     place of a fork, too.
 
     Options:
       * `:changes`: the changes offered (keyword lists or maps); experiments asked from
         code (`Tycho.WhatIf.ask/3`) are shown too;
       * `:model`, `:examples` (`{x, y}`), `:classes`: for the examples that changed;
-      * `:metric`: the metric compared (default the validation loss, or the loss);
+      * `:metric`: the metric compared (default the validation loss, or the loss), and
+        `:mode`: `:min` or `:max`, which way it is better (default what the run's
+        `modes:` or the metric's name say);
       * `:epochs`, `:seeds`: the horizon and the pairs picked first (default 2 and 3);
       * `:link`: see `Tycho.Selection`.
     """
@@ -60,7 +62,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(opts, []) when is_list(opts) do
       Tycho.Args.options!(
         opts,
-        ~w(run changes epochs seeds metric id)a,
+        ~w(run changes epochs seeds metric mode id)a,
         "Tycho.Kino.WhatIf.new/1"
       )
 
@@ -80,7 +82,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp followed(follower, opts) do
       Tycho.Args.options!(
         opts,
-        ~w(changes epochs seeds metric)a,
+        ~w(changes epochs seeds metric mode)a,
         "Tycho.Kino.WhatIf.new/2 (a followed run)"
       )
 
@@ -96,6 +98,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         y: nil,
         classes: nil,
         metric: opts[:metric] && to_string(opts[:metric]),
+        mode: Tycho.Metric.mode!(opts[:mode], "Tycho.Kino.WhatIf.new/2"),
         epochs: epochs!(Keyword.get(opts, :epochs, 2)),
         seeds: seeds!(Keyword.get(opts, :seeds, 3)),
         link: nil
@@ -120,7 +123,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       defp forked(fork, opts) do
         Tycho.Args.options!(
           opts,
-          ~w(changes model examples classes metric epochs seeds link)a,
+          ~w(changes model examples classes metric mode epochs seeds link)a,
           "Tycho.Kino.WhatIf.new/2"
         )
 
@@ -153,6 +156,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           y: y,
           classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
           metric: opts[:metric] && to_string(opts[:metric]),
+          mode: Tycho.Metric.mode!(opts[:mode], "Tycho.Kino.WhatIf.new/2"),
           epochs: epochs,
           seeds: seeds,
           link: x && Tycho.Selection.link(x, opts)
@@ -334,7 +338,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           results =
             for e <- experiments, into: %{} do
               key = result_key(e)
-              r = a.results[key] || WhatIf.analyze(e, branches, metric: a.metric)
+              r = a.results[key] || WhatIf.analyze(e, branches, metric: a.metric, mode: a.mode)
               {key, r}
             end
 

@@ -26,7 +26,8 @@ defmodule Tycho.Checkpoint do
 
   `checkpoint: true` keeps the best epoch by the validation loss (by the loss without
   validation); `checkpoint: [best: metric, every: n]` by any metric of the epoch events
-  (`"validation_accuracy"` is higher-better, as `Tycho.better?/3` says), and every
+  (`"validation_accuracy"` is higher-better, as `Tycho.better?/4` says; for a metric
+  of yours, say it with `modes: [regret: :min]`), and every
   `n` epochs. `Tycho.Control.change(run, :checkpoint)` (or the button of
   `Tycho.Kino.Progress`) keeps one at once, and `Tycho.Kino.Diagnosis` can keep one
   when a finding appears (its `:on` option).

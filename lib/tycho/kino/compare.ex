@@ -23,6 +23,9 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         0.6), as in TensorBoard. The raw curve shows faintly behind the smoothed one;
       * `:window`: how many points to keep per chart (default 5000);
       * `:runs`: only these runs (a list of names; default every run);
+      * `:modes`: which way a metric is better when neither its name nor the runs
+        (`modes:` of `Tycho.Axon.attach/2`) say: `modes: [regret: :min]`. Until one of
+        them does, its column says **highest** rather than best;
       * `:id`: listener id (default `:tycho_compare`).
     """
 
@@ -31,10 +34,11 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     def new(opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(metrics smoothing window runs id)a,
+        ~w(metrics smoothing window runs id modes)a,
         "Tycho.Kino.Compare.new/1"
       )
 
+      asked = Tycho.Metric.modes!(opts[:modes], "Tycho.Kino.Compare.new/1")
       id = Keyword.get(opts, :id, :tycho_compare)
       metrics = opts |> Keyword.get(:metrics, ["loss", "accuracy"]) |> Enum.map(&to_string/1)
       alpha = opts |> Keyword.get(:smoothing, 0.6) |> max(0.0) |> min(0.99)
@@ -52,6 +56,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         fn measurements, meta ->
           name = run_name(Map.get(meta, :run))
           hyper = Map.get(meta, :hyperparams, %{})
+          modes = Map.merge(Tycho.Metric.of_event(meta), asked)
+          meta = Map.put(meta, :modes, modes)
 
           case if(only == nil or MapSet.member?(only, name), do: meta, else: :skip) do
             :skip ->
@@ -59,7 +65,10 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
             %{type: :step, step: step} ->
               points =
-                Agent.get_and_update(state, &record(&1, name, hyper, measurements, step, alpha))
+                Agent.get_and_update(
+                  state,
+                  &record(&1, name, hyper, measurements, step, alpha, modes)
+                )
 
               for %{metric: m} = p <- points, c = charts[m] do
                 Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
@@ -91,14 +100,17 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       Kino.Layout.grid(Enum.map(metrics, &charts[&1]) ++ [table])
     end
 
-    defp fresh(hyper),
-      do: %{smooth: %{}, last: %{}, best: %{}, epochs: 0, hyper: hyper, step: 0}
+    defp entry(state, name, hyper, modes) do
+      state
+      |> Map.get(name, %{smooth: %{}, last: %{}, best: %{}, epochs: 0, hyper: hyper, step: 0})
+      |> Map.put(:modes, modes)
+    end
 
     @doc false
     # Validation points of an epoch event (drawn at the run's current step) and the
     # updated state. Validation values are tracked as "validation_<metric>".
     def validation(state, name, hyper, measurements, meta, metrics) do
-      current = Map.get(state, name, fresh(hyper))
+      current = entry(state, name, hyper, Tycho.Metric.of_event(meta))
       step = Map.get(meta, :step) || current.step
 
       {points, current} =
@@ -113,7 +125,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
               acc = %{
                 acc
                 | last: Map.put(acc.last, key, v),
-                  best: Map.update(acc.best, key, v, &better(key, &1, v))
+                  best: Map.update(acc.best, key, v, &better(key, &1, v, acc.modes))
               }
 
               {[
@@ -135,21 +147,26 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
     @doc false
     def columns(state, metrics) do
-      validated = state |> Map.values() |> Enum.flat_map(&Map.keys(&1.last)) |> MapSet.new()
+      entries = Map.values(state)
+      validated = entries |> Enum.flat_map(&Map.keys(&1.last)) |> MapSet.new()
+      # "best", or "highest" when nothing says which way the metric is better.
+      modes = Enum.reduce(entries, %{}, &Map.merge(&2, &1.modes))
 
       ["run", "hyperparams", "epochs"] ++
         Enum.flat_map(metrics, fn m ->
           val = "validation_" <> m
 
-          ["#{m} (last)", "#{m} (best)"] ++
-            if(val in validated, do: ["val #{m} (last)", "val #{m} (best)"], else: [])
+          word = Tycho.Metric.best_word(m, modes)
+
+          ["#{m} (last)", "#{m} (#{word})"] ++
+            if(val in validated, do: ["val #{m} (last)", "val #{m} (#{word})"], else: [])
         end)
     end
 
     # Updates the moving average, the last and the best value of each metric; returns the
     # points to draw.
-    defp record(state, name, hyper, measurements, step, alpha) do
-      current = Map.get(state, name, fresh(hyper))
+    defp record(state, name, hyper, measurements, step, alpha, modes) do
+      current = entry(state, name, hyper, modes)
 
       {points, current} =
         Enum.map_reduce(measurements, current, fn {m, v}, acc ->
@@ -160,7 +177,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
             acc
             | smooth: Map.put(acc.smooth, m, smooth),
               last: Map.put(acc.last, m, v),
-              best: Map.update(acc.best, m, v, &better(m, &1, v))
+              best: Map.update(acc.best, m, v, &better(m, &1, v, acc.modes))
           }
 
           {%{
@@ -222,7 +239,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       |> Kino.VegaLite.new()
     end
 
-    defp better(m, a, b), do: if(Tycho.better?(m, b, a), do: b, else: a)
+    defp better(m, a, b, modes), do: if(Tycho.Metric.better?(m, b, a, modes), do: b, else: a)
 
     defp summary(state, metrics) do
       for {name, e} <- Enum.sort(state) do
@@ -231,11 +248,14 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         Enum.reduce(metrics, base, fn m, acc ->
           v = "validation_" <> m
 
-          acc
+          # Under both words: the columns pick the one that holds (columns/2).
+          Enum.reduce(["best", "highest"], acc, fn word, acc ->
+            acc
+            |> Map.put("#{m} (#{word})", round4(e.best[m]))
+            |> Map.put("val #{m} (#{word})", round4(e.best[v]))
+          end)
           |> Map.put("#{m} (last)", round4(e.last[m]))
-          |> Map.put("#{m} (best)", round4(e.best[m]))
           |> Map.put("val #{m} (last)", round4(e.last[v]))
-          |> Map.put("val #{m} (best)", round4(e.best[v]))
         end)
       end
     end

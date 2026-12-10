@@ -19,7 +19,8 @@ defmodule Tycho.PythonTest do
   class Optimizer:
       param_groups = [{"lr": 0.01}]
 
-  run = tycho.Run("py", path=sys.argv[2], every=2, hyperparams={"layers": 2}, git=False)
+  run = tycho.Run("py", path=sys.argv[2], every=2, hyperparams={"layers": 2},
+                  modes={"val_moves": "min"}, git=False)
   run.start(epochs=4, steps_per_epoch=50, optimizer=Optimizer())
   stop = False
   for epoch in range(4):
@@ -66,6 +67,7 @@ defmodule Tycho.PythonTest do
     assert_receive {:event, _, %{type: :start, run: "py", remote: _} = start}, 10_000
     assert start.epochs == 4 and start.iterations == 50 and start.learning_rate == 0.01
     assert start.hyperparams == %{"layers" => 2}
+    assert Tycho.Metric.of_event(start) == %{"validation_moves" => :min}
 
     assert_receive {:event, %{"loss" => loss}, %{type: :step, run: "py", step: 2}}, 5000
     assert_in_delta loss, 0.75, 1.0e-9

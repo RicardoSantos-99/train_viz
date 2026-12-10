@@ -51,7 +51,8 @@ defmodule Tycho.Seeds do
     * `:seeds`: how many (`20`: the seeds 1 to 20) or which (`[7, 11, 42]`); default 10;
     * `:metric`: the measurement compared (default: `"validation_loss"` when reported,
       `"loss"` otherwise);
-    * `:mode`: `:min` or `:max` (default: by the metric's name);
+    * `:mode`: `:min` (lower is better) or `:max` (default: what the runs declare in
+      `modes:` of `Tycho.Axon.attach/2`, or the metric's name, see `Tycho.better?/4`);
     * `:value`: which epoch's value is a run's result: `:last` (default) or `:best`
       (as if stopped early at the best epoch: flatters every run alike);
     * `:baseline`: the configuration the others are compared with (default: the
@@ -101,7 +102,8 @@ defmodule Tycho.Seeds do
     configs = normalize_configs(configs)
     seeds = seeds(Keyword.get(opts, :seeds, 10))
     metric = Keyword.get(opts, :metric, :auto)
-    mode = Keyword.get(opts, :mode, default_mode(metric))
+    given = Tycho.Metric.mode!(opts[:mode], "Tycho.Seeds.run/3")
+    mode = given || default_mode(metric)
     id = Keyword.get(opts, :id, make_ref())
     pick = value_option(Keyword.get(opts, :value, :last))
 
@@ -111,9 +113,10 @@ defmodule Tycho.Seeds do
       end
 
     by_run = Map.new(jobs, &{&1.run, &1})
-    {:ok, state} = Agent.start_link(fn -> %{} end)
+    # Per run, what it reported; and the mode, which a run may declare.
+    {:ok, state} = Agent.start_link(fn -> %{mode: mode} end)
     listener = {__MODULE__, id}
-    Tycho.listen(listener, &observe(&1, &2, state, by_run, metric))
+    Tycho.listen(listener, &observe(&1, &2, state, by_run, metric, given))
 
     Tycho.emit(%{}, %{
       type: :seeds_start,
@@ -129,15 +132,18 @@ defmodule Tycho.Seeds do
       resamples: Keyword.get(opts, :resamples, 2000)
     })
 
-    runs =
+    {runs, mode} =
       try do
-        jobs
-        |> Task.async_stream(&one(&1, fun, state, mode, pick, id),
-          max_concurrency: Keyword.get(opts, :max_concurrency, 1),
-          timeout: :infinity,
-          ordered: true
-        )
-        |> Enum.map(fn {:ok, run} -> run end)
+        runs =
+          jobs
+          |> Task.async_stream(&one(&1, fun, state, pick, id),
+            max_concurrency: Keyword.get(opts, :max_concurrency, 1),
+            timeout: :infinity,
+            ordered: true
+          )
+          |> Enum.map(fn {:ok, run} -> run end)
+
+        {runs, Agent.get(state, & &1.mode)}
       after
         Tycho.stop(listener)
         Agent.stop(state)
@@ -211,7 +217,7 @@ defmodule Tycho.Seeds do
   defp metric_name(metric), do: to_string(metric)
 
   defp default_mode(:auto), do: :min
-  defp default_mode(metric), do: if(Tycho.lower_is_better?(metric), do: :min, else: :max)
+  defp default_mode(metric), do: Tycho.Metric.mode(metric)
 
   defp resolved_metric(:auto, runs) do
     if Enum.any?(runs, &(&1[:metric] == "validation_loss")),
@@ -226,12 +232,16 @@ defmodule Tycho.Seeds do
   def label(v) when is_atom(v), do: Atom.to_string(v)
   def label(v), do: inspect(v)
 
-  defp observe(measurements, meta, state, by_run, metric) do
+  defp observe(measurements, meta, state, by_run, metric, given) do
     run = Map.get(meta, :run)
 
     case {Map.has_key?(by_run, run), Map.get(meta, :type)} do
       {true, :start} ->
-        Agent.update(state, &Map.put(&1, run, %{history: [], metric: nil}))
+        Agent.update(state, fn all ->
+          all
+          |> Map.update!(:mode, &Tycho.Metric.adopt(&1, given, metric, meta))
+          |> Map.put(run, %{history: [], metric: nil})
+        end)
 
       {true, :epoch} ->
         value = Search.metric_value(measurements, metric)
@@ -248,6 +258,7 @@ defmodule Tycho.Seeds do
           end
 
         Agent.update(state, fn all ->
+          all = Map.update!(all, :mode, &Tycho.Metric.adopt(&1, given, metric, meta))
           entry = Map.get(all, run, %{history: [], metric: nil})
           Map.put(all, run, %{entry | history: [value | entry.history], metric: name})
         end)
@@ -259,7 +270,7 @@ defmodule Tycho.Seeds do
     :ok
   end
 
-  defp one(job, fun, state, mode, pick, id) do
+  defp one(job, fun, state, pick, id) do
     Tycho.emit(%{}, %{
       type: :seed_start,
       seeds: id,
@@ -282,7 +293,9 @@ defmodule Tycho.Seeds do
     seconds =
       System.convert_time_unit(System.monotonic_time() - t0, :native, :microsecond) / 1.0e6
 
-    seen = Agent.get(state, &Map.get(&1, job.run, %{history: [], metric: nil}))
+    {seen, mode} =
+      Agent.get(state, &{Map.get(&1, job.run, %{history: [], metric: nil}), &1.mode})
+
     history = Enum.reverse(seen.history)
 
     # Neither a number nor an epoch: the training did not say which run it is.
@@ -316,7 +329,7 @@ defmodule Tycho.Seeds do
 
     Tycho.emit(
       if(is_number(value), do: %{"value" => value}, else: %{}),
-      Map.merge(Map.drop(run, [:history]), %{type: :seed_done, seeds: id})
+      Map.merge(Map.drop(run, [:history]), %{type: :seed_done, seeds: id, mode: mode})
     )
 
     run
@@ -364,7 +377,12 @@ defmodule Tycho.Seeds do
     )
 
     metric = Keyword.get(opts, :metric, :auto)
-    mode = Keyword.get(opts, :mode, default_mode(metric))
+    modes = Enum.reduce(runs, %{}, &Map.merge(&1.modes, &2))
+
+    mode =
+      Tycho.Metric.mode!(opts[:mode], "Tycho.Seeds.from_runs/2") ||
+        if(metric == :auto, do: :min, else: Tycho.Metric.mode(metric, modes))
+
     pick = value_option(Keyword.get(opts, :value, :last))
     group = Keyword.get(opts, :group, &default_group/1)
     seed = Keyword.get(opts, :seed, :seed)
@@ -455,7 +473,7 @@ defmodule Tycho.Seeds do
   """
   def summarize(runs, opts \\ []) do
     metric = to_string(Keyword.get(opts, :metric, "loss"))
-    mode = Keyword.get(opts, :mode, default_mode(metric))
+    mode = Tycho.Metric.mode!(opts[:mode], "Tycho.Seeds.summarize/2") || default_mode(metric)
     confidence = Keyword.get(opts, :confidence, 0.95)
     resamples = Keyword.get(opts, :resamples, 2000)
 

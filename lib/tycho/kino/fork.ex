@@ -107,6 +107,12 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
       :exit, _ -> :ok
     end
 
+    defp modes(fork) do
+      Tycho.Fork.modes(fork)
+    catch
+      :exit, _ -> %{}
+    end
+
     @doc false
     def payload(%{fork: fork} = a) do
       # The branches of Tycho.WhatIf have a widget of their own.
@@ -129,6 +135,7 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
       %{
         metric: metric,
         metrics: names,
+        directions: Tycho.Run.directions([metric | names], modes(fork)),
         alive: branches != nil,
         variants:
           Enum.map(a.variants, fn set ->

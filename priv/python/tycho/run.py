@@ -45,7 +45,9 @@ class Run:
     `<path>.control`. `pid` (the pid of `Tycho.Python.listen/1`, inside Livebook)
     sends the events to Elixir through Pythonx. Both can be given.
 
-    Options: `hyperparams` (a dict), `every` (a step event every this many steps,
+    Options: `hyperparams` (a dict), `modes` (which way a metric of yours is better, when
+    its name does not say: `modes={"regret": "min"}`; it holds for `val_regret` too, and
+    decides what the curves, the runs table and the reports call the best), `every` (a step event every this many steps,
     default 10), `note`, `tags`, `git` (save the commit of the current folder, default
     True), `on_checkpoint` (a function of the reason, called when a checkpoint is asked:
     the bridge keeps none itself).
@@ -57,6 +59,7 @@ class Run:
         path=None,
         pid=None,
         hyperparams=None,
+        modes=None,
         every=10,
         note=None,
         tags=None,
@@ -71,6 +74,7 @@ class Run:
         self.name = str(name)
         self.every = max(1, int(every))
         self.hyperparams = _plain(hyperparams or {})
+        self.modes = _modes(modes)
         self.on_checkpoint = on_checkpoint
         self.status = "run"
         self.stopped = False
@@ -376,7 +380,7 @@ class Run:
                     what = label if role == "treatment" else "placebo"
                     branch = Run(_branch_name(self.name, eid, what, seed),
                                  hyperparams=dict(self.hyperparams, **_plain(adopted)),
-                                 every=self.every, _parent=self)
+                                 modes=self.modes, every=self.every, _parent=self)
                     branch.change, branch.role, branch.seed = adopted, role, seed
                     branch.steps = self.steps
                     branch._forked_from = {
@@ -601,13 +605,16 @@ class Run:
     # Events
 
     def _meta(self, kind):
-        return {
+        meta = {
             _A("type"): _A(kind),
             _A("run"): self.name,
             _A("epoch"): self.current_epoch,
             _A("step"): self.steps,
             _A("hyperparams"): self.hyperparams,
         }
+        if self.modes:
+            meta[_A("modes")] = {name: _A(mode) for name, mode in self.modes.items()}
+        return meta
 
     def _emit(self, measurements, meta):
         t = int((time.monotonic() - (self._started or time.monotonic())) * 1000)
@@ -824,6 +831,20 @@ class _Pythonx:
 
 
 # Helpers
+
+def _modes(modes):
+    """The modes= of a run, by Tycho's names of the metrics.
+
+    >>> _modes({"val/regret": "min", "elo": "max"})
+    {'validation_regret': 'min', 'elo': 'max'}
+    """
+    if modes is None:
+        return {}
+    if not isinstance(modes, dict) or any(m not in ("min", "max") for m in modes.values()):
+        raise ValueError('modes: a dict of metric to "min" (lower is better) or "max", '
+                         "got: %r" % (modes,))
+    return {metric_name(k): m for k, m in modes.items()}
+
 
 def metric_name(name):
     """Tycho's name for a metric: `val_loss`, `eval_loss`, `val/loss` are

@@ -17,7 +17,10 @@ defmodule Tycho.Run do
     * `:epochs` (completed), `:epochs_planned`, `:steps`;
     * `:hyperparams`: given to `Tycho.Axon.attach/2` or `Tycho.record/2`;
     * `:metrics`: the last epoch's metrics; `:best`: per metric, `{value, epoch}` of the
-      best epoch (lowest for losses and errors, highest otherwise);
+      best epoch (lowest or highest, as `:modes` and then the metric's name say: see
+      `Tycho.better?/4`);
+    * `:modes`: `%{"regret" => :min}`: which way its metrics are better, as given to
+      `Tycho.Axon.attach/2` (or later, to `Tycho.Runs.annotate/2`);
     * `:history`: `[%{epoch: e, metrics: %{...}}]`, one per epoch (or generation), the
       numbers only;
     * `:has`: what the events hold, which decides the analyses a run can be opened
@@ -63,6 +66,7 @@ defmodule Tycho.Run do
     :forked_from,
     events: 0,
     hyperparams: %{},
+    modes: %{},
     metrics: %{},
     best: %{},
     history: [],
@@ -86,6 +90,7 @@ defmodule Tycho.Run do
       %{run | events: run.events + 1, has: Enum.into(has, run.has)}
       |> Map.put(:last, t)
       |> put_new_value(:hyperparams, hyperparams(meta))
+      |> put_new_value(:modes, modes(meta))
       |> step(meta)
       |> by_type(Map.get(meta, :type), numbers, meta)
 
@@ -126,6 +131,13 @@ defmodule Tycho.Run do
     case Map.get(meta, :hyperparams) do
       h when is_map(h) and map_size(h) > 0 -> h
       h when is_list(h) and h != [] -> Map.new(h)
+      _ -> nil
+    end
+  end
+
+  defp modes(meta) do
+    case Tycho.Metric.of_event(meta) do
+      modes when map_size(modes) > 0 -> modes
       _ -> nil
     end
   end
@@ -195,6 +207,7 @@ defmodule Tycho.Run do
          epochs_planned: Map.get(run, :epochs_planned),
          steps: Map.get(run, :steps),
          hyperparams: Map.get(run, :hyperparams, %{}),
+         modes: Map.get(run, :modes, %{}),
          params: Map.get(run, :params),
          forked_from: Map.get(run, :forked_from),
          history: history,
@@ -204,9 +217,10 @@ defmodule Tycho.Run do
   end
 
   @doc false
-  def final_and_best([]), do: {%{}, %{}}
+  def final_and_best(history, modes \\ %{})
+  def final_and_best([], _modes), do: {%{}, %{}}
 
-  def final_and_best(history) do
+  def final_and_best(history, modes) do
     final = List.last(history).metrics
 
     best =
@@ -214,7 +228,7 @@ defmodule Tycho.Run do
         Enum.reduce(m, best, fn {k, v}, best ->
           case best do
             %{^k => {b, _}} ->
-              if Tycho.better?(k, v, b), do: Map.put(best, k, {v, e}), else: best
+              if Tycho.Metric.better?(k, v, b, modes), do: Map.put(best, k, {v, e}), else: best
 
             _ ->
               Map.put(best, k, {v, e})
@@ -224,6 +238,11 @@ defmodule Tycho.Run do
 
     {final, best}
   end
+
+  @doc false
+  # For the browser: which way each of these metrics is better.
+  def directions(names, modes),
+    do: Map.new(names, &{to_string(&1), Tycho.Metric.direction(&1, modes)})
 
   @doc false
   # What Tycho.Kino.Graph draws for a recorded run: its topology and its map.
@@ -269,6 +288,7 @@ defmodule Tycho.Run do
       params: run.params,
       hyperparams: Map.new(run.hyperparams, fn {k, v} -> {to_string(k), text(v)} end),
       metrics: numbers(run.metrics),
+      directions: directions(Map.keys(run.metrics) ++ Map.keys(run.best), run.modes),
       best: Map.new(run.best, fn {k, {v, e}} -> {k, %{value: finite(v), epoch: e}} end),
       history: Enum.map(run.history, fn %{epoch: e, metrics: m} -> [e, numbers(m)] end),
       has: Enum.map(run.has, &to_string/1),

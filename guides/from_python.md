@@ -44,6 +44,8 @@ run.done()
 * `run.epoch(...)` after each epoch, with its metrics. `val_loss`, `eval_loss`,
   `val/acc` are named as Tycho names them (`validation_loss`,
   `validation_accuracy`); without `loss`, the mean of the epoch's steps.
+* `tycho.Run(..., modes={"regret": "min"})` says which way a metric of yours is better,
+  when its name does not.
 * `run.done()` at the end; `with tycho.Run(...) as run:` does it, as `failed` when
   the block raises.
 

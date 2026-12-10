@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+* **Which way a metric is better can be said**: `modes: [regret: :min]` in
+  `Tycho.Axon.attach/2` (`modes={"regret": "min"}` in Python). It goes with the run's events
+  and recordings, so the best checkpoint, the curves, the comparisons, the runs table, the
+  reports, the forks, the searches and the experiments all agree. `Tycho.Kino.Curves` and
+  `Tycho.Kino.Compare` take `modes:` too, `Tycho.Runs.annotate/2` says it for a run already
+  recorded, and `Tycho.WhatIf` takes `mode:` next to `metric:`.
+* Without it, more names are known to be better when lower: `regret`, `cost`, `distance`,
+  `divergence`, `cross_entropy`, `nll`, `wer`, `brier`... Only `loss`, `error`, `mse`, `mae`
+  and `perplexity` were.
+* A metric whose name says nothing is still taken as better when higher, but no longer in
+  silence: what shows it says "highest" instead of "best", and a checkpoint or a fork that
+  decides by it logs a warning.
+* Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
+
 ## 0.1.1 (2026-12-09)
 
 * Fixed: with `donate_state?: true` (an option of `Axon.Loop.run/4` in Axon 0.9) and EXLA, the

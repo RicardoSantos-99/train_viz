@@ -224,6 +224,57 @@ defmodule Tycho.ForkTest do
     Fork.close(fork)
   end
 
+  test "the rule and the branches know which way a metric is better, as the base says" do
+    %{data: data, model: model, build: fast} = Tycho.CheckpointTest.setup_data()
+    build = slow(fast, 30)
+    {x, _} = Nx.Random.normal(Nx.Random.key(0), shape: {128, 4})
+    y = Nx.sum(x, axes: [1], keep_axes: true)
+    # A name that does not say that it is to lower.
+    moves = fn y, p -> Nx.mean(Nx.pow(Nx.subtract(y, p), 2)) end
+
+    attach = [
+      model: model,
+      loss: :mean_squared_error,
+      validation: {x, y},
+      metrics: [{"moves", moves}]
+    ]
+
+    fork =
+      Fork.start(
+        run: "modes",
+        build: build,
+        data: data,
+        attach: attach,
+        keep: [best: 1, after: 2, by: "validation_moves"]
+      )
+
+    [good, bad] = Fork.fork(fork, [[learning_rate: 0.1], [learning_rate: 1.0e-5]], at: 1)
+    test = self()
+
+    Tycho.listen(:fork_modes, fn _, meta ->
+      if meta[:type] == :start, do: send(test, {:modes, meta.run, meta[:modes]})
+    end)
+
+    build.(%{})
+    |> Tycho.Axon.attach([run: "modes", modes: [moves: :min]] ++ attach)
+    |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
+
+    Fork.await(fork, 60_000)
+    Tycho.stop(:fork_modes)
+    for run <- ["modes", good, bad], do: assert_received({:modes, ^run, %{"moves" => :min}})
+
+    status = Map.new(Fork.branches(fork), &{&1.name, &1.status})
+    assert status == %{"modes" => :halted, good => :completed, bad => :halted}
+
+    payload = Tycho.Kino.Fork.payload(%{fork: fork, metric: "validation_moves", variants: []})
+    assert payload.directions["validation_moves"] == "min"
+    Fork.close(fork)
+
+    assert_raise ArgumentError, ~r/Tycho.Fork.start\/1 \(attach:\): modes:/, fn ->
+      Fork.start(run: "modes", build: build, data: data, attach: [modes: [moves: :low]])
+    end
+  end
+
   test "a new fork process of the same run replaces the previous one" do
     %{data: data, build: build} = Tycho.CheckpointTest.setup_data()
     first = Fork.start(run: "twice", build: build, data: data)

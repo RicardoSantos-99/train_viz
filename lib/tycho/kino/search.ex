@@ -141,7 +141,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         |> Map.take([:trial, :run, :config, :value, :status, :epochs, :error])
         |> Map.put(:history, old.history)
 
-      ctx = put_trial(ctx, trial)
+      # The trials may have declared which way the metric is better.
+      ctx = ctx |> put_trial(trial) |> assign(mode: Map.get(meta, :mode, ctx.assigns.mode))
       ctx = assign(ctx, best: best_run(ctx.assigns), importance: importance(ctx.assigns))
       {:noreply, schedule(ctx)}
     end
@@ -189,6 +190,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         best: ctx.assigns.best,
         importance: ctx.assigns.importance,
         label: ctx.assigns.label,
+        mode: ctx.assigns.mode,
         done: ctx.assigns.done
       })
 

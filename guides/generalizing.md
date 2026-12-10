@@ -26,6 +26,29 @@ the epoch of the best validation value and how many epochs it has not improved: 
 the training curve keeps falling and that number keeps growing, the network is
 memorizing.
 
+## Which way is better
+
+For the usual names Tycho knows whether lower or higher is better: lower for a loss, an
+error, a cost, a regret or a distance, higher for an accuracy or a reward
+(`Tycho.better?/4`). For a metric of yours, say it once, where the training is:
+
+```elixir
+|> Tycho.Axon.attach(
+  model: model,
+  loss: :mean_squared_error,
+  validation: {x_val, y_val},
+  metrics: [{"moves", &moves_to_solve/2}],
+  modes: [moves: :min]
+)
+```
+
+It holds for `validation_moves` too, and goes with the events and the recordings: the
+curves, `Tycho.Kino.Compare`, the best checkpoint (`checkpoint: [best: "validation_moves"]`),
+the runs table and the reports all pick the same epoch. Without it, a metric whose name
+says nothing is taken as better when higher, and what shows its best value says
+**highest**: a wrong guess is there to be seen. A run recorded without it is fixed with
+`Tycho.Runs.annotate(run, modes: [moves: :min])`.
+
 ## Early stopping
 
 The validation metrics also go into the loop state, as `Axon.Loop.validate/4` does, so

@@ -50,8 +50,8 @@ defmodule Tycho.Search do
     * `:seed`: the samples depend only on it (default 0);
     * `:metric`: the measurement to optimize (default: `"validation_loss"` when the
       trial reports it, `"loss"` otherwise);
-    * `:mode`: `:min` or `:max` (default: by the metric's name, see
-      `Tycho.better?/3`);
+    * `:mode`: `:min` (lower is better) or `:max` (default: what the trials declare in
+      `modes:` of `Tycho.Axon.attach/2`, or the metric's name, see `Tycho.better?/4`);
     * `:max_concurrency`: trials at the same time (default 1). On the CPU without EXLA,
       Nx is plain Elixir, so a few concurrent trials use a few cores;
     * `:prune`: `:median` stops a trial whose best value so far is worse than the
@@ -86,7 +86,8 @@ defmodule Tycho.Search do
     space = normalize_space(space)
     trials = Keyword.get(opts, :trials, 20)
     metric = Keyword.get(opts, :metric, :auto)
-    mode = Keyword.get(opts, :mode, default_mode(metric))
+    given = Tycho.Metric.mode!(opts[:mode], "Tycho.Search.run/3")
+    mode = given || default_mode(metric)
     id = Keyword.get(opts, :id, make_ref())
 
     configs =
@@ -97,10 +98,11 @@ defmodule Tycho.Search do
       |> Enum.with_index(1)
       |> Map.new(fn {config, i} -> {run_name(id, i), %{trial: i, config: config}} end)
 
-    {:ok, state} = Agent.start_link(fn -> %{} end)
+    # Per run, what it reported; and the mode, which a trial may declare.
+    {:ok, state} = Agent.start_link(fn -> %{mode: mode} end)
     listener = {__MODULE__, id}
     prune = prune_options(opts)
-    Tycho.listen(listener, &observe(&1, &2, state, runs, metric, mode, prune))
+    Tycho.listen(listener, &observe(&1, &2, state, runs, metric, given, prune))
 
     Tycho.emit(%{}, %{
       type: :search_start,
@@ -112,16 +114,19 @@ defmodule Tycho.Search do
       mode: mode
     })
 
-    results =
+    {results, mode} =
       try do
-        runs
-        |> Enum.sort_by(fn {_, r} -> r.trial end)
-        |> Task.async_stream(&trial(&1, fun, state, mode, id),
-          max_concurrency: Keyword.get(opts, :max_concurrency, 1),
-          timeout: :infinity,
-          ordered: true
-        )
-        |> Enum.map(fn {:ok, trial} -> trial end)
+        results =
+          runs
+          |> Enum.sort_by(fn {_, r} -> r.trial end)
+          |> Task.async_stream(&trial(&1, fun, state, id),
+            max_concurrency: Keyword.get(opts, :max_concurrency, 1),
+            timeout: :infinity,
+            ordered: true
+          )
+          |> Enum.map(fn {:ok, trial} -> trial end)
+
+        {results, Agent.get(state, & &1.mode)}
       after
         Tycho.stop(listener)
         Agent.stop(state)
@@ -134,7 +139,8 @@ defmodule Tycho.Search do
       type: :search_done,
       search: id,
       best: best && best.run,
-      importance: importance
+      importance: importance,
+      mode: mode
     })
 
     %{
@@ -149,7 +155,7 @@ defmodule Tycho.Search do
   defp run_name(id, i) when is_reference(id), do: "trial #{i}"
   defp run_name(id, i), do: "#{id} #{i}"
 
-  defp trial({run, %{trial: i, config: config}}, fun, state, mode, id) do
+  defp trial({run, %{trial: i, config: config}}, fun, state, id) do
     Tycho.emit(%{}, %{type: :trial_start, search: id, run: run, trial: i, config: config})
 
     {returned, error} =
@@ -161,7 +167,9 @@ defmodule Tycho.Search do
         kind, reason -> {nil, Exception.format_banner(kind, reason)}
       end
 
-    seen = Agent.get(state, &Map.get(&1, run, %{history: [], pruned: false}))
+    {seen, mode} =
+      Agent.get(state, &{Map.get(&1, run, %{history: [], pruned: false}), &1.mode})
+
     history = Enum.reverse(seen.history)
 
     value =
@@ -191,7 +199,7 @@ defmodule Tycho.Search do
 
     Tycho.emit(
       if(is_number(value), do: %{"value" => value}, else: %{}),
-      Map.merge(Map.drop(result, [:history]), %{type: :trial_done, search: id})
+      Map.merge(Map.drop(result, [:history]), %{type: :trial_done, search: id, mode: mode})
     )
 
     result
@@ -216,7 +224,7 @@ defmodule Tycho.Search do
   defp metric_name(metric), do: to_string(metric)
 
   defp default_mode(:auto), do: :min
-  defp default_mode(metric), do: if(Tycho.lower_is_better?(metric), do: :min, else: :max)
+  defp default_mode(metric), do: Tycho.Metric.mode(metric)
 
   ## Listening and pruning
 
@@ -228,24 +236,29 @@ defmodule Tycho.Search do
     end
   end
 
-  defp observe(measurements, meta, state, runs, metric, mode, prune) do
+  defp observe(measurements, meta, state, runs, metric, given, prune) do
     run = Map.get(meta, :run)
 
     case {Map.has_key?(runs, run), Map.get(meta, :type)} do
       {true, :start} ->
-        Agent.update(
-          state,
-          &Map.put(&1, run, %{history: [], pruned: false, epochs: meta[:epochs]})
-        )
+        Agent.update(state, fn all ->
+          all
+          |> Map.update!(:mode, &Tycho.Metric.adopt(&1, given, metric, meta))
+          |> Map.put(run, %{history: [], pruned: false, epochs: meta[:epochs]})
+        end)
 
       {true, :epoch} ->
         value = metric_value(measurements, metric)
 
         stop? =
           Agent.get_and_update(state, fn all ->
+            all = Map.update!(all, :mode, &Tycho.Metric.adopt(&1, given, metric, meta))
             entry = Map.get(all, run, %{history: [], pruned: false, epochs: nil})
             entry = %{entry | history: [value | entry.history]}
-            stop? = prune != nil and not entry.pruned and prune?(entry, run, all, mode, prune)
+
+            stop? =
+              prune != nil and not entry.pruned and prune?(entry, run, all, all.mode, prune)
+
             entry = if stop?, do: %{entry | pruned: true}, else: entry
             {stop?, Map.put(all, run, entry)}
           end)

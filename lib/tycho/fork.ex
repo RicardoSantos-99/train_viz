@@ -95,6 +95,7 @@ if Code.ensure_loaded?(Axon.Loop) do
         do: raise(ArgumentError, "Tycho.Fork.start/1 needs data:")
 
       keep = prepare_keep(Keyword.get(opts, :keep))
+      modes = Tycho.Metric.modes!(opts[:attach][:modes], "Tycho.Fork.start/1 (attach:)")
 
       # One fork process per base run: starting another (a cell evaluated again)
       # replaces it, so that the base is not asked the same forks twice.
@@ -104,7 +105,7 @@ if Code.ensure_loaded?(Axon.Loop) do
            true <- Process.alive?(pid),
            do: close(pid)
 
-      {:ok, pid} = GenServer.start(__MODULE__, Keyword.put(opts, :keep, keep))
+      {:ok, pid} = GenServer.start(__MODULE__, Keyword.merge(opts, keep: keep, modes: modes))
       :persistent_term.put(key, pid)
       pid
     end
@@ -149,6 +150,10 @@ if Code.ensure_loaded?(Axon.Loop) do
     @doc false
     # The experiments of Tycho.WhatIf asked of this fork, in order.
     def experiments(fork), do: GenServer.call(fork, :experiments)
+
+    @doc false
+    # Which way the metrics are better, as the base run or attach: say.
+    def modes(fork), do: GenServer.call(fork, :modes)
 
     @doc false
     # The final model states of these branches (nil for one still training).
@@ -264,6 +269,7 @@ if Code.ensure_loaded?(Axon.Loop) do
         # Groups for the rule: [%{names, epoch, done}]
         groups: [],
         hyper: %{},
+        modes: Keyword.fetch!(opts, :modes),
         waiting: [],
         pids: %{},
         experiments: [],
@@ -351,6 +357,7 @@ if Code.ensure_loaded?(Axon.Loop) do
             seeds: seeds,
             epoch: nil,
             hyperparams: Map.merge(state.hyper, parent.variant),
+            modes: state.modes,
             treatment: for({n, %{role: :treatment}} <- Enum.zip(names, metas), do: n),
             placebo: for({n, %{role: :placebo}} <- Enum.zip(names, metas), do: n),
             reported: false
@@ -373,6 +380,7 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     def handle_call(:branches, _from, state), do: {:reply, list(state), state}
     def handle_call(:experiments, _from, state), do: {:reply, state.experiments, state}
+    def handle_call(:modes, _from, state), do: {:reply, state.modes, state}
 
     def handle_call({:model_states, names}, _from, state) do
       states = for n <- names, into: %{}, do: {n, get_in(state.branches, [n, :model_state])}
@@ -454,7 +462,11 @@ if Code.ensure_loaded?(Axon.Loop) do
 
       state =
         if b.name == state.base,
-          do: %{state | hyper: Map.new(Map.get(meta, :hyperparams) || %{})},
+          do: %{
+            state
+            | hyper: Map.new(Map.get(meta, :hyperparams) || %{}),
+              modes: Map.merge(Tycho.Metric.of_event(meta), state.modes)
+          },
           else: state
 
       for {ref, %{from: from} = ask} <- state.asked, from == b.name, do: send_ask(ref, ask)
@@ -586,7 +598,12 @@ if Code.ensure_loaded?(Axon.Loop) do
       forked_from = if what_if, do: Map.put(forked_from, :what_if, what_if), else: forked_from
 
       attach =
-        Keyword.merge(state.attach, run: name, hyperparams: hyper, forked_from: forked_from)
+        Keyword.merge(state.attach,
+          run: name,
+          hyperparams: hyper,
+          modes: state.modes,
+          forked_from: forked_from
+        )
 
       loop = state.build.(variant)
       parent = state.build.(parent_variant)
@@ -676,7 +693,7 @@ if Code.ensure_loaded?(Axon.Loop) do
             running = Enum.filter(members, &(&1.status in [:running, :starting]))
 
             if running != [] and Enum.all?(running, &reached?(&1, target)) do
-              prune(running, target, keep)
+              prune(running, target, keep, state.modes)
               %{g | done: true}
             else
               g
@@ -688,8 +705,9 @@ if Code.ensure_loaded?(Axon.Loop) do
 
     defp reached?(b, target), do: Enum.any?(b.history, fn {e, _} -> e >= target end)
 
-    defp prune(running, target, keep) do
+    defp prune(running, target, keep, modes) do
       metric = keep.by || auto_metric(running)
+      Tycho.Metric.warn_assumed(metric, modes, "Tycho.Fork: keep: keeps the branches with")
 
       ranked =
         running
@@ -701,7 +719,7 @@ if Code.ensure_loaded?(Axon.Loop) do
           cond do
             not is_number(a) -> false
             not is_number(b) -> true
-            true -> Tycho.better?(metric, a, b) or a == b
+            true -> Tycho.Metric.better?(metric, a, b, modes) or a == b
           end
         end)
 

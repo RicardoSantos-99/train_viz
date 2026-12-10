@@ -11,6 +11,8 @@ defmodule Tycho do
       measurements may include `"validation_<metric>"` for the held-out set;
       generation events (see `Tycho.Genetic`) carry `:fitness` and `:diversity`;
       findings events carry what an analysis found (see `Tycho.Diagnosis`).
+      Any event may say which way its metrics are better, when their names do not:
+      `modes: %{"regret" => :min}` (see `better?/4`).
 
   This way the same visualizer works for a hand-written perceptron, an `Axon.Loop`
   or a genetic algorithm: each of them just calls `emit/2`.
@@ -77,22 +79,24 @@ defmodule Tycho do
   defp same_run?(run, filter), do: to_string(run) == to_string(filter)
 
   @doc """
-  Whether `a` is better than `b` for the metric `name`: lower for losses and errors
-  (`loss`, `error`, `mse`, `mae`...), higher for everything else.
+  Whether `a` is better than `b` for the metric `name`.
 
       iex> Tycho.better?("validation_loss", 0.31, 0.35)
       true
       iex> Tycho.better?(:accuracy, 0.88, 0.91)
       false
-  """
-  def better?(name, a, b) do
-    if lower_is_better?(name), do: a < b, else: a > b
-  end
 
-  @doc false
-  def lower_is_better?(name) do
-    name = to_string(name)
-    Enum.any?(["loss", "error", "mse", "mae", "rmse", "perplexity"], &String.contains?(name, &1))
+  Lower is better for the names that say so (`loss`, `error`, `mse`, `mae`,
+  `perplexity`, `regret`, `cost`, `distance`, `divergence`, `cross_entropy`, `nll`,
+  `wer`, `brier`...), higher for everything else. For a metric of yours, say it in
+  `modes`, as in the `modes:` of `Tycho.Axon.attach/2`; it holds for its validation
+  value too:
+
+      iex> Tycho.better?("validation_moves", 12, 15, moves: :min)
+      true
+  """
+  def better?(name, a, b, modes \\ %{}) do
+    Tycho.Metric.better?(name, a, b, Tycho.Metric.modes!(modes, "Tycho.better?/4"))
   end
 
   @doc "Records events to a file. See `Tycho.Recorder.start/2`."
