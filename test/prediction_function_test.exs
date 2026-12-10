@@ -42,6 +42,11 @@ defmodule Tycho.PredictionFunctionTest do
       Axon.ModelState.empty(),
       epochs: 2
     )
+    |> case do
+      # Axon 0.8 returns the model state, 0.9 the loop state.
+      %Axon.Loop.State{step_state: %{model_state: state}} -> state
+      state -> state
+    end
   end
 
   test "probabilities: the moves not allowed get none, whatever the sample and the batches",
