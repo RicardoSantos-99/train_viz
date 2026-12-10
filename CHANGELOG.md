@@ -27,6 +27,11 @@
   and not about how they were trained, in its text, in its docs and in the widget. The same
   training repeated with another seed was "better" in up to 74% of the pairs, the more
   examples the more often, and only the end of a guide warned of it.
+* **A widget behind a fast training sees the way, and not only its two ends.** One that takes
+  longer with an epoch than the training does used to skip to the newest: of 200 epochs in one
+  second, `Tycho.Kino.Calibration` saw 3, and said that the confidence outgrew correctness
+  "from epoch 0". Now up to 24 epochs wait for it, evenly spaced, as long as it can handle them
+  in two seconds and they take no more than 64 MB.
 * `Tycho.Versus` is faster: 20 thousand examples took 1.5 s and take 0.2.
 * **The data check sees a feature that gives the class away** (`target_leak`, until now only
   for numeric targets): by its AUC, and by how many rows a rule on it alone gets right. The
@@ -110,7 +115,8 @@
 * A class did not "get worse" when, before, it was the answer to nearly everything, nor by the
   few examples it takes to go from 97% to 100% wrong.
 * "Temperature 1.1 would fix most of it" is said when the ECE would at least halve, "part of it"
-  from a fifth less, and nothing when it would change nothing.
+  from a fifth less, and nothing when it would change nothing. Of a model that is already well
+  calibrated, that it "would bring it closer still".
 * `Tycho.Kino.Attribution` starts from the mean of the rows for tables (`baseline: :mean`),
   and not from zeros, an example that cannot exist when the features are in their own units.
   Images still start from black.
@@ -123,7 +129,8 @@
 * The findings of the last epoch were missing from a recording, and so from its report: the
   calibration and slices widgets report a moment after the epoch, when the recording had
   closed. At the end of a run the training now waits for them (up to 10 seconds each).
-* The data check said nothing of a NaN in the test set or in a numeric target.
+* The data check said nothing of a NaN in the test set or in a numeric target. Without EXLA it
+  took 28 seconds on MNIST, nearly all of them looking for NaN in the training set: now 2.5.
 * `Tycho.Slices` said nothing when a prediction was NaN, or took it for class 0.
 * `Tycho.Calibration` took the logits of several classes for probabilities when they were given
   to `measure/3`, `observe/3` or `temperature/3`. They are told apart, as with one column.

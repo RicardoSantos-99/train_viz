@@ -168,11 +168,13 @@ defmodule Tycho.Near do
         Nx.max(best, t |> describe(rows, cols) |> Nx.dot(base))
       end)
 
+    # (Both results of top_k leave whole: with the second cut to a column in here, some
+    # versions of XLA sort every distance, and MNIST took 12 s and not 3.)
     nearest =
       Nx.Defn.jit(fn best, own ->
         itself = Nx.equal(Nx.iota(Nx.shape(best), axis: 1), Nx.new_axis(own, 1))
         {best, at} = best |> then(&Nx.select(itself, -1.0, &1)) |> Nx.top_k(k: k)
-        {Nx.sqrt(Nx.max(Nx.subtract(2.0, Nx.multiply(2.0, best)), 1.0e-8)), at[[.., 0]]}
+        {Nx.sqrt(Nx.max(Nx.subtract(2.0, Nx.multiply(2.0, best)), 1.0e-8)), at}
       end)
 
     {distances, first} =
@@ -184,7 +186,7 @@ defmodule Tycho.Near do
         best = Enum.reduce(windows, none, fn {r, c}, best -> closer.(best, part, r, c, base) end)
         own = if self?, do: rows, else: Enum.map(rows, fn _ -> -1 end)
         {distances, first} = nearest.(best, Nx.tensor(own))
-        {distances, Nx.to_flat_list(first)}
+        {distances, Nx.to_flat_list(first[[.., 0]])}
       end)
       |> Enum.unzip()
 

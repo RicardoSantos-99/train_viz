@@ -65,34 +65,55 @@ defmodule Tycho.Kino.RelayTest do
     end) || flunk("the widget never got there: #{inspect(Kino.JS.Live.call(widget, :seen))}")
   end
 
-  test "a widget slower than the epochs skips the ones waiting, holds no backlog, ends on the last" do
+  test "a widget slower than the epochs skips some, evenly, holds no backlog, ends on the last" do
     widget = Kino.JS.Live.new(Slow, 20)
     relay = Relay.start(widget)
 
     Relay.cast(relay, :start)
-    for e <- 0..99, do: Relay.cast(relay, {:epoch, e}, :epoch)
+    for e <- 0..199, do: Relay.cast(relay, {:epoch, e}, :epoch)
     Relay.cast(relay, :done)
 
-    # Sent all at once; the widget has at most a batch (one message per key, and those
-    # without one) and the request after it waiting.
+    # Sent all at once; the widget has at most one epoch, the messages without a key before
+    # it and the request after it waiting.
     {:message_queue_len, waiting} = Process.info(widget.pid, :message_queue_len)
     assert waiting <= 3
 
     seen = seen_until(widget, &(List.last(&1) == :done))
     epochs = for {:epoch, e} <- seen, do: e
 
-    # In order, the messages without a key all there, the last epoch too, most skipped.
-    assert hd(seen) == :start and List.last(epochs) == 99
-    assert epochs == Enum.sort(epochs) and length(epochs) < 10
+    # In order, the messages without a key all there, the first epochs and the last too.
+    assert [:start, {:epoch, 0} | _] = seen
+    assert List.last(epochs) == 199
+    assert epochs == Enum.sort(epochs) and length(epochs) in 20..30
+    gaps = Enum.zip_with(tl(epochs), epochs, &(&1 - &2))
+    assert Enum.max(gaps) <= 16 and Enum.at(epochs, 2) <= 32
+  end
+
+  test "as many wait as the widget has time for, and as memory allows" do
+    run = fn message, opts ->
+      widget = Kino.JS.Live.new(Slow, 20)
+      relay = Relay.start(widget, opts)
+      for e <- 0..99, do: Relay.cast(relay, message.(e), :epoch)
+      seen = seen_until(widget, &(&1 |> List.last({nil, nil}) |> elem(1) == 99))
+      length(seen)
+    end
+
+    # 100 ms are some 5 of 20 ms, known from the second one on; the first one is not counted.
+    assert run.(&{:epoch, &1}, behind: 100) in 3..8
+    weights = %{"dense" => %{"kernel" => Nx.broadcast(0.0, {1000})}}
+    assert run.(&{weights, &1}, bytes: 12_000) in 3..6
+    # Weights larger than that: only the last ones.
+    assert run.(&{weights, &1}, bytes: 100) in 2..4
   end
 
   test "each key keeps its own newest; a widget that keeps up gets everything" do
     widget = Kino.JS.Live.new(Slow, 30)
     relay = Relay.start(widget)
 
-    for e <- 0..20, run <- ["a", "b"], do: Relay.cast(relay, {run, e}, {:epoch, run})
-    seen = seen_until(widget, &({"a", 20} in &1 and {"b", 20} in &1))
-    assert length(seen) < 21
+    for e <- 0..40, run <- ["a", "b"], do: Relay.cast(relay, {run, e}, {:epoch, run})
+    seen = seen_until(widget, &({"a", 40} in &1 and {"b", 40} in &1))
+    assert length(seen) <= 28
+    for run <- ["a", "b"], do: assert(Enum.count(seen, &(elem(&1, 0) == run)) >= 8)
 
     fast = Kino.JS.Live.new(Slow, 0)
     relay = Relay.start(fast)

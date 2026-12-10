@@ -89,6 +89,19 @@ defmodule Tycho.DataTest do
     refute find(target, "nan") || find(target, "nan_test")
   end
 
+  test "they are found in every type of number" do
+    for type <- [:f64, :f32, :f16, :bf16] do
+      x =
+        Nx.tensor([[1.0, -2.5], [:nan, 1.0e4], [:infinity, 0.0], [:neg_infinity, 3.0]],
+          type: type
+        )
+
+      assert Data.check(x).features |> Enum.map(& &1.bad) == [3, 0]
+    end
+
+    assert Data.check(Nx.tensor([[1, 2], [3, 4]])).features |> Enum.map(& &1.bad) == [0, 0]
+  end
+
   test "one class only, or a target that never changes" do
     {x, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {60, 3})
     r = Data.check(x, Nx.broadcast(0, {60}), classes: ~w(no yes))

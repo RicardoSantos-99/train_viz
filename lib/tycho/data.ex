@@ -774,25 +774,53 @@ defmodule Tycho.Data do
   defp flatten(raw, nil), do: Nx.as_type(raw, :f32)
   defp flatten(raw, picked), do: raw |> Nx.take(Nx.tensor(picked)) |> Nx.as_type(:f32)
 
-  # NaN and infinities per feature, over all rows (x - x is NaN for both).
+  # NaN and infinities per feature, over all rows: those whose exponent has every bit on.
+  @exponents %{
+    {:f, 64} => 0x7FF0000000000000,
+    {:f, 32} => 0x7F800000,
+    {:f, 16} => 0x7C00,
+    {:bf, 16} => 0x7F80
+  }
+
   defp bad_counts(raw) do
     width = Nx.axis_size(raw, 1)
+    type = Nx.type(raw)
 
-    if Nx.Type.float?(Nx.type(raw)) do
-      counts =
-        raw
-        |> Nx.subtract(raw)
-        |> Nx.is_nan()
-        |> Nx.backend_copy(Nx.BinaryBackend)
-        |> Nx.to_binary()
-        |> :binary.matches(<<1>>)
-        |> Enum.frequencies_by(fn {pos, _} -> rem(pos, width) end)
+    at =
+      cond do
+        not Nx.Type.float?(type) ->
+          []
 
-      for i <- 0..(width - 1), do: Map.get(counts, i, 0)
-    else
-      List.duplicate(0, width)
-    end
+        is_map_key(@exponents, type) ->
+          raw |> Nx.to_binary() |> bad_at(elem(type, 1), @exponents[type], 0, [])
+
+        # (x - x is NaN for both.)
+        true ->
+          raw
+          |> Nx.subtract(raw)
+          |> Nx.is_nan()
+          |> Nx.to_binary()
+          |> :binary.matches(<<1>>)
+          |> Enum.map(&elem(&1, 0))
+      end
+
+    counts = Enum.frequencies_by(at, &rem(&1, width))
+    for i <- 0..(width - 1), do: Map.get(counts, i, 0)
   end
+
+  for bits <- [16, 32, 64] do
+    defp bad_at(<<v::unquote(bits)-native, rest::binary>>, unquote(bits), on, i, at),
+      do:
+        bad_at(
+          rest,
+          unquote(bits),
+          on,
+          i + 1,
+          if(Bitwise.band(v, on) == on, do: [i | at], else: at)
+        )
+  end
+
+  defp bad_at(<<>>, _bits, _on, _i, at), do: at
 
   defp feature_names(nil, width, _), do: Enum.map(0..(width - 1), &"feature #{&1}")
 

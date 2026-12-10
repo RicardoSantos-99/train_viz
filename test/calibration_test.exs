@@ -247,6 +247,13 @@ defmodule Tycho.CalibrationTest do
     assert cost.title =~ "would make its mistakes cost less"
     assert cost.detail =~ "It does not calibrate it"
     assert say.(%{t | ece_scaled: 0.101, nll_scaled: 0.499}) == nil
+
+    # What is well calibrated has nothing to fix.
+    last = %{ece: 0.029, gap: 0.02, confidence: 0.85, accuracy: 0.83, temperature: nil}
+    sound = %{last | temperature: %{t | ece: 0.029, ece_scaled: 0.01}}
+
+    assert ["Temperature 1.9 would bring it closer still", "Well calibrated"] =
+             Enum.map(Calibration.findings([], sound), & &1.title)
   end
 
   test "findings: stopping early is no advice when the accuracy kept rising" do

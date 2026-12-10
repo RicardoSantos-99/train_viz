@@ -56,7 +56,7 @@ script, or in a test that should fail when the data goes bad.
 Statistics, histograms, outliers and mean images come from a sample of the rows
 (`samples:`, a million values by default, about 1300 MNIST digits); NaN, duplicates,
 leakage and class counts always cover every row. On the binary backend all of MNIST,
-train and test, takes about two seconds. Duplicates are exact copies, byte for byte; images
+train and test, takes two or three seconds. Duplicates are exact copies, byte for byte; images
 also have [near copies](#almost-the-same-image).
 
 Whole numbers are read as classes up to 20 different ones, and as a numeric target beyond

@@ -408,7 +408,11 @@ defmodule Tycho.Calibration do
         [one]
 
       answers ->
-        [answers, gap_finding(last), rising_finding(metrics), temperature_finding(last)]
+        gap = gap_finding(last)
+        # What is well calibrated has nothing to fix.
+        sound? = match?(%{level: "good"}, gap)
+
+        [answers, gap, rising_finding(metrics), temperature_finding(last, sound?)]
         |> Enum.reject(&is_nil/1)
         |> Enum.sort_by(&@levels[&1.level])
     end
@@ -575,7 +579,7 @@ defmodule Tycho.Calibration do
 
   # It is fitted to lower the NLL, and the ECE does not always follow: a model can be
   # calibrated on average and still pay for a few mistakes it was sure of.
-  defp temperature_finding(%{temperature: %{t: t} = s}) when t > 1.2 or t < 0.83 do
+  defp temperature_finding(%{temperature: %{t: t} = s}, sound?) when t > 1.2 or t < 0.83 do
     by = "Dividing the logits by #{Float.round(t, 2)}"
     nll = "NLL from #{num(s.nll)} to #{num(s.nll_scaled)}"
     same = "without changing any prediction (fitted on these examples: check it on others)"
@@ -586,7 +590,11 @@ defmodule Tycho.Calibration do
         finding(
           "temperature",
           "info",
-          "#{name} would fix #{if(s.ece_scaled <= s.ece / 2, do: "most", else: "part")} of it",
+          cond do
+            sound? -> "#{name} would bring it closer still"
+            s.ece_scaled <= s.ece / 2 -> "#{name} would fix most of it"
+            true -> "#{name} would fix part of it"
+          end,
           "#{by} brings ECE from #{num(s.ece)} to #{num(s.ece_scaled)} and #{nll}, #{same}."
         )
 
@@ -604,7 +612,7 @@ defmodule Tycho.Calibration do
     end
   end
 
-  defp temperature_finding(_), do: nil
+  defp temperature_finding(_, _), do: nil
 
   defp finding(id, level, title, detail),
     do: %{id: id, level: level, title: title, detail: detail}
