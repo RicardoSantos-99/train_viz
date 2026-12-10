@@ -152,7 +152,8 @@ Most serious first:
   gets those right for free, so the test score overstates how it does on new
   applicants. Open *Duplicates & leakage* to see the pairs.
 * **NaN values in debt_ratio.** One NaN in a batch makes that batch's loss NaN, and from
-  there every weight. That is the NaN above.
+  there every weight. That is the NaN above. The test set has some too: there they make the
+  loss of the whole test NaN, even that of a sound model.
 * **Identical rows with different labels.** The re-labeled copies: no model can get
   both copies of a pair right. Open *Duplicates & leakage*.
 * **Extreme values in age and income.** Age goes up to some twenty standard deviations
