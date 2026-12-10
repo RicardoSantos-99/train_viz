@@ -37,6 +37,10 @@
 * `Tycho.Landscape` and `Tycho.Sharpness` take their `samples:` evenly spaced, as everything
   else does: they used the first rows.
 * Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
+* Fixed: the linear probe of `Tycho.Embeddings.linear/2` (the line under
+  `Tycho.Kino.Embeddings`) was judged on the rows it was fitted on, so a wide layer of noise
+  looked separable: 62% right with 10 classes drawn at random. Each row is now judged by the
+  fit without it. The numbers are lower than before, most of all in wide layers.
 * Fixed: a training stopped by `Tycho.Control` (a button, the pruning of `Tycho.Search`) and
   written by hand stopped again at its first check when run again, and the trials of a new
   search with it, as their names repeat. A `:start` event now clears what was asked before

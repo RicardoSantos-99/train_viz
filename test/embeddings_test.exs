@@ -145,6 +145,50 @@ defmodule Tycho.EmbeddingsTest do
     assert_in_delta Embeddings.linear(x, {:values, values}), 1.0, 1.0e-3
   end
 
+  test "linear: noise separates nothing, and each row is judged without it" do
+    for {k, units} <- [{2, 60}, {5, 60}, {5, 200}] do
+      {noise, key} = Nx.Random.normal(Nx.Random.key(4), shape: {300, units})
+      {classes, _} = Nx.Random.randint(key, 0, k, shape: {300})
+      accuracy = Embeddings.linear(noise, {:classes, Nx.to_flat_list(classes)})
+      # On the rows of the fit: 72%, 54% and 78%.
+      assert_in_delta accuracy, 1 / k, 0.08
+    end
+
+    {x, key} = Nx.Random.normal(Nx.Random.key(5), shape: {300, 60})
+    {y, _} = Nx.Random.normal(key, shape: {300})
+    assert Embeddings.linear(x, {:values, Nx.to_flat_list(y)}) == 0.0
+
+    # The same as fitting again without each row.
+    {a, key} = Nx.Random.normal(Nx.Random.key(6), shape: {30, 4}, type: :f64)
+    {classes, _} = Nx.Random.randint(key, 0, 3, shape: {30})
+    classes = Nx.to_flat_list(classes)
+    a = Nx.divide(Nx.subtract(a, Nx.mean(a, axes: [0])), Nx.standard_deviation(a, axes: [0]))
+    y = Nx.equal(Nx.new_axis(Nx.tensor(classes), 1), Nx.iota({1, 3})) |> Nx.as_type(:f64)
+    share = Nx.mean(y, axes: [0])
+
+    right =
+      for {class, i} <- Enum.with_index(classes) do
+        others = Nx.tensor(Enum.to_list(0..29) -- [i])
+        at = Nx.take(a, others)
+        gram = Nx.add(Nx.dot(Nx.transpose(at), at), Nx.multiply(1.0e-3 * 30, Nx.eye(4)))
+        rhs = Nx.dot(Nx.transpose(at), Nx.subtract(Nx.take(y, others), share))
+        said = a[i] |> Nx.dot(Nx.LinAlg.solve(gram, rhs)) |> Nx.add(share) |> Nx.argmax()
+        Nx.to_number(said) == class
+      end
+
+    expected = Enum.count(right, & &1) / 30
+    assert_in_delta Embeddings.linear(a, {:classes, classes}), expected, 1.0e-6
+  end
+
+  test "linear: a layer that says nothing gets the share of the most common class" do
+    dead = Nx.broadcast(0.0, {100, 8})
+    half = {:classes, Enum.map(0..99, &rem(&1, 2))}
+    fifth = {:classes, Enum.map(0..99, &if(rem(&1, 5) == 0, do: 1, else: 0))}
+    assert_in_delta Embeddings.linear(dead, half), 0.5, 1.0e-6
+    assert_in_delta Embeddings.linear(dead, fifth), 0.8, 1.0e-6
+    assert Embeddings.linear(dead, {:values, Enum.map(0..99, &(&1 * 1.0))}) == 0.0
+  end
+
   test "linear works on layers wider than the samples" do
     {x, _} = Nx.Random.normal(Nx.Random.key(1), shape: {20, 300})
     labels = {:classes, List.flatten(List.duplicate([0, 1], 10))}

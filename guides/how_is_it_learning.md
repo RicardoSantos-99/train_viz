@@ -58,7 +58,8 @@ colored by class, epoch by epoch. At the start the classes are mixed in every la
 the network learns, each layer pulls them further apart, the later ones more. Under the
 chart, the accuracy of a linear classifier on that layer, epoch by epoch: how close the
 layer is to separating the classes with a straight cut, which is all the layers after
-it need. Each frame is turned to match the previous one, so the points move instead of
+it need. Each point is judged by the classifier fitted without it, so a wide layer of
+noise shows chance, not the points it could memorize. Each frame is turned to match the previous one, so the points move instead of
 flipping.
 
 PCA keeps the large distances and can flatten clusters into each other. With

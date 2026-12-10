@@ -9,8 +9,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Pick a layer, then drag the slider or press ▶: at the start the classes are mixed;
     as the network learns, each layer pulls them further apart, the later ones more. The
-    line under the chart is the accuracy of a linear classifier on that layer, epoch by
-    epoch (`Tycho.Embeddings.linear/2`): the same story as a number.
+    line under the chart is the accuracy of a linear classifier on that layer, each point
+    judged by the classifier fitted without it, epoch by epoch
+    (`Tycho.Embeddings.linear/2`): the same story as a number.
 
     PCA keeps the large distances, so it shows whether the classes are far apart, but
     it can flatten clusters into each other. With `projections: [:tsne, :umap]` the

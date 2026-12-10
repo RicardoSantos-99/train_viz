@@ -172,13 +172,20 @@ defmodule Tycho.Embeddings do
 
   @doc """
   How well a straight cut separates the classes in this layer: the accuracy of a linear
-  classifier (ridge least squares on the standardized activations) trained on the same
-  samples. For continuous targets, the R² of a linear fit. This is what a layer is for:
-  the input of a spiral is not linearly separable, the last hidden layer must be, since
-  the output layer is linear on top of it.
+  classifier (ridge least squares on the standardized activations) on rows it has not
+  seen. For continuous targets, the R² of a linear fit. This is what a layer is for: the
+  input of a spiral is not linearly separable, the last hidden layer must be, since the
+  output layer is linear on top of it.
+
+  Each row is judged by the classifier fitted on all the others (leave one out, which least
+  squares gives from a single fit). Judged on the rows it was fitted on, it would find
+  classes in pure noise: with 500 rows of 128 units and 10 classes drawn at random, 62%
+  right, where chance, and this function, give 10%. A layer that says nothing gets the
+  share of the most common class. Rows that are nearly copies of each other (frames of a
+  video) still help one another.
 
   Layers wider than #{128} units are first reduced by a fixed random projection (a very
-  sparse one, Li et al., 2006), so the probe cannot simply memorize the samples.
+  sparse one, Li et al., 2006).
   """
   def linear(acts, {:classes, classes}) do
     ids = classes |> Enum.uniq() |> Enum.sort()
@@ -190,13 +197,13 @@ defmodule Tycho.Embeddings do
         Nx.iota({1, length(ids)})
       )
 
-    predicted = acts |> ridge(Nx.as_type(targets, :f32)) |> Nx.argmax(axis: 1)
+    predicted = acts |> left_out(Nx.as_type(targets, :f32)) |> Nx.argmax(axis: 1)
     predicted |> Nx.equal(Nx.tensor(Enum.map(classes, &index[&1]))) |> Nx.mean() |> Nx.to_number()
   end
 
   def linear(acts, {:values, values}) do
     y = values |> Nx.tensor(type: :f32) |> Nx.new_axis(1)
-    predicted = ridge(acts, y)
+    predicted = left_out(acts, y)
     total = y |> Nx.subtract(Nx.mean(y)) |> Nx.pow(2) |> Nx.sum() |> Nx.to_number()
     residual = y |> Nx.subtract(predicted) |> Nx.pow(2) |> Nx.sum() |> Nx.to_number()
     if total > 0, do: max(1 - residual / total, 0.0), else: 0.0
@@ -204,23 +211,31 @@ defmodule Tycho.Embeddings do
 
   @wide 128
 
-  defp ridge(acts, targets) do
+  # What a ridge fit says of each row when fitted without it. The fit to the centered
+  # targets is H·y, H = A·(AᵀA + λ)⁻¹·Aᵀ, and without row i it says (ŷᵢ - hᵢᵢ·yᵢ) / (1 - hᵢᵢ).
+  # The mean of the targets is kept from all the rows: left out too, each class would be a
+  # little rarer for its own rows, and a layer that says nothing would get all of them
+  # wrong instead of the share of a class.
+  defp left_out(acts, targets) do
     n = Nx.axis_size(acts, 0)
     a = acts |> Nx.as_type(:f32) |> standardize() |> narrow()
-    a = Nx.concatenate([a, Nx.broadcast(1.0, {n, 1})], axis: 1)
-    m = Nx.axis_size(a, 1)
-    # A little ridge, never on the bias (the last column).
-    penalty = Nx.multiply(1.0e-3 * n, Nx.select(Nx.equal(Nx.iota({m}), m - 1), 0.0, 1.0))
+    mean = Nx.mean(targets, axes: [0], keep_axes: true)
+    y = Nx.subtract(targets, mean)
 
-    gram =
-      a
-      |> Linalg.tdot(a)
-      |> Nx.add(Nx.make_diagonal(penalty))
-      |> Nx.add(Nx.multiply(1.0e-6, Nx.eye(m)))
+    penalty = Nx.multiply(1.0e-3 * n + 1.0e-6, Nx.eye(Nx.axis_size(a, 1)))
+    l = a |> Linalg.tdot(a) |> Nx.add(penalty) |> Nx.to_list() |> cholesky()
+    weights = a |> Linalg.tdot(y) |> Nx.transpose() |> Nx.to_list() |> Enum.map(&solve(l, &1))
+    fit = Linalg.dot(a, weights |> Nx.tensor(type: :f32) |> Nx.transpose())
 
-    rhs = Linalg.tdot(a, targets)
-    w = solve(Nx.to_list(gram), Nx.to_list(rhs))
-    Linalg.dot(a, Nx.tensor(w, type: :f32))
+    # hᵢᵢ = |L⁻¹·aᵢ|², below 1 with any penalty.
+    h =
+      for row <- Nx.to_list(a) do
+        z = forward(l, row)
+        [min(dot(z, z, 0.0), 1 - 1.0e-6)]
+      end
+
+    h = Nx.tensor(h, type: :f32)
+    fit |> Nx.subtract(Nx.multiply(h, y)) |> Nx.divide(Nx.subtract(1, h)) |> Nx.add(mean)
   end
 
   defp standardize(a) do
@@ -308,70 +323,38 @@ defmodule Tycho.Embeddings do
     end
   end
 
-  # Solves G·W = B for a symmetric positive definite G (Cholesky), as lists of rows.
-  defp solve(g, b) do
-    l = cholesky(g)
-    lt = l |> Enum.zip() |> Enum.map(&Tuple.to_list/1)
-    columns = b |> Enum.zip() |> Enum.map(&Tuple.to_list/1)
-
-    columns
-    |> Enum.map(fn col -> col |> forward(l) |> Enum.reverse() |> forward_upper(lt) end)
-    |> Enum.zip()
-    |> Enum.map(&Tuple.to_list/1)
-  end
-
+  # Small linear systems on plain lists: they are no wider than the probe. G = L·Lᵀ, each
+  # row of L as {its diagonal, the rest from the nearest column to the first}.
   defp cholesky(g) do
-    g
-    |> Enum.with_index()
-    |> Enum.reduce([], fn {row, i}, done ->
-      # done: the rows of L so far, in order; build row i.
-      li =
-        Enum.reduce(0..i, [], fn j, acc ->
-          prefix = Enum.reverse(acc)
-          gij = Enum.at(row, j)
+    Enum.reduce(g, [], fn row, done ->
+      {before, [diagonal | _]} = Enum.split(row, length(done))
 
-          if j == i do
-            sum = Enum.reduce(prefix, 0.0, &(&1 * &1 + &2))
-            [:math.sqrt(max(gij - sum, 1.0e-12)) | acc]
-          else
-            lj = Enum.at(done, j)
-            sum = prefix |> Enum.zip(lj) |> Enum.reduce(0.0, fn {x, y}, s -> s + x * y end)
-            [(gij - sum) / List.last(lj) | acc]
-          end
+      rest =
+        Enum.zip_reduce(before, done, [], fn g, {d, lj}, acc ->
+          [(g - dot(acc, lj, 0.0)) / d | acc]
         end)
-        |> Enum.reverse()
 
-      done ++ [li]
-    end)
-    |> Enum.map(fn row -> row ++ List.duplicate(0.0, length(g) - length(row)) end)
-  end
-
-  # L·z = b, L lower triangular.
-  defp forward(b, l) do
-    l
-    |> Enum.zip(b)
-    |> Enum.with_index()
-    |> Enum.reduce([], fn {{row, bi}, i}, z ->
-      zs = Enum.reverse(z)
-      sum = row |> Enum.take(i) |> Enum.zip(zs) |> Enum.reduce(0.0, fn {x, y}, s -> s + x * y end)
-      [(bi - sum) / Enum.at(row, i) | z]
-    end)
-    |> Enum.reverse()
-  end
-
-  # Lᵀ·w = z, solved from the last row up; `z` comes reversed.
-  defp forward_upper(z_reversed, lt) do
-    n = length(lt)
-
-    lt
-    |> Enum.reverse()
-    |> Enum.zip(z_reversed)
-    |> Enum.with_index()
-    |> Enum.reduce([], fn {{row, zi}, k}, w ->
-      i = n - 1 - k
-      tail = Enum.drop(row, i + 1)
-      sum = tail |> Enum.zip(w) |> Enum.reduce(0.0, fn {x, y}, s -> s + x * y end)
-      [(zi - sum) / Enum.at(row, i) | w]
+      done ++ [{:math.sqrt(max(diagonal - dot(rest, rest, 0.0), 1.0e-12)), rest}]
     end)
   end
+
+  # x in L·Lᵀ·x = b.
+  defp solve(l, b) do
+    {x, []} =
+      l
+      |> Enum.reverse()
+      |> Enum.reduce({[], forward(l, b)}, fn {d, row}, {x, [z | rest]} ->
+        xi = z / d
+        {[xi | x], Enum.zip_with(rest, row, fn z, l -> z - xi * l end)}
+      end)
+
+    x
+  end
+
+  # z in L·z = b, from its last element to the first.
+  defp forward(l, b),
+    do: Enum.zip_reduce(l, b, [], fn {d, row}, b, z -> [(b - dot(row, z, 0.0)) / d | z] end)
+
+  defp dot([x | xs], [y | ys], sum), do: dot(xs, ys, sum + x * y)
+  defp dot(_, _, sum), do: sum
 end
