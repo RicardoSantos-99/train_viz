@@ -38,7 +38,8 @@ do about it. The tabs below hold the details:
 | Images that come in groups | the frames of a video, or copies altered before the split: the test set has been seen | split by video, and augment after the split |
 | A feature that gives the class away | it may be measured after the fact, and not be there when predicting | ask when it is known; drop it, or take a rule on it as the score to beat |
 | Other shares of the classes in the test set | the probabilities and the threshold learned are off there, and the two accuracies cannot be compared | look at the recall of each class; check the split |
-| NaN or infinite values | one NaN in a batch makes the loss NaN | fill (mean, flag column) or drop |
+| NaN or infinite values, in the training set, the test set or the target | one NaN in a batch makes the loss NaN | fill (the training mean, a flag column) or drop |
+| One class only, or a target that never changes | there is nothing to learn | was the file sorted, and only its start read? |
 | Identical rows, different labels | no model can get them all right | find the wrong label, or drop them |
 | Train and test differ | the test set does not look like the training set | check how the split was made |
 | Extreme values | a typo, a unit error or a long tail | look at the rows; fix, clip or take a log |

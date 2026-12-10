@@ -824,14 +824,17 @@ defmodule Tycho.Slices do
   The error of each example: for a classification, `predictions` are the model's
   probabilities (`{n, classes}`, or one column with that of class 1) or the predicted
   classes (a list or integers), `truth` the class of each example, and the error is 0 or
-  1; for a regression, two lists of numbers, and the error is the absolute difference
-  (`nil` where the prediction is not a finite number).
+  1; for a regression, two lists of numbers, and the error is the absolute difference.
+  `nil` where the prediction is not a finite number (NaN, for a classification).
   """
   def errors(:classification, predictions, truth),
     do:
       predictions
       |> predicted(truth)
-      |> Enum.zip_with(truth, fn p, t -> if p == t, do: 0.0, else: 1.0 end)
+      |> Enum.zip_with(truth, fn
+        nil, _ -> nil
+        p, t -> if p == t, do: 0.0, else: 1.0
+      end)
 
   def errors(:regression, predictions, truth) do
     Enum.zip_with(predictions, truth, fn
@@ -842,9 +845,16 @@ defmodule Tycho.Slices do
 
   defp predicted(predictions, truth) do
     case classes_or_scores(predictions, truth) do
-      %Nx.Tensor{} = scores -> scores |> Nx.argmax(axis: 1) |> Nx.to_list()
+      %Nx.Tensor{} = scores -> answers(scores)
       classes -> classes
     end
+  end
+
+  # A row with a NaN has no answer.
+  defp answers(scores) do
+    answers = scores |> Nx.argmax(axis: 1) |> Nx.to_list()
+    bad = scores |> Nx.is_nan() |> Nx.any(axes: [1]) |> Nx.to_list()
+    Enum.zip_with(answers, bad, fn answer, bad -> if bad == 0, do: answer end)
   end
 
   # A row of numbers per example, one per class, or the list of the predicted classes. One
@@ -935,7 +945,16 @@ defmodule Tycho.Slices do
   def observe(errors, %{groupings: groupings} = setup) do
     if Enum.any?(errors, &is_nil/1) do
       none = Enum.map(groupings, fn _ -> nil end)
-      %{n: length(errors), error: nil, typical: nil, groups: none, uncertainty: none, alike: nil}
+
+      %{
+        n: length(errors),
+        missing: Enum.count(errors, &is_nil/1),
+        error: nil,
+        typical: nil,
+        groups: none,
+        uncertainty: none,
+        alike: nil
+      }
     else
       errs = List.to_tuple(errors)
       scale = scale(errs, setup, 0..(tuple_size(errs) - 1)//1)
@@ -1306,6 +1325,7 @@ defmodule Tycho.Slices do
   with the slices found at the last one: `%{epochs, last, found, findings}`.
   """
   def analyze(observations, setup, found \\ []) do
+    now = List.last(observations)
     observations = Enum.filter(observations, &is_number(&1.error))
     last = List.last(observations)
 
@@ -1313,7 +1333,11 @@ defmodule Tycho.Slices do
       epochs: Enum.map(observations, & &1.epoch),
       last: last,
       found: found,
-      findings: findings(observations, setup, found)
+      findings:
+        if(now != nil and now.error == nil and now.n > 0,
+          do: [not_finite(now)],
+          else: findings(observations, setup, found)
+        )
     }
   end
 
@@ -1331,6 +1355,16 @@ defmodule Tycho.Slices do
       [] -> [even_finding(last, setup)]
       list -> list
     end
+  end
+
+  defp not_finite(%{n: n, missing: k}) do
+    %{
+      id: "not_finite",
+      level: "critical",
+      title: "Predictions that are not numbers",
+      detail: "#{k} of #{n} are NaN or infinite, so there is no error to measure.",
+      hint: "NaN in the weights or in the rows of x?"
+    }
   end
 
   # A group that ends worse than it has been, while the average has not. From one epoch to the

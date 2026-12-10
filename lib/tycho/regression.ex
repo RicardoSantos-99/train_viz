@@ -47,7 +47,7 @@ defmodule Tycho.Regression do
     * `below_zero`: negative predictions for a target that never is;
     * `error_rose`: the RMSE was clearly lower at an earlier epoch;
     * `no_better`: an R² under 0.05: always saying the average would do as well;
-    * `sound`: none of these.
+    * `sound`: none of these, or (as `info`) too few examples, under 50, to look for patterns.
 
   `bias`, the patterns and `funnel` also have to be more than chance would do with this many
   examples. While it trains, they are reported to `Tycho.Diagnosis` from the third epoch on:

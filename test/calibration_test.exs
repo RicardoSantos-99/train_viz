@@ -324,4 +324,16 @@ defmodule Tycho.Kino.CalibrationTest do
 
     Tycho.stop(:calibration_widget)
   end
+
+  test "logits are told from probabilities, with two classes or more as with one column" do
+    {logits, _} = Nx.Random.normal(Nx.Random.key(1), 0.0, 2.0, shape: {50, 3})
+    labels = Nx.remainder(Nx.iota({50}), 3)
+    exp = Nx.exp(logits)
+    probs = Nx.divide(exp, Nx.sum(exp, axes: [1], keep_axes: true))
+
+    [a, b] = for p <- [logits, probs], do: Tycho.Calibration.observe(p, labels)
+    assert_in_delta a.ece, b.ece, 1.0e-4
+    assert_in_delta a.nll, b.nll, 1.0e-4
+    assert a.accuracy == b.accuracy
+  end
 end

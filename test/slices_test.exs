@@ -842,4 +842,14 @@ defmodule Tycho.Kino.SlicesTest do
     Tycho.stop(:slices_widget)
     Tycho.stop(:slices_signed)
   end
+
+  test "a prediction that is not a number has no error, and it is said" do
+    p = Nx.tensor([[0.9, 0.1], [:nan, 0.5], [0.2, 0.8]], type: :f32)
+    assert Tycho.Slices.errors(:classification, p, [0, 0, 0]) == [0.0, nil, 1.0]
+
+    p = Nx.concatenate([p, Nx.broadcast(0.5, {20, 2})])
+    {x, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {23, 2})
+    r = Tycho.Slices.find(p, Nx.remainder(Nx.iota({23}), 2), x)
+    assert [%{id: "not_finite", level: "critical", detail: "1 of 23 are" <> _}] = r.findings
+  end
 end

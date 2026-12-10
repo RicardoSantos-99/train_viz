@@ -29,7 +29,7 @@ defmodule Tycho.Data do
       images almost the same as another; and images that come in groups alike, such as the
       frames of a video;
     * **drift**: features whose mean moves by more than half a standard deviation
-      between train and test;
+      between train and test, and by more than chance does with so many rows;
     * **outliers**: the rows furthest from the others (for tables, the largest |z| of
       their values; for images, the distance to the mean image of their class);
     * **images**: the mean image per class, and pixels outside 0 to 1;
@@ -327,6 +327,7 @@ defmodule Tycho.Data do
           flatten(raw_test, sample(Nx.axis_size(raw_test, 0), width, opts[:samples])),
           false
         )
+        |> Map.put(:bad, bad_counts(raw_test))
 
     rows = rows(raw)
     test_rows = raw_test && rows(raw_test)
@@ -343,7 +344,7 @@ defmodule Tycho.Data do
       names: names,
       classes: classes(labels, test_labels, opts[:classes]),
       features: features(stats, test_stats, names, image),
-      pixels: image && pixels(flat, stats),
+      pixels: image && pixels(flat, stats, test_stats),
       duplicates: duplicates(rows, labels, opts[:text]),
       leakage: raw_test && leakage(rows, test_rows, opts[:text], opts[:test_text]),
       near:
@@ -452,6 +453,7 @@ defmodule Tycho.Data do
       train: target_stats(finite),
       test: test_finite && target_stats(test_finite),
       missing: length(values) - length(finite),
+      test_missing: if(test_values, do: length(test_values) - length(test_finite), else: 0),
       histogram: %{
         lo: lo,
         hi: hi,
@@ -920,6 +922,7 @@ defmodule Tycho.Data do
         mean: Enum.at(stats.mean, i),
         std: Enum.at(stats.std, i),
         bad: Enum.at(stats.bad, i),
+        test_bad: if(test, do: Enum.at(test.bad, i), else: 0),
         far: Enum.at(stats.far, i),
         zmax: Enum.at(stats.zmax, i),
         constant: Enum.at(stats.std, i) == 0.0 and Enum.at(stats.min, i) != nil,
@@ -929,7 +932,7 @@ defmodule Tycho.Data do
     end
   end
 
-  defp pixels(flat, stats) do
+  defp pixels(flat, stats, test) do
     lo = stats.min |> Enum.reject(&is_nil/1) |> Enum.min(fn -> 0.0 end)
     hi = stats.max |> Enum.reject(&is_nil/1) |> Enum.max(fn -> 0.0 end)
     scale = if hi > lo, do: @bins / (hi - lo), else: 0.0
@@ -949,6 +952,7 @@ defmodule Tycho.Data do
       max: hi,
       mean: mean,
       bad: Enum.sum(stats.bad),
+      test_bad: if(test, do: Enum.sum(test.bad), else: 0),
       constant: Enum.count(stats.std, &(&1 == 0.0)),
       histogram: Tuple.to_list(hist)
     }
@@ -1097,12 +1101,22 @@ defmodule Tycho.Data do
           s = Enum.at(stats.std, i),
           is_number(m) and is_number(t) and is_number(s) and s > 0,
           shift = (t - m) / s,
-          abs(shift) > 0.5 do
+          abs(shift) > 0.5,
+          beyond_chance?(shift, Enum.at(stats.count, i), Enum.at(test.count, i), length(names)) do
         %{index: i, name: name, train: m, test: t, shift: Float.round(shift, 2)}
       end
       |> Enum.sort_by(&(-abs(&1.shift)))
     end
   end
+
+  # The mean of 20 rows is often half a standard deviation from that of the others, and of
+  # 1000 features some always is. Once in a hundred sets, with all of them counted.
+  defp beyond_chance?(shift, a, b, features) when a + b > 2 do
+    t = abs(shift) / :math.sqrt(1 / a + 1 / b)
+    t > 6 or 2 * features * (1 - Tycho.Seeds.t_cdf(t, a + b - 2)) < 0.01
+  end
+
+  defp beyond_chance?(_, _, _, _), do: false
 
   ## Outliers
 
@@ -1206,6 +1220,8 @@ defmodule Tycho.Data do
       &constant_findings/1,
       &wide_findings/1,
       &pixel_findings/1,
+      &target_bad_findings/1,
+      &target_constant_findings/1,
       &target_capped_findings/1,
       &target_outlier_findings/1,
       &target_shift_findings/1,
@@ -1278,6 +1294,7 @@ defmodule Tycho.Data do
 
   # As many columns as rows: a plane through all the points, whatever their labels.
   @test_is_seen "The test score counts them as new. "
+  @test_is_nan "The prediction of such a row is NaN, and so is the loss of the whole test. "
 
   defp near_findings(%{near: %{group: k}, test_rows: t}) when k != nil and t != nil do
     [
@@ -1376,32 +1393,63 @@ defmodule Tycho.Data do
 
   defp bad_findings(%{image: nil, features: features}) do
     bad = Enum.filter(features, &(&1.bad > 0))
+    test = Enum.filter(features, &(&1.test_bad > 0))
 
-    if bad == [] do
-      []
-    else
-      [
+    values = fn features, key ->
+      k = features |> Enum.map(& &1[key]) |> Enum.sum()
+      "In #{names_text(features)}: #{count(k, "value")} in all."
+    end
+
+    if(bad == [],
+      do: [],
+      else: [
         finding(
           "nan",
           "critical",
           "NaN or infinite values",
-          "In #{names_text(bad)}: #{bad |> Enum.map(& &1.bad) |> Enum.sum()} values in all.",
+          values.(bad, :bad),
           "One NaN in a batch makes the loss NaN. Fill them (the mean, a flag column) or drop those rows."
         )
       ]
-    end
+    ) ++
+      if test == [],
+        do: [],
+        else: [
+          finding(
+            "nan_test",
+            "critical",
+            "NaN or infinite values in the test set",
+            values.(test, :test_bad),
+            @test_is_nan <>
+              "Fill them as in the training set, with the training set's own mean, and not the test's."
+          )
+        ]
   end
 
-  defp bad_findings(%{pixels: %{bad: k}}) when k > 0 do
-    [
-      finding(
-        "nan",
-        "critical",
-        "NaN or infinite pixels",
-        "#{k} pixel values are NaN or infinite.",
-        "One NaN in a batch makes the loss NaN."
-      )
-    ]
+  defp bad_findings(%{pixels: %{bad: k, test_bad: t}}) do
+    if(k == 0,
+      do: [],
+      else: [
+        finding(
+          "nan",
+          "critical",
+          "NaN or infinite pixels",
+          "#{count(k, "pixel value")} #{if k == 1, do: "is", else: "are"} NaN or infinite.",
+          "One NaN in a batch makes the loss NaN."
+        )
+      ]
+    ) ++
+      if t == 0,
+        do: [],
+        else: [
+          finding(
+            "nan_test",
+            "critical",
+            "NaN or infinite pixels in the test set",
+            "#{count(t, "pixel value")} #{if t == 1, do: "is", else: "are"} NaN or infinite.",
+            @test_is_nan <> "Look at those images: are they read as the training ones are?"
+          )
+        ]
   end
 
   defp bad_findings(_), do: []
@@ -1476,6 +1524,17 @@ defmodule Tycho.Data do
             true ->
               []
           end
+
+        [one] when one.train > 1 ->
+          [
+            finding(
+              "one_class",
+              "critical",
+              "Only one class in training",
+              "All #{one.train} training rows are of class #{one.name}.",
+              "There is nothing to tell apart, and always saying it is never wrong. Were the labels read right, or only the first rows of a sorted file taken?"
+            )
+          ]
 
         _ ->
           []
@@ -1579,7 +1638,7 @@ defmodule Tycho.Data do
         "drift",
         "warning",
         "Train and test differ",
-        "#{length(drift)} features have a mean that moves by more than half a standard deviation from train to test: " <>
+        "#{count(length(drift), "feature")} #{if length(drift) == 1, do: "has", else: "have"} a mean that moves by more than half a standard deviation from train to test: " <>
           Enum.map_join(top, ", ", &"#{&1.name} (#{signed(&1.shift)} sd)") <>
           if(length(drift) > 3, do: "…", else: "."),
         "The test set does not look like the training set: check how it was split (by time? by source?)."
@@ -1736,6 +1795,41 @@ defmodule Tycho.Data do
   defp target_leak_findings(_), do: []
 
   # Many zeros at the bottom are rarely a cut: no sale, no rain, nothing bought.
+  defp target_bad_findings(%{target: %{missing: k, test_missing: t}, rows: n, test_rows: m})
+       when k > 0 or t > 0 do
+    sides =
+      [k > 0 && "#{k} of the #{n} training rows", t > 0 && "#{t} of the #{m} test rows"]
+      |> Enum.filter(& &1)
+      |> Enum.join(" and ")
+
+    [
+      finding(
+        "target_nan",
+        "critical",
+        "Targets that are NaN or infinite",
+        "Those of #{sides}.",
+        "One of them in a batch makes the loss NaN. A row without its target teaches nothing: drop it."
+      )
+    ]
+  end
+
+  defp target_bad_findings(_), do: []
+
+  defp target_constant_findings(%{target: %{train: %{std: std, n: n, min: value}}})
+       when std == 0 and n > 1 do
+    [
+      finding(
+        "target_constant",
+        "critical",
+        "The target never changes",
+        "All #{n} training rows have #{fmt(value)}.",
+        "There is nothing to learn from them. Was the right column read, or only the first rows of a sorted file?"
+      )
+    ]
+  end
+
+  defp target_constant_findings(_), do: []
+
   defp target_capped_findings(%{target: %{capped: %{side: :min, value: zero} = c}})
        when zero == 0 do
     [
@@ -1780,15 +1874,20 @@ defmodule Tycho.Data do
 
   defp target_shift_findings(%{target: %{ks: ks, train: t, test: u}})
        when is_float(ks) and ks > 0.1 do
-    [
-      finding(
-        "target_shift",
-        "warning",
-        "The target differs between train and test",
-        "Mean #{fmt(t.mean)} in train, #{fmt(u.mean)} in test; the largest gap between their distributions is #{round(ks * 100)}% of the rows (Kolmogorov-Smirnov).",
-        "The test set does not measure what the model was trained on: check how it was split (by time, by place?)."
-      )
-    ]
+    # Two samples of the same values are this far apart once in a thousand times.
+    chance = 1.95 * :math.sqrt(1 / t.n + 1 / u.n)
+
+    if ks <= chance,
+      do: [],
+      else: [
+        finding(
+          "target_shift",
+          "warning",
+          "The target differs between train and test",
+          "Mean #{fmt(t.mean)} in train, #{fmt(u.mean)} in test; the largest gap between their distributions is #{round(ks * 100)}% of the rows (Kolmogorov-Smirnov).",
+          "The test set does not measure what the model was trained on: check how it was split (by time, by place?)."
+        )
+      ]
   end
 
   defp target_shift_findings(_), do: []

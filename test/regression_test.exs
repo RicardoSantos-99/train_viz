@@ -83,10 +83,11 @@ defmodule Tycho.RegressionTest do
 
       assert detail =~ "or by feature"
 
-      assert [%{id: "sound", detail: detail}] =
+      # What was not looked for is not called fine.
+      assert [%{id: "sound", level: "info", title: "Too few examples" <> _, detail: detail}] =
                Regression.find([1.0, 2.1, 2.9, 4.0], [1.1, 2.0, 3.0, 3.9]).findings
 
-      refute detail =~ "feature"
+      assert detail =~ "on 4 examples"
     end
 
     test "too much or too little on average" do

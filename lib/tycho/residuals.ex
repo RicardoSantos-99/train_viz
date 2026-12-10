@@ -8,6 +8,8 @@ defmodule Tycho.Residuals do
 
   @max_columns 200
   @parts 10
+  # Examples for a pattern to be more than a few of them.
+  @enough 50
 
   # Shares of the squared error (or of the variance of the errors).
   @bias 0.3
@@ -45,7 +47,7 @@ defmodule Tycho.Residuals do
   defp columns(x, names, n) do
     width = if Nx.rank(x) == 2, do: Nx.axis_size(x, 1), else: 0
 
-    if width in 1..@max_columns//1 and n >= 50 and not Tycho.Data.tokens?(x, features: names) do
+    if width in 1..@max_columns//1 and n >= @enough and not Tycho.Data.tokens?(x, features: names) do
       # As the widget calls them.
       names = names || for(i <- 1..width, do: "x#{i}")
 
@@ -273,7 +275,7 @@ defmodule Tycho.Residuals do
   # The one that explains most is told, and the other only if it is still there without it: a
   # line drawn through a curve errs by the feature, and so also by the prediction. What is
   # told of either is always of the errors as they are.
-  defp patterns(%{n: n}, _setup, _lost?) when n < 50, do: []
+  defp patterns(%{n: n}, _setup, _lost?) when n < @enough, do: []
 
   defp patterns(s, setup, lost?) do
     trend = if lost?, do: nil, else: trend(s, s.residuals)
@@ -722,19 +724,32 @@ defmodule Tycho.Residuals do
   defp epoch(nil), do: "the start"
   defp epoch(e), do: "epoch #{e}"
 
-  defp sound(s, setup) do
-    r2 = s.metrics.r2
+  # What was not looked for is not told to be fine.
+  defp sound(%{n: n} = s, _setup) when n < @enough do
+    finding(
+      "sound",
+      "info",
+      "Too few examples to look for patterns in the errors",
+      "It is off by #{num(s.metrics.mae)} on average#{r2(s)}, on #{n} example#{if n > 1, do: "s"}. Errors that " <>
+        "follow the prediction or a feature are looked for from #{@enough} examples on.",
+      nil
+    )
+  end
 
+  defp sound(s, setup) do
     finding(
       "sound",
       "good",
       "Nothing stands out in the errors",
-      "It is off by #{num(s.metrics.mae)} on average#{if r2, do: " (R² #{num(Float.round(r2 * 1.0, 3))})", else: ""}, " <>
+      "It is off by #{num(s.metrics.mae)} on average#{r2(s)}, " <>
         "neither too high nor too low, and no pattern by what it says" <>
         "#{if setup.columns != [], do: " or by feature"} was found.",
       nil
     )
   end
+
+  defp r2(%{metrics: %{r2: nil}}), do: ""
+  defp r2(%{metrics: %{r2: r2}}), do: " (R² #{num(Float.round(r2 * 1.0, 3))})"
 
   ## Helpers
 

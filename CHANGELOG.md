@@ -78,7 +78,8 @@
 * **Many classes**: past 12, the confusion matrix has small cells, names on the side and the
   list of the pairs most often confused. `Tycho.Kino.Embeddings` tells the ninth class from the
   first by the shape of its points, and a click on a class in the legend shows it alone.
-* The data check warns of a table with more columns than rows.
+* The data check warns of a table with more columns than rows, of a training set with one class
+  only and of a target that never changes.
 
 **Changed: fewer false alarms**
 
@@ -92,6 +93,11 @@
 * A noisy loss and a plateau are not told once less than 3% of the first loss is left, nor
   very large updates in an epoch whose loss fell.
 * Copied test rows are critical from 5% of the test set, a warning from 1%, and a note below.
+* "Train and test differ" and "The target differs between train and test" also have to be more
+  than chance does with that many rows. With 160 rows to train on and 40 to test, all drawn
+  alike, the second was said in 85% of the sets.
+* `Tycho.Regression` says "Nothing stands out in the errors" from 50 examples on: with fewer it
+  does not look for patterns, and says so.
 * A target is capped when its last value holds 3 times the rows of the ones next to it: a
   count has many rows at 1 and nothing was cut. A flag that is rarely on is no longer an
   extreme value.
@@ -117,6 +123,10 @@
 * The findings of the last epoch were missing from a recording, and so from its report: the
   calibration and slices widgets report a moment after the epoch, when the recording had
   closed. At the end of a run the training now waits for them (up to 10 seconds each).
+* The data check said nothing of a NaN in the test set or in a numeric target.
+* `Tycho.Slices` said nothing when a prediction was NaN, or took it for class 0.
+* `Tycho.Calibration` took the logits of several classes for probabilities when they were given
+  to `measure/3`, `observe/3` or `temperature/3`. They are told apart, as with one column.
 * `Tycho.Versus` could tell the group of a class twice, with two answers.
 * `Tycho.Calibration.scale/2` returned ones for a single column.
 * `Tycho.Attribution` failed to compile for ids looked up in an embedding, which have no

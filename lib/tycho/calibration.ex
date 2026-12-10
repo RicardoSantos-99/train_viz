@@ -88,7 +88,8 @@ defmodule Tycho.Calibration do
   @doc """
   The calibration of probabilities (`{n, classes}`, rows summing to 1, or one column with
   the probability of class 1, as a sigmoid gives) against labels (class indices, a list or
-  a tensor, or one-hot rows):
+  a tensor, or one-hot rows). Logits are told apart, by not adding up to 1, and turned into
+  probabilities:
 
       %{n, accuracy, confidence, gap, ece, mce, nll, brier, bins, classes, answers}
 
@@ -204,7 +205,7 @@ defmodule Tycho.Calibration do
         else:
           labels |> Tycho.Args.tensor!("labels") |> Tycho.Examples.labels!("Tycho.Calibration")
 
-    {Tycho.Predict.columns(probs), labels}
+    {Tycho.Predict.probabilities(probs), labels}
   end
 
   defp bins!(opts) do

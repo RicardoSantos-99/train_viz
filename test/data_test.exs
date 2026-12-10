@@ -68,6 +68,56 @@ defmodule Tycho.DataTest do
     refute r.image
   end
 
+  test "values that are not numbers, in the test set and in the target too" do
+    u = fn shape, seed -> Nx.Random.uniform(Nx.Random.key(seed), shape: shape) |> elem(0) end
+    nan = fn t, at -> Nx.indexed_put(t, Nx.tensor([at]), Nx.tensor([:nan], type: :f32)) end
+    y = Nx.remainder(Nx.iota({60}), 2)
+
+    r = Data.check(u.({60, 3}, 1), y, test: nan.(u.({20, 3}, 2), [4, 1]))
+    refute find(r, "nan")
+    assert %{level: "critical", detail: "In feature 1: 1 value in all."} = find(r, "nan_test")
+    assert Enum.map(r.features, & &1.test_bad) == [0, 1, 0]
+
+    images = Data.check(u.({60, 5, 5, 1}, 1), y, test: nan.(u.({20, 5, 5, 1}, 2), [4, 1, 1, 0]))
+    assert find(images, "nan_test").detail == "1 pixel value is NaN or infinite."
+    assert images.pixels.bad == 0 and images.pixels.test_bad == 1
+
+    target =
+      Data.check(u.({60, 3}, 1), nan.(u.({60}, 3), [4]), test: {u.({20, 3}, 2), u.({20}, 4)})
+
+    assert find(target, "target_nan").detail == "Those of 1 of the 60 training rows."
+    refute find(target, "nan") || find(target, "nan_test")
+  end
+
+  test "one class only, or a target that never changes" do
+    {x, _} = Nx.Random.uniform(Nx.Random.key(1), shape: {60, 3})
+    r = Data.check(x, Nx.broadcast(0, {60}), classes: ~w(no yes))
+    assert find(r, "one_class").detail == "All 60 training rows are of class no."
+    r = Data.check(x, Nx.broadcast(2.5, {60}))
+    assert find(r, "target_constant").detail == "All 60 training rows have 2.5."
+  end
+
+  test "a small test set differs from the training one by chance, and that is not told" do
+    ids =
+      for seed <- 1..40 do
+        {x, key} = Nx.Random.normal(Nx.Random.key(seed), shape: {80, 12})
+        {xt, _} = Nx.Random.normal(key, shape: {10, 12})
+        r = Data.check(x, x[[.., 0]], test: {xt, xt[[.., 0]]})
+        Enum.count(["drift", "target_shift"], &find(r, &1))
+      end
+
+    assert Enum.sum(ids) <= 1
+
+    # Half a deviation over many rows, and three over a few, are told.
+    {x, key} = Nx.Random.normal(Nx.Random.key(1), shape: {400, 2})
+    {xt, _} = Nx.Random.normal(key, 0.7, 1.0, shape: {200, 2})
+    far = Data.check(x, x[[.., 0]], test: {xt, xt[[.., 0]]})
+    assert find(far, "drift").detail =~ "2 features have a mean"
+    assert find(far, "target_shift")
+    few = Data.check(x, nil, test: Nx.add(x[0..5], Nx.tensor([3.0, 0.0])))
+    assert find(few, "drift").detail =~ "1 feature has a mean"
+  end
+
   test "statistics come from a sample, counts from every row" do
     {x, y, _, _} = planted()
     r = Data.check(x, y, samples: 100)
