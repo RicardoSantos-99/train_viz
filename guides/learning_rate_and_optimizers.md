@@ -16,10 +16,15 @@ result.suggestion
 The range test of Leslie Smith (the "LR finder" of fastai): a short training, a hundred
 steps by default, with the learning rate growing exponentially from `1.0e-6` to `10`,
 drawn live on a log axis. Too small and nothing happens, too large and the loss
-explodes; the good rates are where it falls fastest. The suggestion is the smaller of
-the steepest descent and a tenth of the rate of the lowest loss. The model starts from
-fresh weights and nothing is kept: it only measures. `optimizer:` takes a Polaris name
-or `&Polaris.Optimizers.sgd(learning_rate: &1, momentum: 0.9)`.
+explodes; the good rates are where it falls fast. The suggestion is a tenth of the rate
+of the lowest loss. The model starts from fresh weights and nothing is kept: it only
+measures. `optimizer:` takes a Polaris name or
+`&Polaris.Optimizers.sgd(learning_rate: &1, momentum: 0.9)`.
+
+On a problem that takes many steps to be learned, a hundred may not be enough for the loss
+to fall by more than the noise from batch to batch. The chart then says "no clear fall", and
+`result.clear` is `false`: the suggestion is chance, and the same test with `steps: 300`
+tells more.
 
 ## The optimizer race
 

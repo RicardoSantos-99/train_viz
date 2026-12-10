@@ -180,8 +180,8 @@ Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_opti
 
 * `Tycho.LRFinder.run/3` and `Tycho.Kino.LRFinder`: the learning-rate range
   test. A short run with the rate growing from tiny to huge, drawn live on a log axis,
-  with a suggested rate (the steepest descent or a tenth of the lowest point, whichever
-  is smaller). Works with any Polaris optimizer.
+  with a suggested rate (a tenth of that of the lowest loss), or a note that the loss did
+  not clearly fall. Works with any Polaris optimizer.
 * `Tycho.Race.run/3` and `Tycho.Kino.Race`: an optimizer race on a 2D function
   (Rosenbrock, Himmelblau, Rastrigin, Beale, a saddle, or your own), with Polaris's
   optimizers and `Nx.Defn` gradients. Each run is judged: reached a minimum (and when),

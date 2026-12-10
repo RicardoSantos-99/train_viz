@@ -123,6 +123,14 @@
 
 **Fixed**
 
+* `Tycho.LRFinder` often suggested a rate far too small: the steepest descent was the slope
+  between two neighbors, mostly noise. In 102 of 480 tests, over six trainings, its rate learned
+  less than half of what the best one does. The suggestion is now a tenth of the rate of the
+  lowest loss, and `steepest` the slope of a line through a fifth of the test.
+* The same test now says when the loss did not clearly fall (`clear: false`, and "no clear fall"
+  in the chart) instead of suggesting a rate by chance. Every rate that was bad with the new
+  rule came from such a test; with more `:steps`, they fall.
+* In a narrow `Tycho.Kino.Graph`, the names and the activations of the layers overlapped.
 * `Tycho.Slices.find/4` took every prediction given as one column for class 0, without a
   word: the errors it found were of a model that always says no. `find/4` with a function in
   `error:` now gets two probabilities there, as `track/4` did.

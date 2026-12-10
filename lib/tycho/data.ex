@@ -1788,7 +1788,7 @@ defmodule Tycho.Data do
     end
   end
 
-  defp target_leak_findings(%{separations: [%{base: base} | _] = all, classes: classes}) do
+  defp target_leak_findings(%{separations: [_ | _] = all, classes: classes}) do
     two? = Enum.count(classes, &(&1.train > 0)) == 2
 
     # The share of the errors of always saying the most common class that it removes.
@@ -1813,7 +1813,7 @@ defmodule Tycho.Data do
             Enum.map_join(Enum.take(leaks, 5), ", ", fn s ->
               "#{pct(s.alone, 1)} of the rows (#{s.name}#{if two?, do: ", AUC #{s.auc}"})"
             end) <>
-            ". Always saying the most common class gets #{pct(base, 1)}.",
+            ". Always saying the most common class gets #{pct(hd(leaks).base, 1)}.",
           "Is it known when the model has to predict? What is measured after the fact, or made from the answer, will not be there, and the test score will lie: drop it. If it is known in time, the problem is easy: a rule on it is the score to beat."
         )
       ]

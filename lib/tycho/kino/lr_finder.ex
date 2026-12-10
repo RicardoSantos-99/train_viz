@@ -3,7 +3,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
     @moduledoc """
     The chart of the learning-rate range test (`Tycho.LRFinder.run/3`), drawn while it
     runs: loss by learning rate on a log scale, raw (faint) and smoothed, with the
-    suggestions marked at the end. Create it before running the finder.
+    suggestion marked at the end, or that the loss did not clearly fall. Create it before
+    running the finder.
 
         Tycho.Kino.LRFinder.new()
 
@@ -48,7 +49,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
           |> Vl.encode_field(:color, "kind",
             type: :nominal,
             title: nil,
-            scale: [domain: ["suggestion", "min loss ÷ 10"], range: ["#16a34a", "#9ca3af"]]
+            scale: [domain: ["suggestion", "unclear"], range: ["#16a34a", "#9ca3af"]]
           ),
           Vl.new()
           |> Vl.data(name: "marks")
@@ -58,7 +59,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
           |> Vl.encode_field(:color, "kind",
             type: :nominal,
             legend: nil,
-            scale: [domain: ["suggestion", "min loss ÷ 10"], range: ["#16a34a", "#9ca3af"]]
+            scale: [domain: ["suggestion", "unclear"], range: ["#16a34a", "#9ca3af"]]
           )
         ])
         |> Kino.VegaLite.new()
@@ -76,20 +77,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
             )
 
           _, %{type: :lr_range_done, result: r} ->
-            marks =
-              [
-                r.suggestion &&
-                  %{
-                    lr: r.suggestion,
-                    kind: "suggestion",
-                    label: "suggested #{fmt_lr(r.suggestion)}"
-                  },
-                r.min_loss && r.min_loss != r.suggestion &&
-                  %{lr: r.min_loss, kind: "min loss ÷ 10", label: ""}
-              ]
-              |> Enum.filter(& &1)
-
-            Kino.VegaLite.push_many(chart, marks, dataset: "marks")
+            Kino.VegaLite.push_many(chart, marks(r), dataset: "marks")
 
           _, _ ->
             :ok
@@ -99,6 +87,15 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
       chart
     end
+
+    @doc false
+    def marks(%{suggestion: nil}), do: []
+
+    def marks(%{clear: false, suggestion: lr}),
+      do: [%{lr: lr, kind: "unclear", label: "no clear fall: try more steps"}]
+
+    def marks(%{suggestion: lr}),
+      do: [%{lr: lr, kind: "suggestion", label: "suggested #{fmt_lr(lr)}"}]
 
     defp fmt_lr(lr), do: :erlang.float_to_binary(lr / 1, [{:scientific, 1}])
   end

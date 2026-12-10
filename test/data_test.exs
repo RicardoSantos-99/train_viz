@@ -210,6 +210,28 @@ defmodule Tycho.DataTest do
       refute "target_leak" in ids(report.(Nx.add(y, noise[[.., 0]])))
     end
 
+    test "each feature against the most common class of the rows where it has a value" do
+      y = for i <- 0..599, do: rem(i, 3)
+      # The first tells class 0 alone. The second all of them, without an order, and is
+      # missing in half of the rows of class 0.
+      first = for c <- y, do: if(c == 0, do: 1.0, else: 0.0)
+
+      second =
+        for {c, i} <- Enum.with_index(y) do
+          k = rem(div(i, 3), 4)
+          if c == 0 and k < 2, do: :nan, else: if(rem(k, 2) == 0, do: c, else: 5 - c)
+        end
+
+      x = Nx.stack([Nx.tensor(first), Nx.tensor(second, type: :f32)], axis: 1)
+      r = Data.check(x, Nx.tensor(y), features: ["first", "second"])
+
+      assert [%{name: "first", base: third}, %{name: "second", base: 0.4, alone: 1.0}] =
+               r.separations
+
+      assert_in_delta third, 1 / 3, 1.0e-9
+      assert find(r, "target_leak").detail =~ "Always saying the most common class gets 40.0%."
+    end
+
     test "more classes: an index of the class, whose middle has an AUC of 0.5", c do
       y = Nx.tensor(for i <- 0..599, do: rem(i, 3))
       x = Nx.concatenate([c.noise, Nx.new_axis(Nx.multiply(y, 7), 1)], axis: 1)

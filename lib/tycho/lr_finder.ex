@@ -27,12 +27,19 @@ defmodule Tycho.LRFinder do
 
   ## Result
 
-  `%{points: [%{lr, loss, smooth}], steepest: lr, min_loss: lr, suggestion: lr}`:
-  `steepest` is where the loss falls fastest, `min_loss` is the rate of the lowest loss
-  divided by 10 (a common, more conservative rule). Both are measured on a centered
-  moving average of the raw loss, which, unlike the live curve, does not lag.
-  `suggestion` is the smaller of the two: the steepest descent alone sometimes lands
-  right before the loss explodes. `steepest` is `nil` when the loss never fell.
+  `%{points: [%{lr, loss, smooth}], suggestion: lr, clear: boolean, steepest: lr,
+  min_loss: lr}`:
+
+    * `suggestion`: the rate of the lowest loss divided by 10 (also under `min_loss`). The
+      lowest loss is right before the explosion, and a training needs a margin;
+    * `clear`: whether the loss fell by more than the noise from batch to batch. When it is
+      `false` the test learned nothing, and the suggestion is chance: give it more `:steps`,
+      or a larger `:max`;
+    * `steepest`: where the loss falls fastest, a common rule too, by the slope of a fifth
+      of the test. `nil` when the loss never fell.
+
+  They are measured on a centered moving average of the raw loss, which, unlike the live
+  curve, does not lag.
   """
 
   if Code.ensure_loaded?(Axon) do
@@ -159,38 +166,70 @@ defmodule Tycho.LRFinder do
         m -> Enum.take_while(usable, &(&1 != m)) ++ [m]
       end
 
-    steepest =
-      upto
-      |> Enum.chunk_every(2, 1, :discard)
-      |> Enum.map(fn [a, b] ->
-        {(b.smooth - a.smooth) / (:math.log10(b.lr) - :math.log10(a.lr)), a, b}
-      end)
-      |> Enum.filter(fn {slope, _, _} -> slope < 0 end)
-      |> case do
-        [] ->
-          nil
-
-        slopes ->
-          slopes |> Enum.min_by(&elem(&1, 0)) |> then(fn {_, a, b} -> :math.sqrt(a.lr * b.lr) end)
-      end
-
     min_loss = min_point && min_point.lr / 10
 
-    # The smaller of the two: the steepest descent sometimes sits right before the
-    # explosion, when the loss only falls for good at the last moment.
-    suggestion =
-      case Enum.reject([steepest, min_loss], &is_nil/1) do
-        [] -> nil
-        values -> Enum.min(values)
-      end
-
-    %{points: points, steepest: steepest, min_loss: min_loss, suggestion: suggestion}
+    %{
+      points: points,
+      steepest: steepest(upto, max(5, div(length(points), 5))),
+      min_loss: min_loss,
+      suggestion: min_loss,
+      clear: min_point != nil and clear?(points, min_point.lr)
+    }
   end
+
+  # The slope between two neighbors is mostly noise, and the steepest of them the largest
+  # noise: the line goes through `size` points.
+  defp steepest(upto, size) do
+    upto
+    |> Enum.chunk_every(size, 1, :discard)
+    |> Enum.map(&{slope(&1), :math.sqrt(hd(&1).lr * List.last(&1).lr)})
+    |> Enum.filter(&(elem(&1, 0) < 0))
+    |> Enum.min_by(&elem(&1, 0), fn -> {nil, nil} end)
+    |> elem(1)
+  end
+
+  defp slope(points) do
+    xs = Enum.map(points, &:math.log10(&1.lr))
+    mx = mean(xs)
+    my = points |> Enum.map(& &1.smooth) |> mean()
+    xy = Enum.zip_with(xs, points, &((&1 - mx) * (&2.smooth - my))) |> Enum.sum()
+    xy / (xs |> Enum.map(&((&1 - mx) ** 2)) |> Enum.sum())
+  end
+
+  # The lowest mean against that of the first quarter, whose rates are too small to do
+  # anything, in standard errors. It is the lowest of many, hence more than the usual 2: of
+  # 900 tests of 50 to 300 steps with a rate that does nothing, none got there.
+  @clear 3.5
+
+  defp clear?(points, at) do
+    losses = Enum.map(points, &Map.get(&1, :loss, &1.smooth))
+    first = Enum.take(losses, max(5, div(length(losses), 4)))
+    half = half(length(losses))
+    i = Enum.find_index(points, &(&1.lr == at))
+    around = Enum.slice(losses, max(0, i - half)..(i + half))
+
+    if i - half < length(first) or length(around) < 2 do
+      false
+    else
+      noise = variance(first)
+      error = :math.sqrt(noise / length(first) + max(noise, variance(around)) / length(around))
+      mean(first) - mean(around) > @clear * error
+    end
+  end
+
+  defp mean(list), do: Enum.sum(list) / length(list)
+
+  defp variance(list) do
+    m = mean(list)
+    (list |> Enum.map(&((&1 - m) ** 2)) |> Enum.sum()) / (length(list) - 1)
+  end
+
+  defp half(n), do: max(1, div(n, 30))
 
   defp centered(points) do
     values = Enum.map(points, &Map.get(&1, :loss, &1.smooth)) |> List.to_tuple()
     n = tuple_size(values)
-    half = max(1, div(n, 30))
+    half = half(n)
 
     points
     |> Enum.with_index()
