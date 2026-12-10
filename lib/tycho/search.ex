@@ -59,7 +59,8 @@ defmodule Tycho.Search do
       `:prune_warmup` (default 0.25) of its epochs and once 4 trials got that far. It
       stops through `Tycho.Control`, which `Tycho.Axon.attach/2` honors; a hand-written
       training calls `Tycho.Control.check(run)` after each epoch event, and says how many
-      epochs it has in its `:start` event, for `:prune_warmup`. Default `false`;
+      epochs it has in its `:start` event, for `:prune_warmup` (a `Tycho.Loop` does both).
+      Default `false`;
     * `:id`: a name for this search, in its events (default: a reference).
 
   ## Result

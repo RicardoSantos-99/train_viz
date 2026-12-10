@@ -28,6 +28,18 @@ defmodule Tycho.HealthTest do
       |> Health.observe(%{"loss" => :nan}, %{type: :step, step: 3})
 
     assert [%{id: "nan", level: "critical", since: "step 3"}] = Health.alerts(s)
+
+    # An epoch later, it is still where it started.
+    s = Health.observe(s, %{"loss" => :nan}, %{type: :epoch, epoch: 0})
+    assert [%{id: "nan", since: "step 3", last: "step 3", count: 1}] = Health.alerts(s)
+  end
+
+  test "NaN in a training that only reports epochs" do
+    s = Health.new() |> epochs([{0, %{"loss" => 0.7}}, {1, %{"loss" => :infinity}}])
+    assert [%{id: "nan", level: "critical", since: "epoch 1", title: title}] = Health.alerts(s)
+    assert title == "loss became NaN or infinite"
+    # Of a validation metric alone, the weights are not to blame.
+    assert ids(Health.new() |> epochs([{0, %{"loss" => 1.0, "validation_loss" => :nan}}])) == []
   end
 
   test "divergence, then recovery leaves the alert inactive" do

@@ -29,6 +29,12 @@
   go together as one), and searches where each beats the other, which two averages hide.
   `models/4` takes the models, `compare/2` errors you already have, and `Tycho.Kino.Versus`
   draws the result.
+* **What if, for a training written by hand**: `Tycho.Loop` takes the function that trains one
+  epoch and the state it starts from, and `Tycho.Fork.start/2`, `Tycho.WhatIf` and their
+  widgets work on it as on a loop of Axon, also where Axon is not installed. The two branches
+  of a pair draw the same luck (`:rand`, or `Tycho.Loop.key/1`), a change of a setting the
+  training does not have is refused, and it is paused, stopped, checkpointed and trained on
+  from a checkpoint as well.
 * **Dead neurons**: `Tycho.Health` and `Tycho.Kino.Health` say it from a quarter of a ReLU
   layer (`some_dead`, a note), not only from half (`dead`, a warning), and `dead: 0.3` moves
   the limit.
@@ -50,6 +56,11 @@
   `Tycho.Kino.Embeddings`) was judged on the rows it was fitted on, so a wide layer of noise
   looked separable: 62% right with 10 classes drawn at random. Each row is now judged by the
   fit without it. The numbers are lower than before, most of all in wide layers.
+* Fixed: a loss that became NaN raised nothing in a training that reports epochs and no steps.
+* Fixed: the branches of a `Tycho.Fork` trained on the default Nx backend and compiler, not on
+  those set in the process of the training they came from.
+* Fixed: a checkpoint kept the tensors of a struct that is not an `Nx.Container` where they
+  were, so one on an accelerator could not be read back from a recording.
 * Fixed: a training stopped by `Tycho.Control` (a button, the pruning of `Tycho.Search`) and
   written by hand stopped again at its first check when run again, and the trials of a new
   search with it, as their names repeat. A `:start` event now clears what was asked before

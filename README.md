@@ -218,6 +218,10 @@ Guide: [`guides/what_if.md`](guides/what_if.md).
   it forked. A rule (`keep: [best: 2, after: 5]`) or a button stops the ones behind;
   a branch can fork again. Each branch is a run of its own, recorded with where it came
   from.
+* `Tycho.Loop`: the same for a training written by hand, with nothing of Axon. Given the
+  function that trains one epoch and the state it starts from (any term: weights, a
+  population), it can be forked, asked "what if?", paused, stopped, checkpointed and trained
+  on from a checkpoint.
 * `Tycho.WhatIf` and `Tycho.Kino.WhatIf`: did the change help, or was it chance?
   A change is tried in a few branches and as many **placebo** branches start from the
   same state without it, paired by seed (same batches, same dropout masks). The placebo
@@ -531,10 +535,10 @@ change:
   and `stop/1`.
 
 **Experimental**, marked as such in their documentation, may still change in a 0.x
-version: what if (`Tycho.WhatIf`), forks, the flight recorder, the Python package and
+version: what if (`Tycho.WhatIf`), forks, `Tycho.Loop`, the flight recorder, the Python package and
 `Tycho.Python`, remote trainings, hyperparameter search, seeds, two models compared,
-landscapes and sharpness, optimizer races, genetic algorithms, attention and attribution, t-SNE and
-UMAP, and linked selections. The building blocks behind the widgets
+landscapes and sharpness, optimizer races, genetic algorithms, attention and
+attribution, t-SNE and UMAP, and linked selections. The building blocks behind the widgets
 (`Tycho.Topology`, `Tycho.Architecture`, `Tycho.Conv`, `Tycho.Embeddings`...) keep the
 shape their widgets need.
 

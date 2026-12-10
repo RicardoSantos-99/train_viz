@@ -121,6 +121,11 @@ goes on. Each is a process of its own: they train at the same time, sharing the 
   each branch is a run of its own (with `record:` in `:attach`, a file of its own),
   whose `forked_from` says where it came from.
 
+A training written by hand is forked too, once it is a function that trains one epoch and the
+state it starts from: `Tycho.Fork.start(Tycho.Loop.new(train, state, ...))`, and
+`Tycho.Loop.run/2` to train it. Its branches read their change from `run.hyperparams`. What is
+below holds for both. See [Without Axon](without_axon.md).
+
 [`forks.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/forks.livemd) forks a regression trained with a learning rate too low into
 three, and lets the rule pick.
 
@@ -167,7 +172,8 @@ Two things it says rather than hides:
   verdict carries a warning, and a longer `epochs:` answers more.
 * **No randomness, no chance.** With data that is not a function, the batches are
   shuffled again at every epoch from the seed; with `data: fn variant -> ... end`,
-  shuffle with `variant.seed` yourself. A training with neither shuffling nor dropout
+  shuffle with `variant.seed` yourself. (A `Tycho.Loop` draws from `:rand` or
+  `Tycho.Loop.key/1`, seeded for each pair.) A training with neither shuffling nor dropout
   gives identical placebo branches, and the result says that chance was not measured.
 
 When an experiment ends, its verdict is a finding of the diagnosis (source `what_if`),

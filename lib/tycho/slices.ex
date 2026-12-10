@@ -54,7 +54,8 @@ defmodule Tycho.Slices do
   the average by more than chance would put the worst of all the slices tried (a
   Bonferroni bound at 5%: about 4.3 standard errors for 7000 slices, never under 3, in the
   tail of the errors as they are: a few rows far worse than the rest, or the only ones wrong,
-  fall together by chance more often than standard errors tell), and, for a pair, when it is clearly worse than each of its two conditions alone. They are
+  fall together by chance more often than standard errors tell), and, for a pair, when it is
+  clearly worse than each of its two conditions alone. They are
   ranked by the errors they account for beyond the average (size × excess), and each is
   judged again without the examples of the slices listed before it: one that is bad only
   through their examples is left out. It is a pointer to where to look, not a proof: on a

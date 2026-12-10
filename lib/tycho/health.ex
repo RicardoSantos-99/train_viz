@@ -99,26 +99,24 @@ defmodule Tycho.Health do
 
   defp step(state, measurements, where) do
     bad = for {k, v} <- measurements, not finite?(v), do: to_string(k)
-
-    state =
-      if bad != [] do
-        raise_alert(
-          state,
-          "nan",
-          "critical",
-          where,
-          "#{Enum.join(bad, ", ")} became NaN or infinite",
-          "From here on the weights are garbage and training cannot recover.",
-          "Lower the learning rate, normalize the inputs, check the data for NaN, or clip the gradients (Polaris.Updates.clip_by_global_norm)."
-        )
-      else
-        state
-      end
+    state = if bad != [], do: not_finite(state, bad, where), else: state
 
     case Map.get(stringify(measurements), state.loss) do
       v when is_number(v) -> loss_step(state, v, where)
       _ -> state
     end
+  end
+
+  defp not_finite(state, bad, where) do
+    raise_alert(
+      state,
+      "nan",
+      "critical",
+      where,
+      "#{Enum.join(bad, ", ")} became NaN or infinite",
+      "From here on the weights are garbage and training cannot recover.",
+      "Lower the learning rate, normalize the inputs, check the data for NaN, or clip the gradients (Polaris.Updates.clip_by_global_norm)."
+    )
   end
 
   defp loss_step(state, v, where) do
@@ -210,6 +208,12 @@ defmodule Tycho.Health do
     state =
       if is_number(train) or is_number(val),
         do: %{state | epochs: state.epochs ++ [{e, num(train), num(val)}]},
+        else: state
+
+    # A training that reports no steps; one that does has said at which it was.
+    state =
+      if train != nil and not finite?(train) and not is_map_key(state.alerts, "nan"),
+        do: not_finite(state, [state.loss], where),
         else: state
 
     state

@@ -1,4 +1,4 @@
-if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
+if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule Tycho.Kino.Fork do
     @moduledoc """
     The branches of a `Tycho.Fork`, live: a metric by epoch with a line per branch,
@@ -36,6 +36,8 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
 
       variants =
         for set <- Keyword.get(opts, :variants, []), do: Enum.map(set, &Map.new/1)
+
+      Tycho.Fork.check!(fork, List.flatten(variants), "Tycho.Kino.Fork.new/2: variants:")
 
       Kino.JS.Live.new(__MODULE__, %{
         fork: fork,
@@ -100,9 +102,12 @@ if Code.ensure_loaded?(Kino.JS.Live) and Code.ensure_loaded?(Axon.Loop) do
       {:noreply, ctx}
     end
 
-    # A click that arrives after the fork process is gone does nothing.
+    # A click that arrives after the fork process is gone does nothing, nor does one that
+    # the training refuses.
     defp safely(fun) do
       fun.()
+    rescue
+      ArgumentError -> :ok
     catch
       :exit, _ -> :ok
     end

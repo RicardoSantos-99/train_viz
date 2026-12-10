@@ -20,6 +20,20 @@ spike='e = fn r, s -> %{row: r, index: 10 + r, loss: s * 9, share: s, norm: s, t
 spike = %{step: 30, epoch: 0, loss: 9.0, median: 1.0, ratio: 9.0,
   flight: %{index: 3, explained: %{n: 4, examples: [e.(0, 0.1), e.(1, 0.8), e.(2, 0.05), e.(3, 0.05)], median_loss: 0.9, layers: []}}}
 true = Tycho.Flight.explain(spike).text =~ "example 11 alone 80%"'
+# A training written by hand, asked what a change would have done.
+loop='train = fn s, run ->
+  step = run.hyperparams.lr * (1 + 0.1 * :rand.uniform())
+  {Nx.multiply(s, 1 - step), %{"loss" => Nx.mean(Nx.abs(s))}}
+end
+loop = Tycho.Loop.new(train, Nx.tensor([1.0, -2.0]), run: "hand", epochs: 4, hyperparams: [lr: 0.1])
+fork = Tycho.Fork.start(loop)
+[branch] = Tycho.Fork.fork(fork, [[lr: 0.2]], at: 1)
+e = Tycho.WhatIf.ask(fork, [lr: 0.3], at: 1, epochs: 2, seeds: 3)
+%Nx.Tensor{} = Tycho.Loop.run(loop)
+%{^branch => %Nx.Tensor{}} = Tycho.Fork.await(fork, 10_000)
+%{verdict: :helped, n: 3} = Tycho.WhatIf.await(fork, e.id, 10_000)
+false = Code.ensure_loaded?(Axon)
+true = (try do Tycho.Fork.start(run: "x", build: & &1, data: []) rescue e in ArgumentError -> e.message =~ "is not installed" end)'
 mix deps.get > /dev/null
 mix deps.compile > /dev/null 2>&1 || true
 if ! out=$(mix deps.compile tycho --force 2>&1); then
@@ -33,6 +47,7 @@ if echo "$out" | grep -q "warning:"; then
 fi
 mix run -e 'true = is_pid(Tycho.Python.listen(path: false))' > /dev/null
 mix run -e "$spike" > /dev/null
+mix run -e "$loop" > /dev/null
 echo "Tycho compiles and runs without Axon and Kino"
 
 cat > "$dir/mix.exs" <<EOF
@@ -63,4 +78,7 @@ try do
 rescue
   e in ArgumentError -> true = e.message =~ "needs Axon"
 end' > /dev/null
+mix run -e "$loop"'
+%Kino.JS.Live{} = Tycho.Kino.WhatIf.new(fork, changes: [[lr: 0.3]])
+%Kino.JS.Live{} = Tycho.Kino.Fork.new(fork, variants: [[[lr: 0.3]]])' > /dev/null
 echo "Tycho compiles and runs with Kino, without Axon"

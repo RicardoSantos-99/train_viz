@@ -17,6 +17,8 @@ defmodule Tycho.Control do
         end
       end)
 
+  (Or it is a `Tycho.Loop`, which does both and can be forked too.)
+
   Runs are identified by the same name given to `run:` (or `nil`); `:big` and `"big"`
   are the same run.
 
@@ -25,11 +27,12 @@ defmodule Tycho.Control do
   ## Changes
 
   Besides pausing and stopping, `change/2` asks a running training to change something
-  (`Tycho.Axon.attach/2` applies them between two steps):
+  (`Tycho.Axon.attach/2` applies them between two steps, a `Tycho.Loop` between two epochs):
 
     * `{:learning_rate, x}`: the learning rate becomes `x`; `{:learning_rate_by, f}`
       multiplies it by `f`. For an optimizer of `Polaris.Optimizers` built with a
-      constant learning rate (not a schedule);
+      constant learning rate (not a schedule), or a `Tycho.Loop` with a `:learning_rate` in
+      its `:hyperparams`;
     * `:checkpoint`: keep the training's state now (see `Tycho.Checkpoint`);
       `{:checkpoint, reason}` with the reason it is listed under (an atom or a string).
 

@@ -23,6 +23,85 @@ Add `run:` to every event to keep trainings apart. A hand-written loop can honor
 when asked to stop. The `:start` event clears what was asked of the previous training of
 that name, so a stopped one can be run again.
 
+## A training that can be forked
+
+To answer "what if I had changed the learning rate at epoch 12?", the training has to be
+started again at epoch 12, several times. Events are not enough for that: it takes a function
+that trains one epoch, and the state it starts from. `Tycho.Loop` is a training told that way.
+What is in the state, and how it trains, is yours:
+
+```elixir
+defmodule Net do
+  import Nx.Defn
+
+  defn predict(p, x),
+    do: x |> Nx.dot(p.w1) |> Nx.add(p.b1) |> Nx.tanh() |> Nx.dot(p.w2) |> Nx.add(p.b2)
+
+  defn loss(p, x, y), do: Nx.mean(Nx.pow(predict(p, x) - y, 2))
+
+  defn step(p, x, y, lr) do
+    {loss, g} = value_and_grad(p, &loss(&1, x, y))
+
+    {%{
+       w1: p.w1 - lr * g.w1,
+       b1: p.b1 - lr * g.b1,
+       w2: p.w2 - lr * g.w2,
+       b2: p.b2 - lr * g.b2
+     }, loss}
+  end
+end
+
+train = fn p, run ->
+  lr = run.hyperparams.learning_rate
+
+  {p, losses} =
+    batches
+    |> Enum.shuffle()
+    |> Enum.reduce({p, []}, fn {x, y}, {p, losses} ->
+      {p, loss} = Net.step(p, x, y, lr)
+      {p, [Nx.to_number(loss) | losses]}
+    end)
+
+  loss = Enum.sum(losses) / length(losses)
+  {p, %{"loss" => loss, "validation_loss" => Net.loss(p, x_val, y_val)}}
+end
+
+loop =
+  Tycho.Loop.new(train, weights,
+    run: "mine",
+    epochs: 30,
+    hyperparams: [learning_rate: 0.02],
+    # the weights by layer, with Axon's names: for the widgets that show them
+    params: fn p ->
+      %{
+        "dense_0" => %{"kernel" => p.w1, "bias" => p.b1},
+        "dense_1" => %{"kernel" => p.w2, "bias" => p.b2}
+      }
+    end
+  )
+
+fork = Tycho.Fork.start(loop)
+Tycho.Kino.WhatIf.new(fork, changes: [[learning_rate: 0.1], [learning_rate: 0.005]])
+
+Tycho.Loop.run(loop)
+```
+
+`run/2` emits the events above by itself, so every widget follows it, and **Pause**, **Stop**
+and the learning rate of `Tycho.Kino.Progress` work between two epochs (within one too, with
+`Tycho.Loop.step/2` in the loop over the batches). Three rules:
+
+  * **What can change is read from `run.hyperparams`** at every epoch. A change of a setting
+    that is not declared there is refused: its branches would train as the placebo does.
+    What lives in the state (the learning rate an optimizer of `Polaris` keeps) is changed by
+    `on_change: fn state, change -> state end`.
+  * **Luck comes from `:rand` or from `Tycho.Loop.key/1`.** Both are the same for the two
+    branches of a pair and differ between pairs, which is what separates the change from
+    chance. An `Nx.Random` key kept in the state gives every branch the same luck.
+  * **Nothing is kept outside the state**: the branches run at once, each in a process of its
+    own, from a copy of it.
+
+See [What if I had changed it at epoch 30?](what_if.md) for what the answer says.
+
 ## A network without Axon
 
 Widgets that draw the network (`Graph`, `Decision`, `Confusion`, `Histograms`) take an

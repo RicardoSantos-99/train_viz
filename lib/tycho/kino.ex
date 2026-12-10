@@ -43,8 +43,8 @@ defmodule Tycho.Kino do
   `Tycho.Kino.WhatIf` (would a change have helped), `Tycho.Kino.Fork` (branches of a
   training), `Tycho.Kino.Flight` (the examples behind a loss spike),
   `Tycho.Kino.Seeds` (is the difference real), `Tycho.Kino.Versus` (two models on the same
-  examples), `Tycho.Kino.Search` (a hyperparameter search), `Tycho.Kino.Attention`, `Tycho.Kino.Attribution` (which inputs pushed a
-  prediction), `Tycho.Kino.Landscape` and `Tycho.Kino.Sharpness` (the loss around the
+  examples), `Tycho.Kino.Search` (a hyperparameter search), `Tycho.Kino.Attention`,
+  `Tycho.Kino.Attribution` (which inputs pushed a prediction), `Tycho.Kino.Landscape` and `Tycho.Kino.Sharpness` (the loss around the
   weights), `Tycho.Kino.Race` (optimizers on a 2D function), `Tycho.Kino.Generations`
   (genetic algorithms).
 

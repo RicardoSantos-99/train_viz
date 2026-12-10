@@ -89,6 +89,51 @@ defmodule Tycho.Recorder do
     pid
   end
 
+  @doc false
+  # The `record:` of a training (Tycho.Axon.attach/2, Tycho.Loop.new/3): `"runs"`,
+  # `"runs/adam.tycho"` or `[path: "runs", note: ...]`, with what else the header takes.
+  def prepare(record, who, more \\ [])
+  def prepare(nothing, _who, _more) when nothing in [nil, false], do: nil
+  def prepare(path, _who, more) when is_binary(path), do: {path, more}
+
+  def prepare(record, who, more) when is_list(record) do
+    Tycho.Args.options!(record, ~w(path note tags data params git)a, "#{who}, record:")
+
+    path =
+      record[:path] || raise ArgumentError, "record: needs a :path (a folder or a .tycho file)"
+
+    {path, Keyword.delete(record, :path) ++ more}
+  end
+
+  def prepare(other, _who, _more) do
+    raise ArgumentError,
+          "record: must be a folder, a .tycho file or a keyword list with :path, got: " <>
+            inspect(other)
+  end
+
+  @doc false
+  # In a folder, each training gets a file named after its run and the time.
+  def begin({path, opts}, run, hyperparams) do
+    path =
+      if String.ends_with?(path, [".tycho", ".tvr"]) do
+        path
+      else
+        stamp = DateTime.utc_now() |> Calendar.strftime("%Y%m%d-%H%M%S-%f")
+        Path.join(path, "#{slug(run)}-#{stamp}.tycho")
+      end
+
+    Tycho.record(path, [run: run, hyperparams: hyperparams] ++ opts)
+  end
+
+  defp slug(nil), do: "run"
+
+  defp slug(run) do
+    case run |> to_string() |> String.replace(~r/[^A-Za-z0-9._-]+/, "-") |> String.trim("-") do
+      "" -> "run"
+      slug -> slug
+    end
+  end
+
   @doc "Stops the recorder, after writing everything it received."
   def stop(recorder) do
     if Process.alive?(recorder), do: GenServer.stop(recorder)

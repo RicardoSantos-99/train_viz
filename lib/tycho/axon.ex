@@ -204,7 +204,8 @@ if Code.ensure_loaded?(Axon) do
       gradients = prepare_gradients(opts)
       validation = prepare_validation(opts)
       params? = Keyword.get(opts, :params, true)
-      record = prepare_record(opts)
+      model = if opts[:model], do: [model: opts[:model]], else: []
+      record = Tycho.Recorder.prepare(opts[:record], "Tycho.Axon.attach/2", model)
       forked_from = Keyword.get(opts, :forked_from)
       loop = lifecycle(loop, counter, run, params?, record, forked_from)
 
@@ -231,7 +232,7 @@ if Code.ensure_loaded?(Axon) do
         loop
         |> Axon.Loop.handle_event(:started, fn state ->
           Process.put({__MODULE__, :running}, %{counter: counter, run: run, about: about})
-          if record, do: start_recording(record, run, about.hyperparams)
+          if record, do: Tycho.Recorder.begin(record, run, about.hyperparams)
           Process.delete({__MODULE__, counter, :best})
           Process.delete({__MODULE__, counter, :forks})
           # The same loop can be run again: start counting from zero, or from where a
@@ -490,7 +491,8 @@ if Code.ensure_loaded?(Axon) do
       Process.put({__MODULE__, counter, :forks}, later)
 
       for {:fork, pid, ref, variants, _at} <- due do
-        send(pid, {:tycho_fork, ref, elem(run, 0), Tycho.Checkpoint.snapshot(state)})
+        snapshot = state |> Tycho.Checkpoint.snapshot() |> Map.put(:process, Tycho.Fork.process())
+        send(pid, {:tycho_fork, ref, elem(run, 0), snapshot})
         Tycho.emit(%{}, change_meta(state, counter, run, %{change: :fork, variants: variants}))
       end
     end
@@ -523,60 +525,6 @@ if Code.ensure_loaded?(Axon) do
 
         true ->
           :ok
-      end
-    end
-
-    # `record: "runs"`, `record: "runs/adam.tycho"` or `record: [path: "runs", note: ...]`.
-    defp prepare_record(opts) do
-      case Keyword.get(opts, :record) do
-        nil ->
-          nil
-
-        false ->
-          nil
-
-        path when is_binary(path) ->
-          {path, model_opt(opts)}
-
-        record when is_list(record) ->
-          Tycho.Args.options!(
-            record,
-            ~w(path note tags data params git)a,
-            "Tycho.Axon.attach/2, record:"
-          )
-
-          path =
-            record[:path] ||
-              raise ArgumentError, "record: needs a :path (a folder or a .tycho file)"
-
-          {path, Keyword.delete(record, :path) ++ model_opt(opts)}
-
-        other ->
-          raise ArgumentError,
-                "record: must be a folder, a .tycho file or a keyword list with :path, got: #{inspect(other)}"
-      end
-    end
-
-    defp model_opt(opts), do: if(opts[:model], do: [model: opts[:model]], else: [])
-
-    defp start_recording({path, rec_opts}, run, hyper) do
-      path =
-        if String.ends_with?(path, [".tycho", ".tvr"]) do
-          path
-        else
-          stamp = DateTime.utc_now() |> Calendar.strftime("%Y%m%d-%H%M%S-%f")
-          Path.join(path, "#{slug(run)}-#{stamp}.tycho")
-        end
-
-      Tycho.record(path, [run: run, hyperparams: hyper] ++ rec_opts)
-    end
-
-    defp slug(nil), do: "run"
-
-    defp slug(run) do
-      case run |> to_string() |> String.replace(~r/[^A-Za-z0-9._-]+/, "-") |> String.trim("-") do
-        "" -> "run"
-        slug -> slug
       end
     end
 

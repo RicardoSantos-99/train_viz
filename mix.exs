@@ -82,6 +82,7 @@ defmodule Tycho.MixProject do
         Experimental: [
           Tycho.WhatIf,
           Tycho.Fork,
+          Tycho.Loop,
           Tycho.Flight,
           Tycho.Python,
           Tycho.Remote,

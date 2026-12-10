@@ -41,7 +41,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     Options:
       * `:changes`: the changes offered (keyword lists or maps); experiments asked from
         code (`Tycho.WhatIf.ask/3`) are shown too;
-      * `:model`, `:examples` (`{x, y}`), `:classes`: for the examples that changed;
+      * `:model` (an Axon model, or `fn params, x -> output end`), `:examples`
+        (`{x, y}`), `:classes`: for the examples that changed;
       * `:metric`: the metric compared (default the validation loss, or the loss), and
         `:mode`: `:min` or `:max`, which way it is better (default what the run's
         `modes:` or the metric's name say);
@@ -119,57 +120,49 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           "seeds: must be a number of pairs (2 or more), got: #{inspect(other)}"
         )
 
-    if Code.ensure_loaded?(Axon.Loop) do
-      defp forked(fork, opts) do
-        Tycho.Args.options!(
-          opts,
-          ~w(changes model examples classes metric mode epochs seeds link)a,
-          "Tycho.Kino.WhatIf.new/2"
-        )
+    defp forked(fork, opts) do
+      Tycho.Args.options!(
+        opts,
+        ~w(changes model examples classes metric mode epochs seeds link)a,
+        "Tycho.Kino.WhatIf.new/2"
+      )
 
-        changes = Enum.map(Keyword.get(opts, :changes, []), &Tycho.Fork.variant!/1)
+      changes = Enum.map(Keyword.get(opts, :changes, []), &Tycho.Fork.variant!/1)
 
-        for c <- changes,
-            Map.drop(c, [:name, :seed]) == %{},
-            do: raise(ArgumentError, "Tycho.Kino.WhatIf.new/2: changes: an empty change")
+      for c <- changes,
+          Map.drop(c, [:name, :seed]) == %{},
+          do: raise(ArgumentError, "Tycho.Kino.WhatIf.new/2: changes: an empty change")
 
-        epochs = epochs!(Keyword.get(opts, :epochs, 2))
-        seeds = seeds!(Keyword.get(opts, :seeds, 3))
+      Tycho.Fork.check!(fork, changes, "Tycho.Kino.WhatIf.new/2: changes:")
 
-        {x, y} =
-          case Keyword.get(opts, :examples) do
-            nil -> {nil, nil}
-            {x, y} -> {x, y}
-            other -> raise ArgumentError, "examples: must be {x, y}, got: #{inspect(other)}"
-          end
+      epochs = epochs!(Keyword.get(opts, :epochs, 2))
+      seeds = seeds!(Keyword.get(opts, :seeds, 3))
 
-        if x != nil and opts[:model] == nil,
-          do: raise(ArgumentError, "Tycho.Kino.WhatIf.new/2: examples: needs model:")
+      {x, y} =
+        case Keyword.get(opts, :examples) do
+          nil -> {nil, nil}
+          {x, y} -> {x, y}
+          other -> raise ArgumentError, "examples: must be {x, y}, got: #{inspect(other)}"
+        end
 
-        Kino.JS.Live.new(__MODULE__, %{
-          fork: fork,
-          source: "fork",
-          changes: changes,
-          labels: Enum.map(changes, &Tycho.Fork.change_label/1),
-          model: opts[:model],
-          x: x,
-          y: y,
-          classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
-          metric: opts[:metric] && to_string(opts[:metric]),
-          mode: Tycho.Metric.mode!(opts[:mode], "Tycho.Kino.WhatIf.new/2"),
-          epochs: epochs,
-          seeds: seeds,
-          link: x && Tycho.Selection.link(x, opts)
-        })
-      end
-    else
-      defp forked(_fork, _opts),
-        do:
-          raise(
-            ArgumentError,
-            "Tycho.Kino.WhatIf.new/2: a Tycho.Fork needs Axon; without it, " <>
-              "new(run: name) follows the experiments a training runs itself"
-          )
+      if x != nil and opts[:model] == nil,
+        do: raise(ArgumentError, "Tycho.Kino.WhatIf.new/2: examples: needs model:")
+
+      Kino.JS.Live.new(__MODULE__, %{
+        fork: fork,
+        source: "fork",
+        changes: changes,
+        labels: Enum.map(changes, &Tycho.Fork.change_label/1),
+        model: opts[:model],
+        x: x,
+        y: y,
+        classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
+        metric: opts[:metric] && to_string(opts[:metric]),
+        mode: Tycho.Metric.mode!(opts[:mode], "Tycho.Kino.WhatIf.new/2"),
+        epochs: epochs,
+        seeds: seeds,
+        link: x && Tycho.Selection.link(x, opts)
+      })
     end
 
     defp ask(fork, change, epochs, seeds),

@@ -45,17 +45,21 @@ defmodule Tycho.Checkpoint do
   end
 
   @doc false
-  def copy(%Nx.Tensor{} = t), do: Nx.backend_copy(t, Nx.BinaryBackend)
+  # Every tensor of a state, wherever it is kept in it; `to` makes the copy.
+  def copy(value, to \\ &Nx.backend_copy(&1, Nx.BinaryBackend))
 
-  def copy(%{__struct__: _} = s) do
-    if Nx.Container.impl_for(s),
-      do: Nx.Defn.Composite.traverse(s, &copy/1),
-      else: s
-  end
+  def copy(%Nx.Tensor{} = t, to), do: to.(t)
 
-  def copy(%{} = m), do: Map.new(m, fn {k, v} -> {k, copy(v)} end)
-  def copy(t) when is_tuple(t), do: t |> Tuple.to_list() |> Enum.map(&copy/1) |> List.to_tuple()
-  def copy(v), do: v
+  def copy(%module{} = s, to),
+    do: s |> Map.from_struct() |> copy(to) |> Map.put(:__struct__, module)
+
+  def copy(%{} = m, to), do: Map.new(m, fn {k, v} -> {k, copy(v, to)} end)
+
+  def copy(t, to) when is_tuple(t),
+    do: t |> Tuple.to_list() |> Enum.map(&copy(&1, to)) |> List.to_tuple()
+
+  def copy([head | tail], to), do: [copy(head, to) | copy(tail, to)]
+  def copy(v, _to), do: v
 
   @doc """
   The checkpoints of a recording (its last run, or `run:`), oldest first, without their
@@ -131,7 +135,12 @@ defmodule Tycho.Checkpoint do
     end)
   end
 
-  @doc "The model state of a checkpoint, for `Axon.predict/4` or a new loop."
+  @doc """
+  The model state of a checkpoint, for `Axon.predict/4` or a new loop. Of a `Tycho.Loop`, its
+  state.
+  """
+  def model_state(%{state: %{loop: true, step_state: state}}), do: state
+  def model_state(%{loop: true, step_state: state}), do: state
   def model_state(%{state: %{step_state: %{model_state: ms}}}), do: ms
   def model_state(%{step_state: %{model_state: ms}}), do: ms
 
@@ -151,6 +160,10 @@ defmodule Tycho.Checkpoint do
     of the next epoch, with the weights of the step it was kept at.
     """
     def resume(%Axon.Loop{} = loop, %{state: snapshot}), do: resume(loop, snapshot)
+
+    def resume(%Axon.Loop{}, %{loop: true}),
+      do:
+        raise(ArgumentError, "a checkpoint of a Tycho.Loop goes on with Tycho.Loop.run/2, from:")
 
     def resume(%Axon.Loop{} = loop, %{step_state: _} = snapshot),
       do: Axon.Loop.from_state(loop, state(snapshot))

@@ -15,7 +15,8 @@ defmodule Tycho do
       `modes: %{"regret" => :min}` (see `better?/4`).
 
   This way the same visualizer works for a hand-written perceptron, an `Axon.Loop`
-  or a genetic algorithm: each of them just calls `emit/2`.
+  or a genetic algorithm: each of them just calls `emit/2`. (One given to `Tycho.Loop` as a
+  function that trains an epoch can also be forked.)
   """
 
   @event [:tycho, :event]

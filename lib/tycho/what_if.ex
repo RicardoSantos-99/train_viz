@@ -32,13 +32,25 @@ defmodule Tycho.WhatIf do
   spread of the placebo, and, with a model and examples, which examples the change
   moved the same way in every pair, against how many chance alone moves.
 
+  ## A training written by hand
+
+  The fork can be of a `Tycho.Loop`, a training of yours without `Axon.Loop`: the function that
+  trains one epoch and the state it starts from. What is said here of a fork holds for it, with
+  the change read by the function from `run.hyperparams`:
+
+      loop = Tycho.Loop.new(train, state, run: "base", epochs: 20, hyperparams: [learning_rate: 1.0e-2])
+      fork = Tycho.Fork.start(loop)
+      Tycho.WhatIf.ask(fork, [learning_rate: 3.0e-3], at: 12, epochs: 3, seeds: 3)
+      Tycho.Loop.run(loop)
+
   ## Randomness, and what the seed does
 
   A branch of an experiment gets `:seed` in its variant, next to the change. With data
   that is not a function, the batches are read once and shuffled again at every epoch
   from the seed (the batches themselves keep their rows: give `data: fn variant ->
   ... end` to shuffle the rows with `variant.seed` instead). The dropout keys of the
-  state are folded with the seed. A training with neither shuffling nor dropout is
+  state are folded with the seed. In a `Tycho.Loop` the seed goes to `:rand` and to
+  `Tycho.Loop.key/1`. A training with neither shuffling nor dropout is
   deterministic: its placebo branches end identical, and the result says that chance
   could not be measured.
 
@@ -122,31 +134,19 @@ defmodule Tycho.WhatIf do
     end
   end
 
-  if Code.ensure_loaded?(Axon.Loop) do
-    defp ask_fork(fork, change, opts) do
-      change = Tycho.Fork.variant!(change)
+  defp ask_fork(fork, change, opts) do
+    change = Tycho.Fork.variant!(change)
 
-      if Map.drop(change, [:name, :seed]) == %{},
-        do: raise(ArgumentError, "Tycho.WhatIf.ask/3 needs a change, got: #{inspect(change)}")
+    if Map.drop(change, [:name, :seed]) == %{},
+      do: raise(ArgumentError, "Tycho.WhatIf.ask/3 needs a change, got: #{inspect(change)}")
 
-      case Tycho.Fork.what_if(fork, Map.drop(change, [:name, :seed]), opts) do
-        {:error, message} -> raise ArgumentError, message
-        experiment -> experiment
-      end
+    case Tycho.Fork.what_if(fork, Map.drop(change, [:name, :seed]), opts) do
+      {:error, message} -> raise ArgumentError, "Tycho.WhatIf.ask/3: " <> message
+      experiment -> experiment
     end
-
-    defp continue_fork(fork, e), do: Tycho.Fork.fork(fork, [e.change], from: e.from)
-  else
-    defp ask_fork(_fork, _change, _opts),
-      do:
-        raise(
-          ArgumentError,
-          "Tycho.WhatIf.ask/3: a Tycho.Fork needs Axon; a training followed with " <>
-            "follow/1 that branches itself (train= and state= in Python) is asked without it"
-        )
-
-    defp continue_fork(_fork, _e), do: :ok
   end
+
+  defp continue_fork(fork, e), do: Tycho.Fork.fork(fork, [e.change], from: e.from)
 
   @doc false
   # A change for a training followed from its events: plain keys and values, which go to
