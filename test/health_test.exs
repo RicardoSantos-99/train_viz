@@ -57,6 +57,28 @@ defmodule Tycho.HealthTest do
 
     noisy = for i <- 1..80, do: if(rem(i, 2) == 0, do: 0.3, else: 1.0)
     assert "noisy" in ids(Health.new() |> steps(noisy))
+
+    # Learned: with almost nothing left of the loss, what is left always bounces.
+    learned = for i <- 1..80, do: 0.01 * if(rem(i, 2) == 0, do: 0.3, else: 1.0)
+    assert ids(Health.new() |> steps(List.duplicate(0.7, 10) ++ learned)) == []
+    low = for e <- 0..9, do: {e, %{"loss" => if(e < 3, do: 0.7, else: 0.008 + rem(e, 2) * 0.015)}}
+    assert ids(Health.new() |> epochs(low)) == []
+  end
+
+  test "weights that multiply while the loss falls are learning" do
+    k = fn v -> %{"embedding_0" => %{"kernel" => Nx.tensor([[v, v], [v, v]])}} end
+
+    run = fn losses ->
+      losses
+      |> Enum.with_index()
+      |> Enum.reduce(Health.new(), fn {loss, e}, s ->
+        Health.observe(s, %{"loss" => loss}, %{type: :epoch, epoch: e, params: k.(0.1 * 3 ** e)})
+      end)
+      |> ids()
+    end
+
+    refute "big_updates" in run.([0.7, 0.5, 0.4])
+    assert "big_updates" in run.([0.7, 0.7, 0.71])
   end
 
   test "plateau and overfitting by epoch" do

@@ -51,6 +51,85 @@ defmodule Tycho.SlicesTest do
     assert [_] = r.groupings
   end
 
+  test "one column: the probability of class 1, its logit, or the class" do
+    y = Nx.tensor(for i <- 0..299, do: rem(i, 3) |> min(1))
+    x = Nx.iota({300, 1}, type: :f32)
+    # Every class 1 but the first 20 is right, and 10 of the 100 of class 0 are not.
+    p =
+      for i <- 0..299,
+          do: if((rem(i, 3) > 0 and i >= 30) or (rem(i, 3) == 0 and i >= 270), do: 0.9, else: 0.2)
+
+    two = Nx.tensor(for v <- p, do: [1 - v, v])
+    expected = Slices.find(two, y, x, discover: false)
+    assert_in_delta expected.error, 0.1, 1.0e-9
+
+    logit = fn t -> Nx.log(Nx.divide(t, Nx.subtract(1, t))) end
+    column = Nx.tensor(p)
+
+    for given <- [
+          column,
+          Nx.new_axis(column, 1),
+          p,
+          Nx.new_axis(logit.(column), 1),
+          Nx.greater(column, 0.5),
+          Enum.map(p, &round/1)
+        ] do
+      r = Slices.find(given, y, x, discover: false)
+      assert r.error == expected.error and r.groupings == expected.groupings
+    end
+
+    # Of three classes, one number is the class.
+    y3 = Nx.remainder(Nx.iota({300}), 3)
+    assert Slices.find(Nx.new_axis(Nx.as_type(y3, :f32), 1), y3, x, discover: false).error == 0
+
+    assert_raise ArgumentError, ~r/one score per class/, fn ->
+      Slices.find(column, y3, x, discover: false)
+    end
+  end
+
+  test "the loss a classifier is trained with, as the error" do
+    y = Nx.tensor([0, 1, 1, 0])
+    x = Nx.iota({4, 1}, type: :f32)
+    p = Nx.tensor([[0.1], [0.8], [0.3], [0.5]])
+    r = Slices.find(p, y, x, error: :log_loss, discover: false)
+    expected = -(Enum.sum(Enum.map([0.9, 0.8, 0.3, 0.5], &:math.log/1)) / 4)
+    assert_in_delta r.error, expected, 1.0e-6
+    assert r.metric == "log loss"
+
+    assert_raise ArgumentError, ~r/needs probabilities/, fn ->
+      Slices.find([0, 1, 1, 0], y, x, error: :log_loss)
+    end
+
+    assert_raise ArgumentError, ~r/this target is a number/, fn ->
+      Slices.find(p, Nx.tensor([0.1, 0.2, 0.3, 0.45]), x, error: :log_loss)
+    end
+  end
+
+  test "ids of words are not searched by range, the groups given are" do
+    :rand.seed(:exsss, {4, 2, 3})
+    x = Nx.tensor(for(_ <- 1..1500, do: for(_ <- 1..6, do: :rand.uniform(4000))))
+    long = for i <- 0..1499, do: if(rem(i, 2) == 0, do: "long", else: "short")
+    old = for i <- 0..1499, do: if(rem(i, 3) == 0, do: "old", else: "new")
+    first = x[[.., 0]] |> Nx.to_flat_list()
+
+    # Wrong where the id of the first word is low, and in long old texts.
+    wrong =
+      for {v, l, o} <- Enum.zip([first, long, old]),
+          do:
+            if(v < 500 or (l == "long" and o == "old" and :rand.uniform() < 0.8),
+              do: 1.0,
+              else: 0.0
+            )
+
+    by = [{"length", long}, {"site", old}]
+    r = Slices.from_errors(wrong, x, by: by)
+    assert [%{text: "length = long and site = old"} | _] = r.found
+    refute Enum.any?(r.found, &(&1.text =~ "feature"))
+    assert Slices.from_errors(wrong, x).found == []
+    assert [_ | _] = searched = Slices.from_errors(wrong, x, by: by, discover: true).found
+    assert Enum.any?(searched, &(&1.text =~ "feature 0"))
+  end
+
   test "few errors, or a few far larger than the rest, are not a slice by chance alone" do
     # Told by a normal, one search out of five found something here.
     for {name, error} <- [
@@ -170,9 +249,42 @@ defmodule Tycho.SlicesTest do
     assert [%{id: "got_worse", level: "warning", title: title, detail: detail} | rest] =
              result.findings
 
-    assert title == "rare got worse while the average held"
-    assert detail =~ "from 5.0% at epoch 4"
+    assert title == "rare got worse, more than the average"
+    assert detail =~ "went from 5.0% (epochs 2 to 4) to 45.0% (the last 3)"
+    assert detail =~ "Meanwhile common (8.1% → 2.3%) improved."
     assert Enum.any?(rest, &(&1.id == "served_worst"))
+  end
+
+  test "two classes that trade errors from epoch to epoch did not get worse" do
+    x = Nx.tensor(for i <- 0..399, do: [i * 1.0])
+    setup = Slices.setup!(x, Nx.tensor(for(i <- 0..399, do: rem(i, 2))), [], "test")
+
+    follow = fn rates ->
+      for {{a, b}, epoch} <- Enum.with_index(rates) do
+        for(
+          i <- 0..399,
+          do: if(div(i, 2) < 200 * if(rem(i, 2) == 0, do: a, else: b), do: 1.0, else: 0.0)
+        )
+        |> Slices.observe(setup)
+        |> Map.put(:epoch, epoch)
+      end
+      |> Slices.analyze(setup)
+      |> Map.fetch!(:findings)
+      |> Enum.filter(&(&1.id == "got_worse"))
+    end
+
+    # The threshold between them moves back and forth: each has had a better epoch.
+    swing =
+      for e <- 0..19, d = 0.06 * rem(e, 2) + 0.04 * rem(div(e, 3), 2), do: {0.15 + d, 0.25 - d}
+
+    assert follow.(swing) == []
+
+    # It moves once and stays: one paid for the other.
+    moved = for e <- 0..19, d = if(e < 12, do: 0.0, else: 0.12), do: {0.1 + d, 0.3 - d}
+    assert [f] = follow.(moved)
+    assert f.title == "class 0 got worse while the average improved"
+    assert f.detail =~ "Meanwhile class 1 (30.0% → 18.0%) improved."
+    assert f.hint =~ "another threshold"
   end
 
   test "follows an Axon training, and reports to the diagnosis" do

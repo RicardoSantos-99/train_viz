@@ -64,9 +64,24 @@ defmodule Tycho.PerformanceTest do
     p = Performance.observe(p, epoch(2, %{compute: 1.0, data: 0.0, overhead: 0.3, seconds: 1.3}))
     assert hd(ids(p)) == "overhead"
 
+    # A third of a second in all is a note, and ten seconds a warning.
+    assert [%{level: "info", detail: detail} | _] = Performance.summary(p).findings
+    assert detail =~ "In all, 320 ms so far."
+
+    p = Performance.observe(p, epoch(3, %{compute: 20.0, data: 0.0, overhead: 10.0, seconds: 30}))
+
+    assert [%{id: "overhead", level: "warning", detail: detail} | _] =
+             Performance.summary(p).findings
+
+    assert detail =~ "In all, 10 s so far."
+
     # A new run starts over, keeping the batch size.
-    p = Performance.observe(p, %{type: :start})
+    p = Performance.observe(p, %{type: :start, compiler: "EXLA"})
     assert p.epochs == [] and p.batch_size == 32
+
+    # What compiles already is not told to.
+    p = Performance.observe(p, epoch(0, %{}))
+    refute hd(Performance.summary(p).findings).hint =~ "EXLA"
   end
 
   test "keeps a long run within its budget by merging neighbours" do

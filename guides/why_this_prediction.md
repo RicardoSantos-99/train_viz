@@ -12,7 +12,7 @@ Tycho.Kino.Attribution.new(model, x_test, y: y_test, classes: Enum.map(0..9, &to
 ![The pixels that pushed a digit toward its class, in blue, and away from it, in red](images/attribution.png)
 
 Pick one of a few examples (`examples:`, 12 by default) and a method. Images get a map
-over the picture, red where the input pushed toward the class and blue where it pushed
+over the picture, blue where the input pushed toward the class and red where it pushed
 away; other inputs get one signed bar per feature (name them with `features:`). The
 prediction is beside it: click a class to explain that one instead, for instance the
 runner-up of a mistake. A slider goes back through the epochs.
@@ -21,17 +21,30 @@ The three methods, all computed with `Nx.Defn.grad` on the model's score for the
 (before the final softmax or sigmoid, whose gradient vanishes where it saturates):
 
 * **Integrated gradients** (default): the gradient averaged along the straight path
-  from a baseline (a black image, or zeros) to the example, times the difference. The
-  attributions add up to how much the score changed from the baseline to the example,
-  and the widget checks it. An input equal to the baseline gets nothing, so a black
-  pixel is never blamed or credited: with `baseline:` another reference can be given.
+  from a baseline to the example, times the difference. The attributions add up to how
+  much the score changed from the baseline to the example, and the widget checks it. The
+  baseline should be an example with nothing to say: for an image a black one, for a table
+  the mean of each feature (nobody has an age and an income of 0). An input equal to the
+  baseline gets nothing, so a black pixel is never blamed or credited: with `baseline:`
+  another reference can be given.
 * **Gradient × input**: the first-order version of the same idea, cheaper and rougher.
 * **Gradient**: the classic saliency map, how much the score would move if one input
   changed a little. Noisy, but it covers every input, including the black background.
 
 `Tycho.Attribution.explainer/2` is the computation, without Kino: it works with
 Axon models (dense, convolutional, anything `Nx.Defn.grad` goes through) and
-`Tycho.Topology`.
+`Tycho.Topology`. Its baseline is zeros unless you give another.
+
+The words of a text are ids looked up in an embedding, and there is no gradient by an id:
+the widget says so. To see which words a prediction depends on, replace them by the padding
+one at a time, all the copies in one batch:
+
+```elixir
+# x: {1, words}, 0 is the padding
+each_out = Nx.select(Nx.eye(Nx.axis_size(x, 1)), 0, x)
+Nx.subtract(Axon.predict(model, params, x), Axon.predict(model, params, each_out))
+# row i: how much of each class the word i brought
+```
 
 ## Where a transformer looked
 

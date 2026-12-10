@@ -80,7 +80,14 @@ defmodule Tycho.Regression do
         v * 1.0
 
       v ->
-        raise ArgumentError, "the target must be finite numbers, got: #{inspect(v)}"
+        raise ArgumentError,
+              "the target must be finite numbers, got: #{inspect(v)}" <>
+                if(opts[:inverse],
+                  do:
+                    " after inverse:, which is applied to the target too: give it as the model " <>
+                      "was trained on it (its log, for inverse: &Nx.exp/1)",
+                  else: ""
+                )
     end)
   end
 

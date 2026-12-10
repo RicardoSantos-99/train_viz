@@ -29,8 +29,10 @@ defmodule Tycho.Slices do
   prediction and its truth, followed during training too, and `metric:` its name. It may be
   negative, and nothing is done to it: `fn p, t -> p - t end` finds where a regression says
   too much, and `fn p, t -> t - p end` where it says too little. For a classifier the
-  prediction is the list of its probabilities: `fn p, t -> -:math.log(Enum.at(p, t)) end`.
-  With an error per row at hand there is `from_errors/3`.
+  prediction is the list of its probabilities, one per class (two for a sigmoid's output):
+  `fn p, t -> 1 - Enum.at(p, t) end`. `error: :log_loss` is the one it is usually trained
+  with, `-log` of the probability given to the true class: it also counts how sure a wrong
+  answer was. With an error per row at hand there is `from_errors/3`.
 
   ## Groups given (`:by`)
 
@@ -62,7 +64,9 @@ defmodule Tycho.Slices do
   small set some of what it finds is chance.
 
   Only for tabular data (a 2-D `x` with up to 200 columns): on images the given groups
-  are measured, and nothing is searched.
+  are measured, and nothing is searched. When `x` holds ids of words or items (see
+  `Tycho.Data`), only the groups given with `:by` are combined: "word 7 ≤ 412" is not
+  something to act on. `discover: true` searches its columns all the same.
 
   ## Rows that go together (`:group`)
 
@@ -143,7 +147,7 @@ defmodule Tycho.Slices do
     x = Tycho.Args.tensor!(x, "x")
     n = Nx.axis_size(x, 0)
     {task, truth} = truth!(y, x, opts, who)
-    error = error!(opts[:error])
+    error = error!(opts[:error], task)
     # A count of examples that are wrong, shown as a percentage, or an amount?
     rate? = rate?(task, y, error)
 
@@ -173,12 +177,21 @@ defmodule Tycho.Slices do
     unless is_integer(top) and top >= 0,
       do: raise(ArgumentError, "top: must be a count, got: #{inspect(top)}")
 
-    searchable =
-      Keyword.get(opts, :discover, true) and Nx.rank(x) == 2 and columns <= @max_columns
+    discover = Keyword.get(opts, :discover, :auto)
+    table? = Nx.rank(x) == 2 and columns <= @max_columns
+    # A range of ids says nothing ("word 7 ≤ 412"), unless asked; the groups given do.
+    ids? = table? and discover == :auto and Tycho.Data.tokens?(x, opts)
+    searchable = discover != false and table? and (not ids? or length(groupings) > 1)
 
     candidates =
       if searchable,
-        do: candidates(groupings, ctx, min_size, search.rows),
+        do:
+          candidates(
+            groupings,
+            if(ids?, do: %{ctx | names: []}, else: ctx),
+            min_size,
+            search.rows
+          ),
         else: []
 
     %{
@@ -212,16 +225,24 @@ defmodule Tycho.Slices do
     end
   end
 
-  defp error!(nil), do: nil
-  defp error!(fun) when is_function(fun, 2), do: fun
+  defp error!(nil, _task), do: nil
+  defp error!(:log_loss, :classification), do: :log_loss
+  defp error!(fun, _task) when is_function(fun, 2), do: fun
 
-  defp error!(other),
+  defp error!(:log_loss, _task),
+    do:
+      raise(
+        ArgumentError,
+        "error: :log_loss is of the probability given to the true class, and this target is a number"
+      )
+
+  defp error!(other, _task),
     do:
       raise(
         ArgumentError,
         "error: expects a function of a prediction and its truth, the larger the worse " <>
-          "(fn p, t -> p - t end), got: #{inspect(other)}. For errors you already have, one " <>
-          "per row: Tycho.Slices.from_errors/3"
+          "(fn p, t -> p - t end), or :log_loss for a classifier, got: #{inspect(other)}. For " <>
+          "errors you already have, one per row: Tycho.Slices.from_errors/3"
       )
 
   defp rate?(_task, {:errors, errors}, _), do: Enum.all?(errors, &(&1 in [0.0, 1.0]))
@@ -229,6 +250,7 @@ defmodule Tycho.Slices do
 
   defp metric!(nil, _task, true, _error), do: "error rate"
   defp metric!(nil, :regression, _, nil), do: "mean absolute error"
+  defp metric!(nil, _, _, :log_loss), do: "log loss"
   defp metric!(nil, _, _, _), do: "mean error"
   defp metric!(name, _, _, _) when is_binary(name) or is_atom(name), do: to_string(name)
 
@@ -596,10 +618,12 @@ defmodule Tycho.Slices do
     end)
   end
 
-  defp condition_text(%{var: "class", name: name}, label), do: "#{name} = #{label}"
-  defp condition_text(%{var: {:feature, _}}, label), do: label
-  defp condition_text(%{var: "target"}, label), do: label
-  defp condition_text(%{name: name}, label), do: "#{name} = #{label}"
+  @doc false
+  # A group as a condition. Classes without names are labeled "class 0", "class 1"...
+  def condition_text(%{var: "class"}, "class " <> c), do: "class = #{c}"
+  def condition_text(%{var: {:feature, _}}, label), do: label
+  def condition_text(%{var: "target"}, label), do: label
+  def condition_text(%{name: name}, label), do: "#{name} = #{label}"
 
   defp feature_conditions(ctx, c) do
     name = Enum.at(ctx.names, c)
@@ -661,16 +685,16 @@ defmodule Tycho.Slices do
 
   @doc """
   The error of each example: for a classification, `predictions` are the model's
-  probabilities (`{n, classes}`) or the predicted classes (a list), `truth` the class
-  of each example, and the error is 0 or 1; for a regression, two lists of numbers,
-  and the error is the absolute difference (`nil` where the prediction is not a
-  finite number).
+  probabilities (`{n, classes}`, or one column with that of class 1) or the predicted
+  classes (a list or integers), `truth` the class of each example, and the error is 0 or
+  1; for a regression, two lists of numbers, and the error is the absolute difference
+  (`nil` where the prediction is not a finite number).
   """
-  def errors(:classification, %Nx.Tensor{} = probs, truth),
-    do: errors(:classification, probs |> Nx.argmax(axis: 1) |> Nx.to_list(), truth)
-
-  def errors(:classification, predicted, truth),
-    do: Enum.zip_with(predicted, truth, fn p, t -> if p == t, do: 0.0, else: 1.0 end)
+  def errors(:classification, predictions, truth),
+    do:
+      predictions
+      |> predicted(truth)
+      |> Enum.zip_with(truth, fn p, t -> if p == t, do: 0.0, else: 1.0 end)
 
   def errors(:regression, predictions, truth) do
     Enum.zip_with(predictions, truth, fn
@@ -679,10 +703,61 @@ defmodule Tycho.Slices do
     end)
   end
 
+  defp predicted(predictions, truth) do
+    case classes_or_scores(predictions, truth) do
+      %Nx.Tensor{} = scores -> scores |> Nx.argmax(axis: 1) |> Nx.to_list()
+      classes -> classes
+    end
+  end
+
+  # A row of numbers per example, one per class, or the list of the predicted classes. One
+  # number per example is a class when it is whole; if not, the probability of class 1.
+  defp classes_or_scores(%Nx.Tensor{} = p, truth) do
+    cond do
+      Nx.rank(p) > 1 and Nx.axis_size(p, 1) > 1 -> p
+      Nx.Type.integer?(Nx.type(p)) -> Nx.to_flat_list(p)
+      Enum.max(truth, fn -> 0 end) > 1 -> p |> Nx.to_flat_list() |> classes_or_scores(truth)
+      true -> Tycho.Predict.columns(p)
+    end
+  end
+
+  defp classes_or_scores([p | _] = list, truth) when is_list(p),
+    do: list |> Nx.tensor() |> classes_or_scores(truth)
+
+  defp classes_or_scores(list, truth) do
+    cond do
+      Enum.all?(list, &(is_number(&1) and &1 == trunc(&1))) ->
+        list
+
+      Enum.max(truth, fn -> 0 end) <= 1 ->
+        list |> Nx.tensor(type: :f32) |> Tycho.Predict.columns()
+
+      true ->
+        raise ArgumentError,
+              "the predictions have one number per row, and it is not a class: with more than " <>
+                "two classes, give one score per class"
+    end
+  end
+
   @doc false
   # The error of each example as the setup measures it: errors/3, or the function given.
   def measure(predictions, %{error: nil} = setup),
     do: errors(setup.task, predictions, setup.truth)
+
+  def measure(predictions, %{error: :log_loss} = setup) do
+    unless is_struct(predictions, Nx.Tensor),
+      do: raise(ArgumentError, "error: :log_loss needs probabilities, not the predicted classes")
+
+    predictions
+    |> Tycho.Predict.probabilities()
+    |> Nx.to_list()
+    |> Enum.zip_with(setup.truth, fn p, t ->
+      case Enum.at(p, t) do
+        p when is_number(p) -> -:math.log(max(p, 1.0e-7))
+        _ -> nil
+      end
+    end)
+  end
 
   def measure(%Nx.Tensor{} = probs, setup), do: probs |> Nx.to_list() |> measure(setup)
 
@@ -1094,16 +1169,18 @@ defmodule Tycho.Slices do
     end
   end
 
+  # A group that ends worse than it has been, while the average has not. From one epoch to the
+  # next the groups trade errors (two classes, when the threshold between them moves), so a
+  # quarter of the epochs at the end are compared with the best quarter before: not with the
+  # best epoch, which is lucky for some group every time. All the groups told of are compared
+  # with the same moment, or two that only trade errors would both have got worse.
   defp worse_findings(observations, setup) when length(observations) >= 5 do
-    window = 3
+    window = max(3, div(length(observations), 4))
     last = List.last(observations)
     overall = Enum.map(observations, & &1.error)
-    {o_best, _} = best(overall, window)
-    o_last = mean(Enum.take(overall, -window))
-    o_rise = o_last - o_best
 
     for {g, gi} <- Enum.with_index(setup.groupings),
-        hits =
+        groups =
           for(
             j <- 0..(length(g.labels) - 1)//1,
             series = Enum.map(observations, &stat(&1, gi, j)),
@@ -1112,58 +1189,85 @@ defmodule Tycho.Slices do
             count >= 10,
             se = standard_error(last, gi, j, g),
             se != nil,
-            errors = Enum.map(series, &Enum.at(&1, 1)),
-            {g_best, at} = best(errors, window),
-            g_last = mean(Enum.take(errors, -window)),
-            rise = g_last - g_best,
-            rise > 2 * se,
-            rise > threshold(setup, g_best, last),
-            rise > 2 * max(o_rise, 0.0),
-            # An error below 0 that comes closer to the average is no loss to tell.
-            g_last > o_last or not signed?(last.error, last.typical),
-            do: %{
-              label: Enum.at(g.labels, j),
-              best: g_best,
-              at: Enum.at(observations, at).epoch,
-              now: g_last,
-              rise: rise
-            }
+            do: %{label: Enum.at(g.labels, j), se: se, errors: Enum.map(series, &Enum.at(&1, 1))}
+          ),
+        hits =
+          for(
+            x <- groups,
+            {_, at} = best(x.errors, window),
+            change = change(x, at, window, overall),
+            worse?(change, setup, last),
+            do: Map.put(change, :at, at)
           ),
         hits != [] do
-      top = hits |> Enum.sort_by(&(-&1.rise)) |> Enum.take(3)
-      h = hd(top)
+      top = Enum.max_by(hits, & &1.rise)
+      changes = for x <- groups, x.label != top.label, do: change(x, top.at, window, overall)
+      also = changes |> Enum.filter(&worse?(&1, setup, last)) |> Enum.sort_by(&(-&1.rise))
 
-      others =
-        case tl(top) do
-          [] ->
-            ""
+      gained =
+        changes |> Enum.filter(&(-&1.rise > 2 * &1.se)) |> Enum.min_by(& &1.rise, fn -> nil end)
 
-          more ->
-            " Also: " <>
-              Enum.map_join(
-                more,
-                ", ",
-                &"#{&1.label} (#{value(setup, &1.best)} → #{value(setup, &1.now)})"
-              ) <> "."
-        end
+      from_to = &"#{&1.label} (#{value(setup, &1.before)} → #{value(setup, &1.now)})"
+      epochs = Enum.map(observations, & &1.epoch)
 
       %{
         id: "got_worse",
         level: "warning",
-        title:
-          "#{h.label} got worse while the average #{if o_rise <= 0, do: "improved", else: "held"}",
+        title: "#{top.label} got worse#{while_the_average(top, setup, last)}",
         detail:
-          "Its #{setup.metric} rose to #{value(setup, h.now)} from #{value(setup, h.best)} at " <>
-            "epoch #{h.at}; overall #{value(setup, o_last)} (best #{value(setup, o_best)})." <>
-            others,
+          "Its #{setup.metric} went from #{value(setup, top.before)} (epochs " <>
+            "#{Enum.at(epochs, top.at - window + 1)} to #{Enum.at(epochs, top.at)}) to " <>
+            "#{value(setup, top.now)} (the last #{window}); overall from " <>
+            "#{value(setup, top.overall_before)} to #{value(setup, top.overall_now)}." <>
+            if(also != [],
+              do: " Also: #{also |> Enum.take(2) |> Enum.map_join(", ", from_to)}.",
+              else: ""
+            ) <> if(gained, do: " Meanwhile #{from_to.(gained)} improved.", else: ""),
         hint:
-          "The average improves at its expense: more examples of it, a weight in the loss, " <>
-            "or stopping at the epoch it was best."
+          if(gained || top.overall_now <= top.overall_before,
+            do: "The others improve at its expense",
+            else: "The last epochs did not help, and it least of all"
+          ) <>
+            ": more examples of it, a weight in the loss" <>
+            if(g.var == "class", do: ", another threshold for the decision", else: "") <>
+            ", or stopping earlier."
       }
     end
   end
 
   defp worse_findings(_, _), do: []
+
+  defp while_the_average(%{overall_before: before, overall_now: now}, setup, last) do
+    cond do
+      now <= before -> " while the average improved"
+      now - before <= threshold(setup, before, last) -> " while the average held"
+      true -> ", more than the average"
+    end
+  end
+
+  # From the window that ends at `at` to the last one, for a group and for all the examples.
+  defp change(x, at, window, overall) do
+    before = fn values -> values |> Enum.slice(at - window + 1, window) |> mean() end
+    now = fn values -> values |> Enum.take(-window) |> mean() end
+
+    %{
+      label: x.label,
+      se: x.se,
+      before: before.(x.errors),
+      now: now.(x.errors),
+      rise: now.(x.errors) - before.(x.errors),
+      overall_before: before.(overall),
+      overall_now: now.(overall)
+    }
+  end
+
+  defp worse?(c, setup, last) do
+    # An error below 0 that comes closer to the average is no loss to tell.
+    c.rise > 2 * c.se and
+      c.rise > threshold(setup, c.before, last) and
+      c.rise > 2 * max(c.overall_now - c.overall_before, 0.0) and
+      (c.now > c.overall_now or not signed?(last.error, last.typical))
+  end
 
   defp best(values, window) do
     values
@@ -1480,8 +1584,8 @@ defmodule Tycho.Slices do
   def group(%{units: nil}), do: nil
   def group(%{units: units}), do: Map.take(units, [:name, :count])
 
-  defp prediction_values(p, %{task: :classification}, _opts) when is_list(p), do: p
-  defp prediction_values(%Nx.Tensor{} = p, %{task: :classification}, _opts), do: p
+  defp prediction_values(p, %{task: :classification, truth: truth}, _opts),
+    do: classes_or_scores(p, truth)
 
   defp prediction_values(p, %{task: :regression}, opts) do
     t = if is_list(p), do: Nx.tensor(p), else: p

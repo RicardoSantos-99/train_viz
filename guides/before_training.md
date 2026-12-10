@@ -15,7 +15,8 @@ The widget lists what deserves attention first, most serious first, each with wh
 do about it. The tabs below hold the details:
 
 * **Classes**: rows per class in train and test, each as a share of its own set, so
-  the two can be compared at a glance.
+  the two can be compared at a glance. Below, for tables, what each feature says about the
+  class by itself: its AUC, and how many rows a rule on it alone gets right.
 * **Features** (tables): one row per feature with a small histogram, the range, mean,
   standard deviation, NaN count and the largest |z|, flagged when constant, extreme or
   drifting between train and test. Click one for a larger histogram with the train and
@@ -32,11 +33,13 @@ do about it. The tabs below hold the details:
 | Finding | Why it matters | What to do |
 |---|---|---|
 | Test rows also in training | the test score overstates how the model does on new data | remove them from one side |
+| A feature that gives the class away | it may be measured after the fact, and not be there when predicting | ask when it is known; drop it, or take a rule on it as the score to beat |
+| Other shares of the classes in the test set | the probabilities and the threshold learned are off there, and the two accuracies cannot be compared | look at the recall of each class; check the split |
 | NaN or infinite values | one NaN in a batch makes the loss NaN | fill (mean, flag column) or drop |
 | Identical rows, different labels | no model can get them all right | find the wrong label, or drop them |
 | Train and test differ | the test set does not look like the training set | check how the split was made |
 | Extreme values | a typo, a unit error or a long tail | look at the rows; fix, clip or take a log |
-| Very different scales | gradient descent struggles | standardize each feature |
+| Very different scales | gradient descent struggles | standardize each feature, [inside the model](for_whom_does_it_fail.md#give-it-the-data-in-its-own-units) to keep reading it in its own units |
 | Unbalanced classes | accuracy can look fine while rare classes are ignored | watch per-class recall; class weights or resampling |
 | Duplicated rows | copies weigh more in the loss | usually harmless; many of them mean a join or append went wrong |
 | Constant features | no information | drop them |
@@ -50,5 +53,28 @@ Statistics, histograms, outliers and mean images come from a sample of the rows
 leakage and class counts always cover every row. On the binary backend all of MNIST,
 train and test, takes about two seconds. Duplicates are exact copies, byte for byte:
 near-duplicates (the same photo, resized) are not found.
+
+## A feature that knows too much
+
+The finding to take most seriously is the one that looks like good news. In a public
+dataset of telephone customers, predicting who leaves is 84% right with what is known of
+them, and 97% right with two more columns: a satisfaction score, with nothing on when it
+was asked, and a churn score, which is the output of another model. Nothing in the training
+shows it: the loss falls, train and test agree. The check does:
+
+> **Features that almost give the class away.** With one feature alone, a rule gets right
+> 93.9% of the rows (Satisfaction Score, AUC 0.949), 87.1% of the rows (Churn Score, AUC
+> 0.941). Always saying the most common class gets 73.5%.
+
+It cannot know when a column is measured. You can: would it be there, with that value, at
+the moment the model has to answer?
+
+## Text, and other ids
+
+The words of a text are ids, and ids are names: word 9000 is not an extreme value, nor far
+from word 12. A table of integers from 0 to beyond 255, all the columns on about the same
+scale and without names, is read as ids, and only what makes sense for them is checked:
+classes, copies and leakage. The widget says when it did that; `tokens: true` or
+`tokens: false` decides it.
 
 Notebook: [`data_check.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/data_check.livemd).

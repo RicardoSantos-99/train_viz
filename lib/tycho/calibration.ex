@@ -10,6 +10,9 @@ defmodule Tycho.Calibration do
       result.temperature   # the temperature that would fix it, at the last epoch
       result.findings      # what stands out, in words
 
+      # after training, on predictions you have
+      Tycho.Calibration.observe(Axon.predict(model, state, x_test), y_test).findings
+
   `Tycho.Kino.Calibration` draws the same, live.
 
   ## Measures
@@ -73,8 +76,9 @@ defmodule Tycho.Calibration do
   ## One set of predictions
 
   @doc """
-  The calibration of probabilities (`{n, classes}`, rows summing to 1) against labels
-  (a list of class indices):
+  The calibration of probabilities (`{n, classes}`, rows summing to 1, or one column with
+  the probability of class 1, as a sigmoid gives) against labels (class indices, a list or
+  a tensor, or one-hot rows):
 
       %{n, accuracy, confidence, gap, ece, mce, nll, brier, bins, classes}
 
@@ -86,6 +90,7 @@ defmodule Tycho.Calibration do
   instead of the top label (see the moduledoc).
   """
   def measure(probs, labels, opts \\ []) do
+    {probs, labels} = given!(probs, labels)
     {n, k} = Nx.shape(probs)
 
     unless length(labels) == n,
@@ -155,6 +160,26 @@ defmodule Tycho.Calibration do
     }
   end
 
+  # What was given, as one column per class and a list of class indices.
+  defp given!(probs, labels) do
+    probs = Tycho.Args.tensor!(probs, "probs")
+
+    unless Nx.rank(probs) in [1, 2],
+      do:
+        raise(
+          ArgumentError,
+          "expected probabilities as {n, classes}, got: #{inspect(Nx.shape(probs))}"
+        )
+
+    labels =
+      if is_list(labels) and Enum.all?(labels, &is_integer/1),
+        do: labels,
+        else:
+          labels |> Tycho.Args.tensor!("labels") |> Tycho.Examples.labels!("Tycho.Calibration")
+
+    {Tycho.Predict.columns(probs), labels}
+  end
+
   defp bins!(opts) do
     case Keyword.get(opts, :bins, @bins) do
       b when is_integer(b) and b >= 2 -> b
@@ -219,8 +244,10 @@ defmodule Tycho.Calibration do
 
   Options: `:bins`. See "Temperature scaling" in the moduledoc.
   """
-  def temperature(probs, labels, opts \\ []),
-    do: fit(probs, labels, opts, measure(probs, labels, opts))
+  def temperature(probs, labels, opts \\ []) do
+    {probs, labels} = given!(probs, labels)
+    fit(probs, labels, opts, measure(probs, labels, opts))
+  end
 
   defp fit(probs, labels, opts, before) do
     n = Nx.axis_size(probs, 0)
@@ -242,10 +269,20 @@ defmodule Tycho.Calibration do
   end
 
   @doc """
-  Probabilities (`{n, classes}`) with their logits divided by `t`: what a model would
-  output after temperature scaling.
+  Probabilities (`{n, classes}`, or one column with that of class 1) with their logits
+  divided by `t`: what a model would output after temperature scaling.
   """
-  def scale(probs, t) do
+  def scale(%Nx.Tensor{} = probs, t) do
+    case Nx.shape(probs) do
+      {_, k} when k > 1 ->
+        scaled(probs, t)
+
+      shape ->
+        probs |> Tycho.Predict.columns() |> scaled(t) |> then(& &1[[.., 1]]) |> Nx.reshape(shape)
+    end
+  end
+
+  defp scaled(probs, t) do
     probs
     |> Nx.max(@floor)
     |> Nx.log()
@@ -284,13 +321,18 @@ defmodule Tycho.Calibration do
   ## Over the epochs
 
   @doc """
-  One epoch's observation: `measure/3` of the probabilities, with the temperature that
-  would fix it (`:temperature`, see `temperature/3`).
+  One epoch's observation, or that of a model already trained: `measure/3` of the
+  probabilities, with the temperature that would fix it (`:temperature`, see
+  `temperature/3`) and what they say in words (`:findings`, as in `analyze/1`).
+
+      Tycho.Calibration.observe(Axon.predict(model, state, x_test), y_test).findings
   """
   def observe(probs, labels, opts \\ []) do
+    {probs, labels} = given!(probs, labels)
     probs = Nx.backend_copy(probs, Nx.BinaryBackend)
     measured = measure(probs, labels, opts)
-    Map.put(measured, :temperature, fit(probs, labels, opts, measured))
+    observed = Map.put(measured, :temperature, fit(probs, labels, opts, measured))
+    Map.put(observed, :findings, findings([], observed))
   end
 
   @doc """

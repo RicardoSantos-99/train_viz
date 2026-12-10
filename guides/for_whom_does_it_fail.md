@@ -62,13 +62,34 @@ three times under different names. The search runs as the training goes, and eac
 slice found is followed back to the first epoch.
 
 It is a pointer to where to look, not a proof. Columns named with `:features` make it
-readable; give the model the data in its own units (standardizing inside the model, with
-`Axon.nx/2`) and the slices come in years and dollars instead of standard deviations.
+readable.
+
+A column of ids (the words of a text) has no ranges to speak of: there only the groups
+given with `by:` are combined, such as the length of the text or where it comes from.
 
 For a regression, the absolute error grows with the target, so expensive houses always
 look served worse: the target's own ranges are left out of the search for that reason,
 and the slices found tend to be where the targets are large. Compare them with the
 error by quartile of the target.
+
+## Give it the data in its own units
+
+Networks want features around 0, and people want years and dollars. Standardize inside the
+model and both have theirs: the slices come as "age < 30" instead of "age < -0.64", and so
+do the groups, the examples and the attributions.
+
+```elixir
+# from the training rows; on the binary backend, as they become part of the model
+[mean, sd] =
+  for t <- [Nx.mean(x, axes: [0]), Nx.standard_deviation(x, axes: [0])],
+      do: Nx.backend_copy(t, Nx.BinaryBackend)
+
+Axon.input("x", shape: {nil, 12})
+|> Axon.nx(&Nx.divide(Nx.subtract(&1, mean), Nx.max(sd, 1.0e-6)))
+|> Axon.dense(64, activation: :relu)
+```
+
+Without the copy, a tensor of EXLA inside a compiled function raises.
 
 ## Rows that go together
 
@@ -140,6 +161,11 @@ Tycho.Slices.from_errors(regrets, x_test, metric: "regret", features: names)
 Tycho.Kino.Slices.new(model, x_val, y_val, error: fn p, t -> p - t end, metric: "overestimate")
 ```
 
+For a classifier there is also `error: :log_loss`, the loss it was probably trained with.
+The share of wrong answers only counts which side of the threshold a prediction fell;
+`:log_loss` also counts how sure it was, so it finds the group that is right and unsure, or
+wrong and certain. `Tycho.Versus.models/4` takes it too.
+
 The first is for what a game, an auction or a policy loses against a reference: when the
 reference is sometimes beaten the error is negative, and its absolute value would count a
 win as a loss and inflate the average. The second looks only where a regression says too
@@ -166,7 +192,8 @@ test.
 * **Noisier labels there**: `Tycho.Kino.Examples` shows the examples it is most
   confidently wrong about.
 * **It got worse while the average improved**: the training trades it for the others;
-  stop at the epoch it was best, or weight it.
+  stop at the epoch it was best, or weight it. When another group improved by as much, as
+  two classes do when the threshold between them moves, the finding names it.
 
 ## One diagnosis
 

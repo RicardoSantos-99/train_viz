@@ -205,6 +205,17 @@ defmodule Tycho.Predict do
   end
 
   @doc false
+  # Predictions given, with one column per class. A single one (what a sigmoid gives) is
+  # the probability of class 1, or its logit; the others are left as they are.
+  def columns(%Nx.Tensor{} = p) do
+    case Nx.shape(p) do
+      {n} -> p |> Nx.reshape({n, 1}) |> probabilities()
+      {_, 1} -> probabilities(p)
+      _ -> p
+    end
+  end
+
+  @doc false
   def probabilities(out, kind \\ :auto) do
     out = out |> Nx.as_type(:f32) |> Nx.reshape({Nx.axis_size(out, 0), :auto})
 

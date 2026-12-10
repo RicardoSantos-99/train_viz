@@ -31,6 +31,10 @@ it off); the widget shows:
 | after each epoch (above 25%) | validation, gradients or weight copies | a smaller validation set or `gradients:` sample, `params: false` |
 | Tycho (above 10%) | step events too frequent | a larger `every:` |
 
+The steps of a small network take a tenth of a millisecond, and most of the time is then
+around them. That is worth a note, not a warning: each finding says how much time it took in
+all, and it is a warning from 5 seconds on.
+
 `Tycho.Performance` is the same without Kino: feed it the events' `meta` and ask for
 `summary/1`.
 

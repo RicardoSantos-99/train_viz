@@ -14,7 +14,54 @@
   training repeated with another seed was "better" in up to 74% of the pairs, the more
   examples the more often, and only the end of a guide warned of it.
 * `Tycho.Versus` is faster: 20 thousand examples took 1.5 s and take 0.2.
-* Fixed: the first and last labels of the axis of `Tycho.Kino.Versus` could be cut.
+* **The data check sees a feature that gives the class away** (`target_leak`, until now only
+  for numeric targets): by its AUC, and by how many rows a rule on it alone gets right. The
+  report has every feature under `:separations`, and the Classes tab the first ten.
+* **The data check compares the classes of train and test** (`class_shift`): shares further
+  apart than a random split leaves them.
+* **Ids of words are not measures**: a table of integers that looks like ids gets no findings
+  about scales, extreme values, constant columns or drift, and the slices are not searched by
+  ranges of them ("word 7 ≤ 412"). `tokens:` in `Tycho.Data.check/3` and its widget, and
+  `discover: true` in `Tycho.Slices`, when the guess is wrong.
+* **The one column of a sigmoid is understood** wherever predictions are given:
+  `Tycho.Slices.find/4`, `Tycho.Calibration` and `Tycho.Examples.emit/3`. `Tycho.Calibration`
+  also takes its labels as a tensor or one-hot rows.
+* **`error: :log_loss`** in `Tycho.Slices` and `Tycho.Versus.models/4`: the loss of a
+  classifier, which also counts how sure a wrong answer was.
+* `Tycho.Calibration.observe/3` gives the `:findings` of a model already trained.
+
+**Changed: fewer false alarms**
+
+* A group that "got worse while the average held" is now told by comparing the last quarter
+  of the epochs with its best quarter before, and not with its 3 best epochs, which are lucky
+  for some group every time. All the groups told of are compared with the same moment, so two
+  classes that only trade errors are no longer both said to get worse, and the finding says
+  which group improved meanwhile.
+* Waiting for data, Tycho's own events and the work after each epoch are notes, and not
+  warnings, until they have taken 5 seconds in all. The finding says how much it was.
+* A noisy loss and a plateau are not told once less than 3% of the first loss is left, nor
+  very large updates in an epoch whose loss fell.
+* Copied test rows are critical from 5% of the test set, a warning from 1%, and a note below.
+* A target is capped when its last value holds 3 times the rows of the ones next to it: a
+  count has many rows at 1 and nothing was cut. A flag that is rarely on is no longer an
+  extreme value.
+* `Tycho.Kino.Attribution` starts from the mean of the rows for tables (`baseline: :mean`),
+  and not from zeros, an example that cannot exist when the features are in their own units.
+  Images still start from black.
+
+**Fixed**
+
+* `Tycho.Slices.find/4` took every prediction given as one column for class 0, without a
+  word: the errors it found were of a model that always says no. `find/4` with a function in
+  `error:` now gets two probabilities there, as `track/4` did.
+* `Tycho.Versus` could tell the group of a class twice, with two answers.
+* `Tycho.Calibration.scale/2` returned ones for a single column.
+* `Tycho.Attribution` says that ids looked up in an embedding have no gradient, instead of
+  failing to compile.
+* `Tycho.Kino.Embeddings` cut the points beyond the edge of the plot.
+* The hint of `Tycho.Performance` suggested EXLA to who was using it.
+* The error of a target that is not finite after `inverse:` says that this is why.
+* The first and last labels of the axis of `Tycho.Kino.Versus` could be cut.
 
 ## 0.2.0 (2026-12-10)
 

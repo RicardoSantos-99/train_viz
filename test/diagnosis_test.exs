@@ -68,6 +68,22 @@ defmodule Tycho.DiagnosisTest do
     assert Diagnosis.summary(state).headline == "Nothing serious found (1 note)."
   end
 
+  test "a run that compiles with EXLA is not told to" do
+    timing = %{steps: 100, compute: 1.0, data: 0.01, overhead: 0.01, seconds: 1.02}
+
+    hint = fn start ->
+      Diagnosis.new()
+      |> Diagnosis.observe(%{}, Map.put(start, :type, :start))
+      |> Diagnosis.observe(%{"loss" => 1.0}, %{type: :epoch, epoch: 0, timing: timing})
+      |> Diagnosis.findings()
+      |> Enum.find(&(&1.id == "compute"))
+      |> Map.fetch!(:hint)
+    end
+
+    assert hint.(%{}) =~ "EXLA" and hint.(%{compiler: "Nx.Defn.Evaluator"}) =~ "EXLA"
+    refute hint.(%{compiler: "EXLA"}) =~ "EXLA"
+  end
+
   test "the same finding from two reporters of a source is listed once" do
     finding = %{id: "underconfident", level: "info", title: "Underconfident", detail: "same"}
 

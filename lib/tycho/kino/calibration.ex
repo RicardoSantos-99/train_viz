@@ -146,7 +146,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       ctx =
         assign(ctx,
-          observations: [Map.drop(obs, [:bins, :classes]) | a.observations],
+          observations: [Map.drop(obs, [:bins, :classes, :findings]) | a.observations],
           epochs: [view | a.epochs],
           pending: [view | a.pending],
           run: run,

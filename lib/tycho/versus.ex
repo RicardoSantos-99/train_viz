@@ -118,8 +118,8 @@ defmodule Tycho.Versus do
       runs**, the seeds left out;
     * `:wins`: `%{rows: [first, even, second], groups: the same or nil}`: on how many each
       errs less;
-    * `:groupings`: per `:by`, its `name` and `groups`: `%{label, count, units, errors, diff,
-      interval, better, runs}`;
+    * `:groupings`: per `:by`, its `name` and `groups`: `%{label, text, count, units, errors,
+      diff, interval, better, runs}`, `text` the group as a condition ("age < 30");
     * `:found`: the slices: the same, with `text`, `conditions`, `share`, `rows` and
       `confirm` (the same measures on the rows kept aside, and `held`);
     * `:examples`: for each model, those it beats the other by most: `%{row, errors, diff}`;
@@ -454,7 +454,10 @@ defmodule Tycho.Versus do
 
       groups =
         for {label, j} <- Enum.with_index(g.labels) do
-          rows |> Map.get(j, []) |> measured(@level / count, ctx) |> Map.put(:label, label)
+          rows
+          |> Map.get(j, [])
+          |> measured(@level / count, ctx)
+          |> Map.merge(%{label: label, text: Slices.condition_text(g, label)})
         end
 
       %{name: g.name, groups: groups}
@@ -934,7 +937,7 @@ defmodule Tycho.Versus do
       for g <- r.groupings,
           x <- g.groups,
           x.better != nil and x.better != r.better,
-          do: Map.put(x, :text, group_text(g, x.label))
+          do: x
 
     told =
       for {name, list} <- Enum.group_by(against, & &1.better) do
@@ -960,7 +963,7 @@ defmodule Tycho.Versus do
           x <- g.groups,
           x.better == nil and x.count > 0,
           x.runs.better not in [nil, r.runs.better],
-          do: Map.put(x, :text, group_text(g, x.label))
+          do: x
 
     for {name, list} <- Enum.group_by(against, & &1.runs.better) do
       [x | rest] = Enum.sort_by(list, &(-abs(&1.diff)))
@@ -998,10 +1001,6 @@ defmodule Tycho.Versus do
         _ -> "runs."
       end
   end
-
-  # The ranges and values of a feature already say its name.
-  defp group_text(%{name: name}, label),
-    do: if(String.contains?(label, name), do: label, else: "#{name} = #{label}")
 
   defp more([]), do: ""
 
@@ -1043,8 +1042,9 @@ defmodule Tycho.Versus do
 
   defp found_findings(r, _search) do
     {kept, failed} = Enum.split_with(r.found, &(&1.confirm == nil or &1.confirm.held))
-    # A group given is told once, as such.
-    kept = Enum.reject(kept, &(&1.confirm == nil and {&1.text, told_better(&1)} in given(r)))
+    # A group given is told once, as such: found again, it would be judged by the level of
+    # all the conditions searched, and could seem to say something else.
+    kept = Enum.reject(kept, &(&1.confirm == nil and &1.text in given(r)))
 
     told =
       kept
@@ -1056,7 +1056,7 @@ defmodule Tycho.Versus do
         at = s.confirm || s
         # Only of these runs: so it says.
         these? = r.runs != nil and better == nil
-        name = told || towards
+        name = told || ahead(r, s) || towards
 
         title =
           if these?,
@@ -1100,7 +1100,7 @@ defmodule Tycho.Versus do
         x <- g.groups,
         better = told_better(x),
         better != if(x.better, do: r.better, else: r.runs.better),
-        do: {group_text(g, x.label), better}
+        do: x.text
   end
 
   # Who does better in it: for sure, or at least in these runs.
@@ -1109,10 +1109,19 @@ defmodule Tycho.Versus do
     x.better || (at.runs && at.runs.better)
   end
 
-  defp slice_title(r, %{better: nil, towards: towards, text: text}) do
+  # The one that does better in all the rows, when it errs less here too.
+  defp ahead(r, slice) do
+    [first, second] = (slice[:confirm] || slice).errors
+    better = if first < second, do: hd(r.names), else: List.last(r.names)
+    overall = r.better || (r.runs && r.runs.better)
+    if better == overall and first != second, do: better
+  end
+
+  defp slice_title(r, %{better: nil, towards: towards, text: text} = slice) do
     cond do
       r.better == nil -> "The difference leans to #{towards} where #{text}"
       towards == r.better -> "#{r.better} looks further ahead where #{text}"
+      ahead(r, slice) -> "#{r.better} looks ahead by less where #{text}"
       true -> "#{r.better} is not clearly ahead where #{text}"
     end
   end

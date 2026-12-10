@@ -18,7 +18,7 @@ defmodule Tycho.Attribution do
 
       explain = Tycho.Attribution.explainer(model)
       result = explain.(params, x[3..3], class: 7, method: :integrated)
-      result.attribution   # the shape of the example: red where it pushed toward 7
+      result.attribution   # the shape of the example: above 0 where it pushed toward 7
 
   Methods:
 
@@ -39,14 +39,19 @@ defmodule Tycho.Attribution do
   output as it is.
 
   Works with Axon models (anything `Nx.Defn.grad` can go through: dense, convolutions,
-  normalization...) and `Tycho.Topology`.
+  normalization...) and `Tycho.Topology`. Not with an embedding of ids (the words of a
+  text): between word 12 and word 13 there is nothing, so no gradient either, and it raises.
+  There, replace one word at a time by the padding and see how much the prediction moves.
 
   ## Options of the explainer's function
 
     * `:class`: the class to explain (default: the predicted one); for a single output,
       0 or 1;
     * `:method`: as above;
-    * `:baseline`: `:zeros` (default), a number, or a tensor of the example's shape;
+    * `:baseline`: `:zeros` (default), a number, or a tensor of the example's shape. It
+      should be an example with nothing to say: a black image is one, and so are zeros when
+      the features are standardized, but nobody has an age and an income of 0. For features
+      in their own units, give the mean of each (`Nx.mean(x, axes: [0])`);
     * `:steps`: points along the path for `:integrated` (default 32).
 
   ## Result
@@ -74,6 +79,7 @@ defmodule Tycho.Attribution do
   the options of each call.
   """
   def explainer(model, opts \\ []) do
+    differentiable!(model)
     compiled = compiled(model, Keyword.get(opts, :output, :logits))
 
     prepare =
@@ -136,6 +142,17 @@ defmodule Tycho.Attribution do
       }
     end
   end
+
+  defp differentiable!(%{__struct__: Axon, nodes: nodes}) do
+    if Enum.any?(nodes, fn {_id, node} -> node.op_name == :embedding end) do
+      raise ArgumentError,
+            "this model looks its input up in an embedding: x holds ids, and the gradient by " <>
+              "an id does not exist. To see which ones a prediction depends on, replace one at " <>
+              "a time by the padding id and predict again"
+    end
+  end
+
+  defp differentiable!(_), do: :ok
 
   # ∂/∂x of Σ (scores(x) · onehot), summed over the batch: each row's own gradient.
   defp gradient(scores, params, x, onehot) do

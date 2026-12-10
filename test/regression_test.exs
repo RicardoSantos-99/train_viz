@@ -46,6 +46,15 @@ defmodule Tycho.RegressionTest do
     assert [%{"index" => 40} | _] = Regression.rows(result)
   end
 
+  test "a target that inverse: makes infinite says why" do
+    y = Nx.tensor([1.0, 500.0])
+    assert Regression.targets!(y) == [1.0, 500.0]
+
+    assert_raise ArgumentError, ~r/after inverse:/, fn ->
+      Regression.targets!(y, inverse: &Nx.exp/1)
+    end
+  end
+
   test "follows an Axon training; output and inverse" do
     key = Nx.Random.key(3)
     {x, key} = Nx.Random.uniform(key, -1.0, 1.0, shape: {200, 2})

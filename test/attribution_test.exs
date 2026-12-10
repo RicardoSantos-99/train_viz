@@ -65,6 +65,13 @@ defmodule Tycho.AttributionTest do
     assert Attribution.explainer(model()).(s, x, baseline: 1.0).class == predicted
   end
 
+  test "ids looked up in an embedding have no gradient, and it says so" do
+    m =
+      Axon.input("t", shape: {nil, 5}) |> Axon.embedding(20, 4) |> Axon.flatten() |> Axon.dense(2)
+
+    assert_raise ArgumentError, ~r/x holds ids/, fn -> Attribution.explainer(m) end
+  end
+
   test "a single sigmoid output: class 0 is the opposite of class 1" do
     m = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
     {init, _} = Axon.build(m, seed: 0)
@@ -158,6 +165,23 @@ defmodule Tycho.Kino.AttributionTest do
     widget = Tycho.Kino.Attribution.new(m, x, features: ~w(a b c), id: :attr_tab)
     data = connect(widget)
     assert data.values == [[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]] and data.images == nil
+
+    # A table starts from the mean of its rows: here the score is its sum.
+    assert data.baseline == "the mean of the rows given"
+    params = %{"dense_0" => %{"kernel" => Nx.broadcast(1.0, {3, 1}), "bias" => Nx.tensor([0.0])}}
+    Tycho.emit(%{}, %{type: :start, params: params})
+    assert_broadcast_event(widget, "epochs", %{epochs: [%{key: 0}]}, 2000)
+
+    push_event(widget, "explain", %{
+      "example" => 0,
+      "key" => 0,
+      "method" => "integrated",
+      "class" => 1
+    })
+
+    assert_receive {:event, "explained", %{values: values, baseline_score: baseline}, _}, 5000
+    assert_in_delta baseline, 3.5, 1.0e-5
+    for {v, d} <- Enum.zip(values, [0.5, 0.5, 1.5]), do: assert_in_delta(v, d, 1.0e-4)
 
     assert_raise ArgumentError, ~r/needs 3 names/, fn ->
       Tycho.Kino.Attribution.new(m, x, features: ~w(a b), id: :attr_bad)

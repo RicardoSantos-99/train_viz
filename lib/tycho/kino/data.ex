@@ -15,7 +15,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     correlation with it.
 
     Options: those of `Tycho.Data.check/3` (`:test`, `:features`, `:classes`,
-    `:image`, `:samples`, `:task`).
+    `:image`, `:tokens`, `:samples`, `:task`).
     """
 
     use Kino.JS
@@ -99,6 +99,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         duplicates: r.duplicates,
         leakage: r.leakage,
         outliers: r.outliers,
+        tokens: r.tokens,
+        separations: Enum.take(r.separations, 10),
         target: r.target,
         means: means(r),
         train: rows_view(x, y, Enum.uniq(train_rows), r.image, names),

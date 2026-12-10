@@ -11,12 +11,12 @@ defmodule Tycho.Health do
   | `diverging`   | critical | the loss is more than 5× its starting value                  |
   | `exploding`   | critical | a layer's gradient norm is huge or 100× its first value       |
   | `spikes`      | warning  | the loss jumps far above its recent values, again and again   |
-  | `noisy`       | warning  | the loss bounces a lot and is not going down                 |
+  | `noisy`       | warning  | the loss bounces a lot and is not going down (and is not yet near 0) |
   | `overfitting` | warning  | validation got worse for 3+ epochs while training improved    |
   | `dead`        | warning  | half or more of a ReLU layer outputs zero for every input     |
-  | `big_updates` | warning  | an epoch changed a layer's weights by more than 50%           |
+  | `big_updates` | warning  | an epoch changed a layer's weights by more than 50%, and the loss did not fall |
   | `vanishing`   | warning  | a layer's gradient norm is practically zero, or 10⁴× below the largest |
-  | `plateau`     | info     | the training loss improved less than 0.5% in 5 epochs        |
+  | `plateau`     | info     | the training loss improved less than 0.5% in 5 epochs (and is not yet near 0) |
   | `frozen`      | info     | a layer's weights stopped changing for 3 epochs               |
   | `some_dead`   | info     | a quarter or more of a ReLU layer does (`:dead` moves both)   |
 
@@ -180,7 +180,9 @@ defmodule Tycho.Health do
     {recent_mean, _} = mean_sd(recent)
     {older_mean, _} = mean_sd(older)
 
-    if mean > 0 and sd / mean > 0.25 and recent_mean >= older_mean * 0.98 do
+    # Near 0 the few examples still wrong decide the loss of a batch: it always bounces.
+    if mean > 0 and sd / mean > 0.25 and recent_mean >= older_mean * 0.98 and
+         not learned?(state, mean) do
       raise_alert(
         state,
         "noisy",
@@ -224,13 +226,21 @@ defmodule Tycho.Health do
     |> dead(meta[:params], where)
   end
 
+  # Almost all of the loss it started with is gone.
+  defp learned?(%{first: [_ | _] = first}, loss), do: loss < 0.03 * median(first)
+
+  defp learned?(%{epochs: [{_, first, _} | _]}, loss) when is_number(first),
+    do: loss < 0.03 * first
+
+  defp learned?(_, _), do: false
+
   defp plateau(state, where) do
     series = for {_, t, _} <- state.epochs, is_number(t), do: t
 
     with true <- length(series) >= 6,
          [last | _] = rev = Enum.reverse(series),
          before = Enum.at(rev, 5),
-         true <- before > 0 and last > 0.02,
+         true <- before > 0 and last > 0.02 and not learned?(state, min(before, last)),
          true <- (before - last) / before < 0.005 do
       raise_alert(
         state,
@@ -387,7 +397,7 @@ defmodule Tycho.Health do
     frozen = for n <- names, still[n] >= 3, do: n
 
     state =
-      if big != [] do
+      if big != [] and not falling?(state) do
         raise_alert(
           state,
           "big_updates",
@@ -413,6 +423,15 @@ defmodule Tycho.Health do
       )
     else
       resolve(state, "frozen")
+    end
+  end
+
+  # Did the training loss go down in this epoch? Weights that start small (those of an
+  # embedding) multiply in the first epochs of a training that goes well.
+  defp falling?(%{epochs: epochs}) do
+    case epochs |> Enum.take(-2) |> Enum.map(&elem(&1, 1)) do
+      [before, last] when is_number(before) and is_number(last) -> last < 0.98 * before
+      _ -> false
     end
   end
 

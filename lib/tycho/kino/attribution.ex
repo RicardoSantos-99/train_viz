@@ -21,8 +21,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     on what the network learned to look at.
 
     For integrated gradients the widget also checks *completeness*: the attributions add
-    up to the change in the class score from the baseline (a black image, or zeros) to
-    the example.
+    up to the change in the class score from the baseline (a black image, or the mean of
+    each feature) to the example.
 
     It needs the weights in the epoch events (the default of `Tycho.Axon.attach/2`).
     A new run (`:start` event) starts over.
@@ -34,7 +34,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:features`: names for the inputs, when they are not images;
       * `:image`: how to draw an example (see `Tycho.Image`; guessed by default,
         `false` for bars);
-      * `:baseline`: `:zeros` (default), a number, or a tensor of one example's shape;
+      * `:baseline`: where the path of integrated gradients starts: `:zeros` (the default
+        for images), `:mean`, the mean of the rows of `x` (the default for the others), a
+        number, or a tensor of one example's shape;
       * `:steps`: points along the path for integrated gradients (default 32);
       * `:output`: `:logits` (default) or `:probabilities`, see
         `Tycho.Attribution.explainer/2`;
@@ -76,6 +78,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           Image.layout(x, if(option in [nil, true], do: nil, else: option))
         end
 
+      baseline = Keyword.get(opts, :baseline, if(images, do: :zeros, else: :mean))
+      explain = Attribution.explainer(model, Keyword.take(opts, [:output]))
       width = x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
       names = opts[:features]
       features = names && Enum.map(names, &to_string/1)
@@ -90,14 +94,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         images: images,
         features: features,
         values: if(!images, do: x |> Nx.reshape({Nx.axis_size(x, 0), :auto}) |> Nx.to_list()),
-        linked: link != nil
+        linked: link != nil,
+        baseline: baseline_text(baseline)
       }
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           client: client,
-          explain: Attribution.explainer(model, Keyword.take(opts, [:output])),
-          options: Keyword.take(opts, [:baseline, :steps]),
+          explain: explain,
+          options:
+            opts |> Keyword.take([:steps]) |> Keyword.put(:baseline, from(baseline, all.x)),
           layout: layout,
           x: x,
           keep: opts[:keep],
@@ -122,6 +128,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget
     end
+
+    defp from(:mean, x), do: x |> Nx.mean(axes: [0]) |> Nx.backend_copy(Nx.BinaryBackend)
+    defp from(given, _x), do: given
+
+    defp baseline_text(:zeros), do: "all zeros"
+    defp baseline_text(:mean), do: "the mean of the rows given"
+    defp baseline_text(n) when is_number(n), do: "#{n} everywhere"
+    defp baseline_text(_), do: "the one given"
 
     @impl true
     def init(opts, ctx) do

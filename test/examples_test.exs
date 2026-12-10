@@ -169,6 +169,10 @@ defmodule Tycho.ExamplesTest do
     assert %{epochs: [3], examples: [%{index: 0, label: 1, right: true}]} =
              Tycho.Examples.result(tracker)
 
+    # The one column of a sigmoid: the probability of class 1.
+    Tycho.Examples.emit(Nx.tensor([[0.8]]), Nx.tensor([1]), run: "elsewhere", epoch: 4)
+    assert %{examples: [%{label: 1, right: true}]} = Tycho.Examples.result(tracker)
+
     assert_raise ArgumentError, ~r/probs: expected \{2, classes\}/, fn ->
       Tycho.Examples.emit(probs, Nx.tensor([0, 1]))
     end

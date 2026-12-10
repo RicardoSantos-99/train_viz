@@ -1,4 +1,7 @@
 defmodule Tycho.Performance do
+  # Seconds lost in a whole run that are not worth a warning.
+  @little 5
+
   @moduledoc """
   Where the time of a training goes, from the `meta.timing` of the events of
   `Tycho.Axon` (see "Timing" there), and what is slowing it down.
@@ -26,15 +29,20 @@ defmodule Tycho.Performance do
       batches or a smaller model change.
 
   The first step is kept apart: it compiles the model (with EXLA, often seconds).
+
+  Each finding says how much time that took so far. Under #{@little} seconds in all it is a
+  note (`"info"`) and not a warning: in a small network, whose steps take a tenth of a
+  millisecond, most of the time is always around them, and nobody is waiting for it.
   """
 
-  defstruct intervals: [], epochs: [], first_step: nil, batch_size: nil, max: 600
+  defstruct intervals: [], epochs: [], first_step: nil, batch_size: nil, compiler: nil, max: 600
 
   @doc "A new accumulator. `:batch_size` turns steps per second into samples per second."
   def new(opts \\ []), do: %__MODULE__{batch_size: opts[:batch_size]}
 
   @doc "Takes in one event's meta (others than start, step and epoch are ignored)."
-  def observe(%__MODULE__{} = perf, %{type: :start}), do: %{new() | batch_size: perf.batch_size}
+  def observe(%__MODULE__{} = perf, %{type: :start} = meta),
+    do: %{new() | batch_size: perf.batch_size, compiler: meta[:compiler]}
 
   def observe(%__MODULE__{} = perf, %{type: :step, timing: %{steps: n} = t} = meta) when n > 0 do
     interval = %{
@@ -170,6 +178,7 @@ defmodule Tycho.Performance do
     data = share(s.data, steps_time)
     overhead = share(s.overhead, steps_time)
     after_epoch = share(s.params + s.gradients + s.validation, total)
+    spent = spent(perf)
 
     found =
       [
@@ -177,19 +186,19 @@ defmodule Tycho.Performance do
           {data,
            finding(
              "data",
-             "warning",
+             level(spent.data),
              "Waiting for data",
-             "#{pct(data)} of each step is spent between steps (#{ms(s.data / w.steps)} against #{ms(s.compute / w.steps)} of computation): the next batch is slow to arrive.",
+             "#{pct(data)} of each step is spent between steps (#{ms(s.data / w.steps)} against #{ms(s.compute / w.steps)} of computation): the next batch is slow to arrive. #{in_all(spent.data)}",
              "Build the batches before training (Nx.to_batched/2 on tensors already in memory), move decoding and augmentation out of the stream or into a defn, or use larger batches. A slow handler of your own on :iteration_completed shows up here too."
            )},
-        after_epoch > 0.25 && {after_epoch, after_epoch_finding(s, after_epoch)},
+        after_epoch > 0.25 && {after_epoch, after_epoch_finding(s, after_epoch, spent.after)},
         overhead > 0.1 &&
           {overhead,
            finding(
              "overhead",
-             "warning",
+             level(spent.overhead),
              "Tycho's own events",
-             "#{pct(overhead)} of each step goes to Tycho's step events and the widgets listening to them.",
+             "#{pct(overhead)} of each step goes to Tycho's step events and the widgets listening to them. #{in_all(spent.overhead)}",
              "Emit less often: a larger every: in Tycho.Axon.attach/2."
            )}
       ]
@@ -205,7 +214,7 @@ defmodule Tycho.Performance do
             "info",
             "The computation is the limit",
             "#{pct(share(s.compute, total))} of the time is the training steps themselves (#{ms(s.compute / max(w.steps, 1))} a step): nothing around them is slowing the training down.",
-            "To go faster: a compiler such as EXLA if the model runs on Nx's default backend, larger batches (more samples per step for about the same time on a parallel device), a smaller model, or a GPU."
+            "To go faster: #{compiler_text(perf.compiler)}larger batches (more samples per step for about the same time on a parallel device), a smaller model, or a GPU."
           )
         ]
       else
@@ -215,7 +224,27 @@ defmodule Tycho.Performance do
     found ++ compile_finding(perf, w)
   end
 
-  defp after_epoch_finding(s, share) do
+  # What went to each of them since the start.
+  defp spent(%{epochs: [_ | _] = epochs}) do
+    sum = fn key -> epochs |> Enum.map(&(&1[key] || 0)) |> Enum.sum() end
+    %{data: sum.(:data), overhead: sum.(:overhead), after: sum.(:after)}
+  end
+
+  defp spent(%{intervals: intervals}) do
+    sum = fn key -> intervals |> Enum.map(& &1[key]) |> Enum.sum() end
+    %{data: sum.(:data), overhead: sum.(:overhead), after: 0}
+  end
+
+  defp level(seconds), do: if(seconds < @little, do: "info", else: "warning")
+  defp in_all(seconds), do: "In all, #{secs(seconds)} so far."
+
+  # Already compiled, or not known.
+  defp compiler_text(compiler) when compiler in [nil, "nil", "Nx.Defn.Evaluator"],
+    do: "a compiler such as EXLA if the model runs on Nx's default backend, "
+
+  defp compiler_text(_), do: ""
+
+  defp after_epoch_finding(s, share, spent) do
     {name, seconds, hint} =
       [
         {"the validation", s.validation,
@@ -229,9 +258,9 @@ defmodule Tycho.Performance do
 
     finding(
       "after_epoch",
-      "warning",
+      level(spent),
       "Work after each epoch",
-      "#{pct(share)} of each epoch comes after its steps, mostly #{name} (#{secs(seconds)}).",
+      "#{pct(share)} of each epoch comes after its steps, mostly #{name} (#{secs(seconds)}). #{in_all(spent)}",
       hint
     )
   end

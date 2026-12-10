@@ -352,7 +352,7 @@ defmodule Tycho.Examples do
   Emits one epoch's observation of the examples as an `:examples` event, for a training
   that computes its own predictions (a loop without `Tycho.Axon`; the Python
   package's `Run.examples` sends the same event): `probs` the model's probabilities
-  (`{n, classes}`), `labels` the class indices (or one-hot rows). `track/1` and
+  (`{n, classes}`, or the one column of a sigmoid), `labels` the class indices (or one-hot rows). `track/1` and
   `Tycho.Kino.Examples.new/1` follow these events.
 
   Options: `:run`, `:epoch`, `:index` (the rows of the examples in the data; default
@@ -360,7 +360,7 @@ defmodule Tycho.Examples do
   """
   def emit(probs, labels, opts \\ []) do
     Tycho.Args.options!(opts, ~w(run epoch index)a, "Tycho.Examples.emit/3")
-    probs = Tycho.Args.tensor!(probs, "probs")
+    probs = probs |> Tycho.Args.tensor!("probs") |> Tycho.Predict.columns()
     labels = labels!(Tycho.Args.tensor!(labels, "labels"), "Tycho.Examples.emit/3")
     n = length(labels)
 

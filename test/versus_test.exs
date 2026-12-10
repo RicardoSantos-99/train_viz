@@ -561,6 +561,26 @@ defmodule Tycho.VersusTest do
       assert length(v.examples["new"]) == min(20, only_new)
     end
 
+    test "the group of a class is told once, named or not", c do
+      # The bias of one favors class 0 and that of the other class 1.
+      lean = fn by -> put_in(c.params.(1.0), ["out", "bias"], Nx.tensor([by, -by])) end
+      pair = [old: {c.model, lean.(0.5)}, new: {c.model, lean.(-0.5)}]
+
+      for classes <- [nil, ~w(no yes)] do
+        opts = if classes, do: [classes: classes], else: []
+        v = Versus.models(pair, c.x, c.y, opts)
+
+        [zero, one] =
+          if classes, do: ["class = no", "class = yes"], else: ["class = 0", "class = 1"]
+
+        assert [%{groups: [%{text: ^zero, better: "old"}, %{text: ^one, better: "new"}]}] =
+                 v.groupings
+
+        for text <- [zero, one],
+            do: assert(length(String.split(v.text, "where #{text}.")) == 2, v.text)
+      end
+    end
+
     test "several runs of each, the same as comparing their errors", c do
       old = for w <- [0.25, 0.3, 0.35], do: {c.model, c.params.(w)}
       new = for w <- [0.8, 0.9, 0.85], do: {c.model, c.params.(w)}

@@ -64,7 +64,13 @@ defmodule Tycho.Diagnosis do
   def observe(state, measurements, meta) do
     case meta do
       %{type: :start} ->
-        %{new(state.opts) | reported: drop_computed(state.reported)}
+        fresh = new(state.opts)
+
+        %{
+          fresh
+          | reported: drop_computed(state.reported),
+            perf: Performance.observe(fresh.perf, meta)
+        }
 
       %{type: :findings, findings: findings} ->
         source = to_string(Map.get(meta, :source, "other"))

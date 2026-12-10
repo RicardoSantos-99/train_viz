@@ -44,6 +44,15 @@ tracker = Tycho.Calibration.track(model, x_val, y_val)
 Tycho.Calibration.result(tracker).findings
 ```
 
+Or after it, for a model you already have:
+
+```elixir
+probs = Axon.predict(model, state, x_test)
+Tycho.Calibration.observe(probs, y_test).findings
+```
+
+The probabilities are one column per class, or the single one of a sigmoid.
+
 ## What the numbers mean
 
 * **ECE** (expected calibration error): the gap between confidence and accuracy in

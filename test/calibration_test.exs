@@ -60,6 +60,41 @@ defmodule Tycho.CalibrationTest do
     end
   end
 
+  test "one column of probabilities, and labels as tensors or one-hot rows" do
+    {probs, labels} = honest(200)
+    expected = Calibration.measure(probs, labels)
+    column = probs[[.., 1..1]]
+    onehot = Nx.equal(Nx.new_axis(Nx.tensor(labels), 1), Nx.iota({1, 2}))
+
+    for p <- [column, Nx.flatten(column)],
+        y <- [labels, Nx.tensor(labels), Nx.tensor(labels) |> Nx.new_axis(1), onehot] do
+      m = Calibration.measure(p, y)
+      assert_in_delta m.nll, expected.nll, 1.0e-5
+      assert m.accuracy == expected.accuracy
+    end
+
+    # Scaled, it keeps its shape, and says the same as the two columns.
+    for p <- [column, Nx.flatten(column)] do
+      scaled = Calibration.scale(p, 2.0)
+      assert Nx.shape(scaled) == Nx.shape(p)
+      gap = Nx.subtract(Nx.flatten(scaled), Calibration.scale(probs, 2.0)[[.., 1]])
+      assert gap |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number() < 1.0e-5
+    end
+
+    assert Calibration.temperature(column, Nx.tensor(labels)).t > 0.5
+  end
+
+  test "what a model already trained says of itself, in words" do
+    {probs, labels} = honest()
+    assert [%{id: "calibrated"}] = Calibration.observe(probs, labels).findings
+    sharp = Calibration.scale(probs, 0.4)
+
+    assert "overconfident" in Enum.map(
+             Calibration.observe(sharp[[.., 1]], labels).findings,
+             & &1.id
+           )
+  end
+
   test "temperature: finds the sharpening, keeps every prediction" do
     {probs, labels} = honest()
     assert Calibration.measure(probs, labels).ece < 0.03

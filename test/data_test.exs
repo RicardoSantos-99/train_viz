@@ -44,6 +44,10 @@ defmodule Tycho.DataTest do
     assert [0, 200] in r.leakage.pairs
     assert r.duplicates.rows == 10 and r.duplicates.conflicting == 2
     assert [20, 100] in r.duplicates.conflicting_examples
+    assert find(r, "conflicting").detail =~ "2 groups of identical training rows do not agree"
+    one = Data.check(Nx.tensor([[1.0], [1.0], [2.0]]), Nx.tensor([0, 1, 0]))
+    assert find(one, "conflicting").detail =~ "1 group of identical training rows does not"
+    assert find(one, "duplicates").detail =~ "1 training row (33.3%) is a copy of another one."
 
     assert [%{name: "cat", train: 358, test: 90}, %{name: "dog", train: 42, test: 10}] =
              r.classes
@@ -103,6 +107,129 @@ defmodule Tycho.DataTest do
 
     assert_raise ArgumentError, ~r/2 names/, fn -> Data.check(x, nil, features: ["a"]) end
     assert_raise ArgumentError, ~r/rows/, fn -> Data.check(x, Nx.tensor([0, 1])) end
+  end
+
+  defp ids(report), do: Enum.map(report.findings, & &1.id)
+  defp find(report, id), do: Enum.find(report.findings, &(&1.id == id))
+
+  describe "a feature that gives the class away" do
+    setup do
+      {noise, _} = Nx.Random.normal(Nx.Random.key(8), shape: {600, 3})
+      %{noise: noise, names: ["a", "b", "c", "after"]}
+    end
+
+    test "two classes: by its AUC, and worse the closer it gets", %{noise: noise, names: names} do
+      y = Nx.tensor(for i <- 0..599, do: if(rem(i, 4) == 0, do: 1, else: 0))
+
+      report = fn from_class ->
+        x = Nx.concatenate([noise, Nx.new_axis(from_class, 1)], axis: 1)
+        Data.check(x, y, features: names, classes: ["stays", "leaves"])
+      end
+
+      # A score given after they left, with some noise: 2.7 sd apart.
+      r = report.(Nx.add(Nx.multiply(y, 2.7), noise[[.., 0]]))
+
+      assert [%{name: "after", class: class, auc: auc, alone: alone, base: 0.75} | _] =
+               r.separations
+
+      assert class in [0, 1] and auc > 0.9 and auc < 0.99 and alone > 0.85
+      assert %{level: "warning", title: title, detail: detail} = find(r, "target_leak")
+      assert title == "Features that almost give the class away"
+      assert detail =~ "(after, AUC 0.9"
+      assert detail =~ "Always saying the most common class gets 75.0%."
+
+      r = report.(Nx.multiply(y, 10))
+
+      assert %{level: "critical", title: "Features that give the class away"} =
+               find(r, "target_leak")
+
+      # A good feature is not a leak.
+      refute "target_leak" in ids(report.(Nx.add(y, noise[[.., 0]])))
+    end
+
+    test "more classes: an index of the class, whose middle has an AUC of 0.5", c do
+      y = Nx.tensor(for i <- 0..599, do: rem(i, 3))
+      x = Nx.concatenate([c.noise, Nx.new_axis(Nx.multiply(y, 7), 1)], axis: 1)
+      r = Data.check(x, y, features: c.names)
+      assert hd(r.separations).alone == 1.0
+      assert find(r, "target_leak").detail =~ "100.0% of the rows (after)"
+
+      # One class far from the others is an easy class, not a leak.
+      far = Nx.multiply(Nx.equal(y, 0), 10)
+      x = Nx.concatenate([c.noise, Nx.new_axis(far, 1)], axis: 1)
+      refute "target_leak" in ids(Data.check(x, y, features: c.names))
+    end
+  end
+
+  test "classes with other shares in the test set" do
+    labels = fn counts -> Nx.tensor(for {k, c} <- Enum.with_index(counts), _ <- 1..k, do: c) end
+    x = fn y -> Nx.iota({Nx.size(y), 2}, type: :f32) end
+
+    check = fn train, test ->
+      {y, yt} = {labels.(train), labels.(test)}
+      find(Data.check(x.(y), y, test: {x.(yt), yt}), "class_shift")
+    end
+
+    assert %{level: "warning", detail: detail} = check.([260, 740], [375, 625])
+    assert detail =~ "Class 0 is 26.0% of the training rows and 37.5% of the test's"
+    assert %{level: "info"} = check.([2600, 7400], [330, 670])
+    # What chance does: between few rows, and between many.
+    assert check.([260, 740], [14, 26]) == nil
+    assert check.([26_00, 74_00], [275, 725]) == nil
+    # Ten classes, split at random.
+    assert check.(List.duplicate(100, 10), [12, 8, 10, 14, 6, 9, 11, 10, 13, 7]) == nil
+  end
+
+  test "ids of words are names, not measures" do
+    # Sentences of 4 to 12 words out of 5000, rare ones far apart, 0 to pad.
+    {ids, _} = Nx.Random.uniform(Nx.Random.key(2), shape: {300, 12})
+    ids = ids |> Nx.pow(4) |> Nx.multiply(4999) |> Nx.floor() |> Nx.add(1) |> Nx.as_type(:s64)
+    length = Nx.tensor(for i <- 0..299, do: [4 + rem(i, 9)])
+    x = Nx.select(Nx.less(Nx.iota({300, 12}, axis: 1), length), ids, 0)
+    y = Nx.tensor(for i <- 0..299, do: rem(i, 2))
+
+    r = Data.check(x, y, test: {x[0..1], y[0..1]})
+    assert r.tokens and r.drift == [] and r.outliers == [] and r.separations == []
+    # Copies are still copies.
+    assert ids(r) == ["leakage"]
+
+    r = Data.check(x, y, tokens: false)
+    refute r.tokens
+    assert "outliers" in ids(r)
+    refute Data.check(x, y, features: Enum.map(1..12, &"f#{&1}")).tokens
+    refute Data.check(Nx.as_type(x, :f32), y).tokens
+    # An integer table, each column with its own unit.
+    table = Nx.tensor(for i <- 0..299, do: [rem(i, 80), 20_000 + i * 100, rem(i, 5), rem(i, 2)])
+    refute Data.check(table, y).tokens
+
+    assert_raise ArgumentError, ~r/tokens: is true or false/, fn ->
+      Data.check(x, y, tokens: 5)
+    end
+  end
+
+  test "what is not worth a word" do
+    # A flag that is on in 1 row of 100 is far from its mean, and not an extreme value.
+    {noise, _} = Nx.Random.uniform(Nx.Random.key(4), shape: {1000, 1})
+    flag = Nx.equal(Nx.remainder(Nx.iota({1000, 1}), 100), 0)
+    assert ids(Data.check(Nx.concatenate([noise, flag], axis: 1))) == []
+
+    # A count has many rows at its smallest value, and at the ones next to it.
+    counts = Nx.tensor(for i <- 0..999, do: 1 + div(rem(i * 37, 1000), 12))
+    refute "target_capped" in ids(Data.check(noise, counts, task: :regression))
+    cut = Nx.min(counts, 60)
+    assert "target_capped" in ids(Data.check(noise, cut, task: :regression))
+
+    # 3 copies in 1000 test rows do not change the score.
+    y = Nx.broadcast(0, {1000})
+    {other, _} = Nx.Random.uniform(Nx.Random.key(5), shape: {1000, 1})
+
+    level =
+      &find(
+        Data.check(noise, y, test: {Nx.put_slice(other, [0, 0], noise[0..(&1 - 1)]), y}),
+        "leakage"
+      ).level
+
+    assert Enum.map([3, 20, 60], level) == ["info", "warning", "critical"]
   end
 
   describe "widget" do

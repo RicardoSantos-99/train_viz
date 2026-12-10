@@ -249,6 +249,7 @@ if Code.ensure_loaded?(Axon) do
               epoch: state.epoch,
               epochs: state.max_epoch,
               iterations: if(state.max_iteration > 0, do: state.max_iteration),
+              compiler: inspect(Nx.Defn.default_options()[:compiler]),
               run: run
             })
 
