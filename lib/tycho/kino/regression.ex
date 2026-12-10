@@ -26,6 +26,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Options: `:samples`, `:output`, `:inverse` (see `Tycho.Regression`), and:
       * `:features`: names for the input columns;
+      * `:text`: what each row of `x` says (a list with a string or a list of tokens per row,
+        or a function of a row), shown for each example, with the number of words as the
+        feature of the residual chart;
       * `:target`: a name for the target (default `"target"`);
       * `:link`: see `Tycho.Selection`: an example clicked here is picked in the
         other widgets on the same data, and one picked there is picked here;
@@ -37,7 +40,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS.Live
     use Tycho.Kino.Assets, "regression.js"
 
-    alias Tycho.Regression
+    alias Tycho.{Regression, Text}
 
     @flush 200
     @max_features 24
@@ -45,7 +48,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(samples output inverse features target link run id)a,
+        ~w(samples output inverse features text target link run id)a,
         "Tycho.Kino.Regression.new/4"
       )
 
@@ -53,14 +56,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       link = Tycho.Selection.link(Tycho.Args.tensor!(x, "x"), opts)
       {xs, setup} = Regression.prepare!(model, x, y, named(opts, Tycho.Args.tensor!(x, "x")))
       %{targets: targets, indices: indices} = setup
+      n = x |> Tycho.Args.tensor!("x") |> Nx.axis_size(0)
+      text = Text.rows!(opts[:text], xs, indices, n, "Tycho.Kino.Regression.new/4")
 
       client = %{
         n: length(targets),
         indices: indices,
         targets: Enum.map(targets, &round_sig/1),
         target: to_string(Keyword.get(opts, :target, "target")),
-        features: features(xs, opts[:features]),
-        inputs: inputs(xs),
+        features: if(text, do: ["words"], else: features(xs, opts[:features])),
+        inputs: if(text, do: [Enum.map(text, &words/1)], else: inputs(xs)),
+        texts: Text.for_client(text),
         linked: link != nil
       }
 
@@ -99,6 +105,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget
     end
+
+    defp words(entry), do: entry |> Text.words() |> Text.count()
 
     defp width(x), do: x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
 

@@ -64,13 +64,48 @@ slice found is followed back to the first epoch.
 It is a pointer to where to look, not a proof. Columns named with `:features` make it
 readable.
 
-A column of ids (the words of a text) has no ranges to speak of: there only the groups
-given with `by:` are combined, such as the length of the text or where it comes from.
+A column of ids (the words of a text) has no ranges to speak of: say what each row says (see
+*Texts*), or only the groups given with `by:` are combined.
 
 For a regression, the absolute error grows with the target, so expensive houses always
 look served worse: the target's own ranges are left out of the search for that reason,
 and the slices found tend to be where the targets are large. Compare them with the
 error by quartile of the target.
+
+## Texts
+
+When `x` holds the ids of words, `text:` says what each row says, and the search is over
+the texts: how long they are and the words they have.
+
+```elixir
+Tycho.Kino.Slices.new(model, x_test, y_test,
+  classes: ["negative", "positive"],
+  text: sentences
+)
+```
+
+"The errors concentrate where class = positive and the text has “n't”: 38 examples (2.1%),
+error rate 60.5% against 19.6% overall (3.1×). Row 16, for one: “if your
+senses have n't been dulled by slasher films and gorefests , if you 're a…”": an average of
+word embeddings on the test set of SST-2, which cannot read a negation. The widget shows
+sentences of each slice found.
+
+`text:` takes a string or a list of tokens per row (or a function of the row). Every word in
+enough of the texts (`:min_size`) and in at most half of them is tried. Two more groups can
+be asked for:
+
+* `:length`, by quartile of the number of words (measured without asking, with `text:`);
+* `{:word, "not"}`, the texts with the word and without it, or with any of several:
+  `{:word, ["not", "n't", "never", "no"]}`.
+
+Asking for a group puts it in the search, and several words that mean the same find what each
+alone has too few examples for. The same network trained with a larger learning rate errs
+less on “n't”, and the search says nothing; with the group of the four negations, it errs on
+28% of the 322 texts that have one against 17% of the others.
+
+So many words do not make it see things: in 144 searches over the errors of chance on these
+texts and those of the training set, it found none. On the validation set, when the error on the texts with “but” (108 of 872) was raised from
+20% to 40%, it was found in 35 of 60 runs; to 50%, in 59 of 60.
 
 ## Give it the data in its own units
 

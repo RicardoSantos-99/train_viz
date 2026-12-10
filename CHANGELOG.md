@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+* **Texts**: when `x` holds the ids of words, `text:` says what each row says (a string or the
+  tokens of each, or a function of the row), and Examples, Confusion, Embeddings, Regression,
+  Slices, Versus, Data and Attribution show the sentences in place of the ids.
+  * **What each word weighs** in a prediction: `method: :occlusion` in `Tycho.Attribution` takes
+    out one input at a time, which needs no gradient and so works on ids.
+    `Tycho.Kino.Attribution` colors the words by it, and a table has it as "One at a time".
+    `result.without` is the probability of the class without each input.
+  * **Slices by word and by length**, searched without asking: "class = positive and the text
+    has “n't”". `by: :length` and `by: {:word, ["not", "never"]}` ask for them, and what is
+    found comes with some of its sentences (`:examples`).
+  * **Different texts that became the same row**: with `text:` and `test_text:`, the data check
+    takes for copies only the rows that say the same, and tells apart those that only share
+    their ids, which looked like wrong labels.
 * **`Tycho.Versus` counts the luck of the seed**: several runs of each, `[old: [run_1, run_2,
   run_3], new: [...]]` in `models/4` and `compare/2`, compare two ways of training and not two
   trained models. The margin is over the examples and over the runs, `paired: true` says that
@@ -70,8 +83,9 @@
   closed. At the end of a run the training now waits for them (up to 10 seconds each).
 * `Tycho.Versus` could tell the group of a class twice, with two answers.
 * `Tycho.Calibration.scale/2` returned ones for a single column.
-* `Tycho.Attribution` says that ids looked up in an embedding have no gradient, instead of
-  failing to compile.
+* `Tycho.Attribution` failed to compile for ids looked up in an embedding, which have no
+  gradient: it takes them out one at a time, and says why when asked for a gradient.
+* An option given twice was refused as unknown.
 * `Tycho.Kino.Embeddings` cut the points beyond the edge of the plot.
 * The hint of `Tycho.Performance` suggested EXLA to who was using it.
 * The error of a target that is not finite after `inverse:` says that this is why.

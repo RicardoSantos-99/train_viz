@@ -34,6 +34,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:projections`: `[:pca]` (default), or with `:tsne` and/or `:umap` as well
         (2D only);
       * `:classes`: names for the classes, by index;
+      * `:text`: what each row of `x` says (a list with a string or a list of tokens per row,
+        or a function of a row), shown for the hovered example;
       * `:image`: show the hovered example as a picture: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `Tycho.Image`);
       * `:link`: see `Tycho.Selection`: clicking a point (in 2D) picks its example in
@@ -54,7 +56,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(samples layers projections classes image link run id)a,
+        ~w(samples layers projections classes text image link run id)a,
         "Tycho.Kino.Embeddings.new/4"
       )
 
@@ -64,7 +66,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       Tycho.Args.same_rows!(x, y)
       Tycho.Predict.check_input!(model, x)
       link = Tycho.Selection.link(x, opts)
+      n = Nx.axis_size(x, 0)
       {[x, y], indices} = Tycho.Args.sample([x, y], Keyword.get(opts, :samples, 500))
+      text = Tycho.Text.rows!(opts[:text], x, indices, n, "Tycho.Kino.Embeddings.new/4")
 
       available = Embeddings.layers(model, x)
 
@@ -105,6 +109,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         indices: indices,
         linked: link != nil,
         images: Tycho.Image.option(x, opts[:image]),
+        texts: Tycho.Text.for_client(text),
         max: History.budget(Nx.axis_size(x, 0) * 5 * length(layers))
       }
 

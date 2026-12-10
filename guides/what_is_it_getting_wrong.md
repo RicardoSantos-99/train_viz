@@ -29,7 +29,8 @@ The data map places each example by the mean probability of its label (up) and h
 it varied (right), as in Swayamdipta et al. (2020): easy examples at the top left,
 ambiguous ones to the right, hard and mislabeled ones at the bottom left. Click an
 example for its curve and the class predicted at each epoch. When the inputs are images,
-the list and the details show them.
+the list and the details show them. When they are the ids of words, `text: sentences` shows
+the sentences instead, here and in the other widgets that show examples.
 
 Without Kino, the same analysis:
 

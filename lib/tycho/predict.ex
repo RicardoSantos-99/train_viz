@@ -247,11 +247,13 @@ defmodule Tycho.Predict do
       Nx.to_number(Nx.reduce_max(sums)) <= 1 + 1.0e-3
   end
 
-  defp probs?(:probs, _, _), do: true
-  defp probs?(:logits, _, _), do: false
-  defp probs?(:auto, out, false), do: in_unit?(out)
+  @doc false
+  # Is this output probabilities already? With several columns, rows that add up to 1.
+  def probs?(:probs, _, _), do: true
+  def probs?(:logits, _, _), do: false
+  def probs?(:auto, out, false), do: in_unit?(out)
 
-  defp probs?(:auto, out, true),
+  def probs?(:auto, out, true),
     do:
       in_unit?(out) and Nx.to_number(Nx.all_close(Nx.sum(out, axes: [1]), 1.0, atol: 1.0e-3)) == 1
 

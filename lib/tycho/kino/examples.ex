@@ -31,6 +31,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:classes`: names for the classes, by index;
       * `:features`: names for the input columns (shown for the selected
         example);
+      * `:text`: what each row of `x` says (a list with a string or a list of tokens per row,
+        or a function of a row): the examples are listed by it, instead of by the ids of the
+        words;
       * `:image`: draw the examples as pictures: guessed when `x` is `{n, h, w}` or
         `{n, h, w, c}` (or channels first), `{h, w}` for flat rows, `false` for none (see
         `Tycho.Image`);
@@ -45,19 +48,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS.Live
     use Tycho.Kino.Assets, "examples.js"
 
-    alias Tycho.Examples
+    alias Tycho.{Examples, Text}
 
     @flush 200
     @shown_features 8
 
     @doc """
     The examples of the `:examples` events (see `Tycho.Examples.emit/3`), with no
-    model. Options: `:classes`, `:confident`, `:easy`, `:run`, `:id`.
+    model. Options: `:classes`, `:text` (a list: the rows of the events are looked up in it),
+    `:confident`, `:easy`, `:run`, `:id`.
     """
     def new(opts) when is_list(opts) do
       Tycho.Args.options!(
         opts,
-        ~w(classes confident easy run id)a,
+        ~w(classes text confident easy run id)a,
         "Tycho.Kino.Examples.new/1"
       )
 
@@ -69,6 +73,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         inputs: [],
         features: [],
         images: nil,
+        texts: nil,
         linked: false
       }
 
@@ -81,6 +86,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           indices: [],
           link: nil,
           names: opts[:classes],
+          text: text_of_events(opts[:text]),
           analysis: Keyword.take(opts, [:confident, :easy])
         })
 
@@ -106,7 +112,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(samples classes features image confident easy link run id)a,
+        ~w(samples classes features text image confident easy link run id)a,
         "Tycho.Kino.Examples.new/4"
       )
 
@@ -116,8 +122,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       y = Tycho.Args.tensor!(y, "y")
       Tycho.Args.same_rows!(x, y)
       link = Tycho.Selection.link(x, opts)
+      n = Nx.axis_size(x, 0)
       {x, y, indices} = Examples.sample(x, y, Keyword.get(opts, :samples, 1000))
       labels = Examples.labels!(y, "Tycho.Kino.Examples")
+      text = Text.rows!(opts[:text], x, indices, n, "Tycho.Kino.Examples.new/4")
 
       client = %{
         n: length(labels),
@@ -127,6 +135,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         inputs: inputs(x),
         features: features(x, opts[:features]),
         images: Tycho.Image.option(x, opts[:image]),
+        texts: Text.for_client(text),
         linked: link != nil
       }
 
@@ -160,6 +169,32 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget
     end
+
+    # The events say which rows of the data they are about, and not how many it has.
+    defp text_of_events(nil), do: nil
+
+    defp text_of_events(text) when is_list(text) do
+      n = length(text)
+
+      text
+      |> Text.rows!(nil, Enum.to_list(0..(n - 1)//1), n, "Tycho.Kino.Examples.new/1")
+      |> List.to_tuple()
+    end
+
+    defp text_of_events(_),
+      do:
+        raise(
+          ArgumentError,
+          "Tycho.Kino.Examples.new/1: text: must be a list here: the events bring no x"
+        )
+
+    defp texts(nil, _indices), do: nil
+
+    defp texts(text, indices),
+      do:
+        indices
+        |> Enum.map(&if(&1 < tuple_size(text), do: elem(text, &1), else: ""))
+        |> Text.for_client()
 
     defp classes(labels, names) do
       top = Enum.max([1 | labels])
@@ -201,6 +236,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          indices: opts.indices,
          link: opts.link,
          names: Map.get(opts, :names),
+         text: Map.get(opts, :text),
          options: opts.analysis,
          observations: [],
          pending: [],
@@ -246,6 +282,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
                 | n: length(labels),
                   labels: labels,
                   indices: indices,
+                  texts: texts(a.text, indices),
                   classes: classes(labels, a.names)
               }
 

@@ -20,7 +20,8 @@ defmodule Tycho.Data do
       constant features, values more than 6 standard deviations from the mean, and
       features whose scales differ by more than 1000 times;
     * **duplicates**: identical rows in the training set, and those whose labels
-      disagree;
+      disagree; with `:text`, different texts that became the same ids are told apart from
+      copies;
     * **leakage**: test rows identical to a training row;
     * **drift**: features whose mean moves by more than half a standard deviation
       between train and test;
@@ -53,6 +54,9 @@ defmodule Tycho.Data do
       classes);
     * `:image`: the layout of images (see `Tycho.Image`), `false` for tables;
       guessed from the shape by default;
+    * `:text` and `:test_text`: what each row of `x` and of the test set says (a list with a
+      string or a list of tokens per row), shown by `Tycho.Kino.Data` in place of the ids, and compared: two
+      texts with the same ids are only copies when they say the same;
     * `:tokens`: `true` when `x` holds ids (see above), `false` when it holds measures;
       guessed by default;
     * `:samples`: how many rows the statistics, histograms, outliers and mean images
@@ -61,7 +65,7 @@ defmodule Tycho.Data do
       duplicates and leakage always cover every row.
   """
 
-  alias Tycho.Embeddings
+  alias Tycho.{Embeddings, Text}
 
   @bins 20
   @far 6.0
@@ -75,7 +79,7 @@ defmodule Tycho.Data do
 
     Tycho.Args.options!(
       opts,
-      [:test, :features, :classes, :image, :samples, :task, :tokens],
+      [:test, :features, :classes, :image, :samples, :task, :tokens, :text, :test_text],
       "Tycho.Data.check/3"
     )
 
@@ -117,19 +121,43 @@ defmodule Tycho.Data do
     unless opts[:tokens] in [nil, true, false],
       do: raise(ArgumentError, "tokens: is true or false, got: #{inspect(opts[:tokens])}")
 
+    opts = Enum.reduce([text: x, test_text: test && elem(test, 0)], opts, &text!/2)
+
     opts =
       opts
       |> Keyword.put(:test, test)
       |> Keyword.put(:task, task)
       |> Keyword.put(:features, opts[:features])
       |> Keyword.put(:samples, opts[:samples])
+      |> Keyword.put(:checked, true)
 
     {x, y, opts}
   end
 
+  # `text:` as a tuple with the sentence of each row.
+  defp text!({key, x}, opts) do
+    case opts[key] do
+      nil ->
+        opts
+
+      _ when x == nil ->
+        raise ArgumentError, "#{key}: there is no test set (test:)"
+
+      text ->
+        n = Nx.axis_size(x, 0)
+
+        rows =
+          Text.rows!(text, x, Enum.to_list(0..(n - 1)), n, "Tycho.Data.check/3, #{key}")
+
+        Keyword.put(opts, key, rows |> Enum.map(&Text.sentence/1) |> List.to_tuple())
+    end
+  end
+
   @doc "The report for `x` (and `y`); see the moduledoc."
   def check(x, y \\ nil, opts \\ []) do
-    {x, y, opts} = args!(x, y, opts)
+    # The widget has checked them already.
+    checked? = Keyword.keyword?(opts) and opts[:checked] == true
+    {x, y, opts} = if checked?, do: {x, y, opts}, else: args!(x, y, opts)
     n = Nx.axis_size(x, 0)
 
     {x_test, y_test} =
@@ -182,8 +210,8 @@ defmodule Tycho.Data do
       classes: classes(labels, test_labels, opts[:classes]),
       features: features(stats, test_stats, names, image),
       pixels: image && pixels(flat, stats),
-      duplicates: duplicates(rows, labels),
-      leakage: raw_test && leakage(rows, rows(raw_test)),
+      duplicates: duplicates(rows, labels, opts[:text]),
+      leakage: raw_test && leakage(rows, rows(raw_test), opts[:text], opts[:test_text]),
       drift: test_stats && if(tokens, do: [], else: drift(stats, test_stats, names, image)),
       outliers:
         if(tokens, do: [], else: outliers(flat, stats, sample_labels || labels, image, picked)),
@@ -805,40 +833,85 @@ defmodule Tycho.Data do
     for i <- 0..(n - 1), do: binary_part(bin, i * size, size)
   end
 
-  defp duplicates(rows, labels) do
-    groups =
-      rows
-      |> Enum.with_index()
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Map.values()
-      |> Enum.filter(&(length(&1) > 1))
-      |> Enum.sort_by(&{-length(&1), hd(&1)})
+  # Rows of ids are the same when their texts are, and also when all that tells two texts
+  # apart was lost on the way (a word out of the vocabulary, the end of a long one). With
+  # `text` at hand the second are `merged`, and not copies of each other.
+  defp duplicates(rows, labels, text) do
+    labels = labels && List.to_tuple(labels)
+    alike = groups(rows)
 
-    conflicting =
-      if labels do
-        labels = List.to_tuple(labels)
+    disagree = fn groups ->
+      if labels, do: Enum.filter(groups, &several?(&1, labels)), else: []
+    end
 
-        Enum.filter(groups, fn g ->
-          g |> Enum.map(&elem(labels, &1)) |> Enum.uniq() |> length() > 1
-        end)
-      else
-        []
-      end
+    says = text && said(text, alike)
+    groups = if text, do: Enum.flat_map(alike, &groups(&1, says)), else: alike
+    conflicting = disagree.(groups)
 
     %{
       rows: groups |> Enum.map(&(length(&1) - 1)) |> Enum.sum(),
       groups: length(groups),
       examples: Enum.take(groups, 20),
       conflicting: length(conflicting),
-      conflicting_examples: Enum.take(conflicting, 20)
+      conflicting_examples: Enum.take(conflicting, 20),
+      merged: if(text, do: merged(Enum.filter(alike, &several?(&1, says)), disagree, says, text))
     }
   end
 
-  defp leakage(train_rows, test_rows) do
-    index = train_rows |> Enum.with_index() |> Map.new()
+  defp merged(groups, disagree, says, text) do
+    apart = disagree.(groups)
+    # One row of each text is enough to see it. Those with different labels come first.
+    each = for g <- Enum.take(apart ++ (groups -- apart), 20), do: Enum.uniq_by(g, &says[&1])
+
+    %{
+      rows: groups |> Enum.map(&length/1) |> Enum.sum(),
+      groups: length(groups),
+      conflicting: length(apart),
+      examples: each,
+      texts: for(i <- each |> List.first([]) |> Enum.take(2), do: {i, elem(text, i)})
+    }
+  end
+
+  # The indices of the rows that are the same, the largest groups first.
+  defp groups(rows), do: rows |> Enum.with_index() |> groups_of()
+  defp groups(indices, says), do: indices |> Enum.map(&{says[&1], &1}) |> groups_of()
+
+  defp groups_of(pairs) do
+    pairs
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.values()
+    |> Enum.filter(&(length(&1) > 1))
+    |> Enum.sort_by(&{-length(&1), hd(&1)})
+  end
+
+  defp several?(indices, %{} = of), do: indices |> Enum.uniq_by(&of[&1]) |> length() > 1
+  defp several?(indices, of), do: indices |> Enum.uniq_by(&elem(of, &1)) |> length() > 1
+
+  # The words of the texts in some groups: what differs in case or punctuation is the same.
+  defp said(text, groups), do: for(g <- groups, i <- g, into: %{}, do: {i, says(text, i)})
+
+  defp says(text, i) do
+    with [] <- Text.words(elem(text, i)), do: elem(text, i)
+  end
+
+  defp leakage(train_rows, test_rows, text, test_text) do
+    index = train_rows |> Enum.with_index() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    # The last of the rows alike, with the texts at hand the last that says the same.
+    copied = fn
+      alike, j when text != nil and test_text != nil ->
+        said = says(test_text, j)
+        alike |> Enum.reverse() |> Enum.find(&(says(text, &1) == said))
+
+      alike, _ ->
+        List.last(alike)
+    end
 
     pairs =
-      for {row, j} <- Enum.with_index(test_rows), i = Map.get(index, row), i != nil, do: [j, i]
+      for {row, j} <- Enum.with_index(test_rows),
+          alike = Map.get(index, row),
+          i = copied.(alike, j),
+          do: [j, i]
 
     %{rows: length(pairs), pairs: Enum.take(pairs, 50)}
   end
@@ -952,6 +1025,7 @@ defmodule Tycho.Data do
       &target_leak_findings/1,
       &bad_findings/1,
       &conflict_findings/1,
+      &merged_findings/1,
       &class_findings/1,
       &class_shift_findings/1,
       &duplicate_findings/1,
@@ -1026,19 +1100,48 @@ defmodule Tycho.Data do
 
   defp bad_findings(_), do: []
 
-  defp conflict_findings(%{duplicates: %{conflicting: k}}) when k > 0 do
+  defp conflict_findings(%{duplicates: %{conflicting: k}} = r) when k > 0 do
     [
       finding(
         "conflicting",
         "warning",
         "Identical rows with different labels",
         "#{count(k, "group")} of identical training rows #{if k == 1, do: "does", else: "do"} not agree on their label.",
-        "No model can get all of them right. Some are probably mislabeled; Tycho.Kino.Examples finds more of those during training."
+        "No model can get all of them right. Some are probably mislabeled; Tycho.Kino.Examples finds more of those during training." <>
+          if(r.tokens and r.duplicates.merged == nil,
+            do:
+              " Or they are different texts that became the same ids, with words out of the " <>
+                "vocabulary or cut at the end: text: tells them apart.",
+            else: ""
+          )
       )
     ]
   end
 
   defp conflict_findings(_), do: []
+
+  defp merged_findings(%{duplicates: %{merged: %{rows: k} = m}, rows: n}) when k > 0 do
+    [{i, a}, {j, b}] = m.texts
+    quoted = &"“#{Text.clip(&1, 70)}”"
+
+    [
+      finding(
+        "merged",
+        if(k / n > 0.02, do: "warning", else: "info"),
+        "Different texts became the same row",
+        "#{count(k, "training row")} (#{pct(k, n)}) hold the ids of another text: #{quoted.(a)} " <>
+          "(row #{i}) and #{quoted.(b)} (row #{j}), for one." <>
+          case m.conflicting do
+            0 -> ""
+            1 -> " One group of them does not even agree on the label."
+            c -> " #{c} groups of them do not even agree on the label."
+          end,
+        "The network cannot tell them apart. What does is out of the vocabulary (rare words that share one id) or past the end of the row: keep more words, cut the rare ones in pieces, or make the rows longer."
+      )
+    ]
+  end
+
+  defp merged_findings(_), do: []
 
   defp class_findings(%{classes: nil}), do: []
 

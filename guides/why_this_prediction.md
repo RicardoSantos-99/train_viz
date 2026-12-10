@@ -35,16 +35,52 @@ The three methods, all computed with `Nx.Defn.grad` on the model's score for the
 Axon models (dense, convolutional, anything `Nx.Defn.grad` goes through) and
 `Tycho.Topology`. Its baseline is zeros unless you give another.
 
-The words of a text are ids looked up in an embedding, and there is no gradient by an id:
-the widget says so. To see which words a prediction depends on, replace them by the padding
-one at a time, all the copies in one batch:
+## Which words
+
+The words of a text are ids looked up in an embedding, and there is no gradient by an id.
+What can be asked is what the model would say without each of them. For a model with an
+embedding that is what the widget does, and `text:` says what each row says:
 
 ```elixir
-# x: {1, words}, 0 is the padding
-each_out = Nx.select(Nx.eye(Nx.axis_size(x, 1)), 0, x)
-Nx.subtract(Axon.predict(model, params, x), Axon.predict(model, params, each_out))
-# row i: how much of each class the word i brought
+Tycho.Kino.Attribution.new(model, x_test, y: y_test, classes: ["negative", "positive"],
+  text: sentences
+)
 ```
+
+![A sentence with each word colored by how much it pushed the prediction](images/words.png)
+
+A positive review of SST-2 that an average of word embeddings calls negative. "rare" and
+"honest" spoke for it, and "does n't feel like one", a compliment here, was read word by
+word: without "n't" alone the answer is right.
+
+* The weight of a word is how much the log-odds of the class fall without it: 0.65 for
+  "n't" makes the odds of "negative" almost twice as large (e to the 0.65). Over a word,
+  the probability without it.
+* The id of the padding takes its place: the one that fills the short rows of `x`, which the
+  widget finds with `text:`, or 0. `baseline:` gives another, such as the id of `[MASK]`.
+* `text:` is a list with a string per row, cut at its spaces, or with the tokens, when the
+  tokenizer cuts the text otherwise (`Tycho.Attention.tokens/2` has those of Bumblebee). When
+  they do not match the ids one by one, the widget says so and shows the positions.
+* One word is taken out at a time. Two that say the same cover for each other, and each seems
+  to weigh little.
+* Words the vocabulary does not have share an id, and so weigh the same.
+
+A model that takes more than the ids goes in a function:
+
+```elixir
+predict = fn params, ids ->
+  Axon.predict(model, params, %{
+    "input_ids" => ids,
+    "attention_mask" => Nx.not_equal(ids, 0)
+  })
+end
+
+Tycho.Kino.Attribution.new(predict, ids, text: tokens)
+```
+
+`method: :occlusion` in `Tycho.Attribution.explainer/2` is the computation, and it works for
+any input, not only words: in a table, each feature is replaced by its mean, and the widget
+offers it as "One at a time".
 
 ## Where a transformer looked
 

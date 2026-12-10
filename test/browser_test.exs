@@ -161,7 +161,78 @@ defmodule Tycho.BrowserTest do
     fl_model =
       Axon.input("x", shape: {nil, 2}) |> Axon.dense(8, activation: :tanh) |> Axon.dense(1)
 
+    # Texts: x holds the ids of their words, and each widget shows the sentences. One row of
+    # the ids is a different text, one text is cut to fit, and one is not cut at its spaces.
+    words = ~w(_ ? a film good awful so long not very)
+    said = fn i -> for j <- 0..rem(i, 7), do: Enum.at(words, 2 + rem(i * (j + 1) + j, 8)) end
+    text = for i <- 0..79, do: Enum.join(said.(i), " ")
+    text = List.replace_at(text, 9, Enum.at(text, 9) <> " unheard")
+    id_of = words |> Enum.with_index() |> Map.new()
+
+    tx =
+      for t <- text do
+        ids = t |> String.split() |> Enum.map(&Map.get(id_of, &1, 1)) |> Enum.take(6)
+        ids ++ List.duplicate(0, 6 - length(ids))
+      end
+      |> Nx.tensor(type: :s32)
+
+    ty = Nx.tensor(for t <- text, do: if(t =~ "good", do: 1, else: 0))
+    tc = ["no", "yes"]
+
+    text_model =
+      Axon.input("ids", shape: {nil, 6})
+      |> Axon.embedding(10, 4)
+      |> Axon.nx(&Nx.mean(&1, axes: [1]))
+      |> Axon.dense(2, activation: :softmax)
+
+    text_reg =
+      Axon.input("ids", shape: {nil, 6})
+      |> Axon.embedding(10, 4)
+      |> Axon.nx(&Nx.mean(&1, axes: [1]))
+      |> Axon.dense(1)
+
+    of_text = fn kind, opts -> [text: text, id: id.(kind), run: "tx"] ++ opts end
+    bare = [id: id.(:text_ids), run: "tx", examples: 2]
+    uncut = &Enum.map(&1, fn t -> String.replace(t, "film", "fil m") end)
+
+    texts = [
+      text_confusion: K.Confusion.new(text_model, tx, ty, of_text.(:text_confusion, classes: tc)),
+      text_embeddings: K.Embeddings.new(text_model, tx, ty, of_text.(:text_embeddings, [])),
+      text_examples: K.Examples.new(text_model, tx, ty, of_text.(:text_examples, classes: tc)),
+      text_slices:
+        K.Slices.new(
+          text_model,
+          tx,
+          ty,
+          of_text.(:text_slices, by: [:class, :length, {:word, ["good", "not"]}], min_size: 5)
+        ),
+      text_attribution:
+        K.Attribution.new(text_model, tx, of_text.(:text_attribution, y: ty, classes: tc)),
+      text_ids: K.Attribution.new(text_model, tx, bare),
+      text_uncut:
+        K.Attribution.new(text_model, tx, [text: uncut.(text), id: id.(:text_uncut)] ++ bare)
+    ]
+
     others = [
+      text_regression:
+        K.Regression.new(
+          text_reg,
+          tx,
+          Nx.as_type(ty, :f32),
+          text: text,
+          id: id.(:text_regression),
+          run: "txr"
+        ),
+      text_data:
+        K.Data.new(tx, ty, text: text, test: {tx[0..9], ty[0..9]}, test_text: Enum.take(text, 10)),
+      text_versus:
+        [a: for(i <- 0..79, do: rem(i, 2)), b: for(i <- 0..79, do: rem(div(i, 3), 2))]
+        |> Tycho.Versus.compare(text: text, by: [:length])
+        |> K.Versus.new(),
+      text_versus_loss:
+        [a: for(i <- 0..79, do: 1 + rem(i, 7) / 9), b: for(i <- 0..79, do: 1 + rem(i, 5) / 9)]
+        |> Tycho.Versus.compare(text: text)
+        |> K.Versus.new(),
       flight:
         K.Flight.new(run: "fl", model: fl_model, loss: :mean_squared_error, id: id.(:flight)),
       # The loss spikes of a training in Python, taken apart where it trained.
@@ -222,7 +293,7 @@ defmodule Tycho.BrowserTest do
       generations: K.Generations.new(id: id.(:generations), range: {0, 1})
     ]
 
-    widgets = training ++ others
+    widgets = training ++ texts ++ others
     first = Map.new(widgets, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
     flush()
 
@@ -302,6 +373,14 @@ defmodule Tycho.BrowserTest do
       epochs: 2
     )
 
+    for {m, run} <- [{text_model, "tx"}, {text_reg, "txr"}] do
+      {init_fn, _} = Axon.build(m, seed: 0)
+      params = init_fn.(Nx.template({1, 6}, :s32), Axon.ModelState.empty()).data
+      Tycho.emit(%{}, %{type: :start, run: run, epoch: 0, params: params})
+      Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, run: run, epoch: 0, params: params})
+      Tycho.emit(%{"loss" => 0.9}, %{type: :epoch, run: run, epoch: 1, params: bump.(params)})
+    end
+
     what_if_events()
     flight_events()
 
@@ -375,11 +454,18 @@ defmodule Tycho.BrowserTest do
 
     # The widgets that follow a training did receive its events, and show them.
     for kind <-
-          (Keyword.keys(training) -- [:samples]) ++
-            [:regression, :seeds, :graph_image, :graph_map] do
+          (Keyword.keys(training ++ texts) -- [:samples]) ++
+            [:regression, :text_regression, :seeds, :graph_image, :graph_map] do
       live = result["widgets"]["#{kind}-live"]
       assert live["events"] > 0, "#{kind} got no events"
       refute live["waiting"], "#{kind} got its events but still waits: #{live["content"]}"
+    end
+
+    # The sentences, where the widget shows any before a click.
+    for kind <- Keyword.keys(texts) ++ [:text_regression, :text_data, :text_versus],
+        kind not in [:text_confusion, :text_embeddings, :text_ids] do
+      content = result["widgets"]["#{kind}-last"]["content"]
+      assert content =~ ~r/(good|awful|so|long|film)/, "#{kind} shows no sentence: #{content}"
     end
 
     # Fed event by event, a widget ends where the same widget opened at the end starts.

@@ -32,6 +32,9 @@ defmodule Tycho.Attribution do
       the difference. The attributions add up to `f(x) − f(baseline)` (*completeness*),
       which `result.check` reports, so they can be read as a split of the change in the
       score among the inputs.
+    * `:occlusion`: each input taken out in turn (the baseline in its place) and how much the
+      prediction moves. No gradient, so it is the one for the words of a text, where it is the
+      default. `result.without` has the probability of the class without each input.
 
   `f` is the score of the class *before* the final softmax or sigmoid (the logits), when
   the model ends with one: probabilities saturate near 0 and 1, and their gradient
@@ -39,16 +42,33 @@ defmodule Tycho.Attribution do
   output as it is.
 
   Works with Axon models (anything `Nx.Defn.grad` can go through: dense, convolutions,
-  normalization...) and `Tycho.Topology`. Not with an embedding of ids (the words of a
-  text): between word 12 and word 13 there is nothing, so no gradient either, and it raises.
-  There, replace one word at a time by the padding and see how much the prediction moves.
+  normalization...) and `Tycho.Topology`.
+
+  ## The words of a text
+
+  They are ids looked up in an embedding. Between word 12 and word 13 there is nothing, so
+  there is no gradient either: such a model is explained by `:occlusion`, the others raise.
+  Each word is replaced by the padding, 0 (another id with `baseline:`, that of an unknown
+  word for instance), all the copies of the sentence in a batch:
+
+      r = Tycho.Attribution.explainer(model).(params, x[3..3], class: 1)
+      r.attribution   # {words}: above 0, the word spoke for class 1
+      r.without       # {words}: the probability of class 1 without each one
+
+  The words are told one at a time: two that say the same ("great" and "wonderful") cover for
+  each other, and each one alone seems to weigh little.
+
+  The attribution is in log-odds of the class, `log(p / (1 - p))`, which do not flatten near 0
+  and 1 as probabilities do: 1 multiplies the odds by 2.7. With `output: :probabilities` it is
+  in probability.
 
   ## Options of the explainer's function
 
     * `:class`: the class to explain (default: the predicted one); for a single output,
       0 or 1;
     * `:method`: as above;
-    * `:baseline`: `:zeros` (default), a number, or a tensor of the example's shape. It
+    * `:baseline`: `:zeros` (default), a number, or a tensor of the example's shape: where the
+      path of `:integrated` starts, or what `:occlusion` puts in the place of an input. It
       should be an example with nothing to say: a black image is one, and so are zeros when
       the features are standardized, but nobody has an age and an income of 0. For features
       in their own units, give the mean of each (`Nx.mean(x, axes: [0])`);
@@ -56,11 +76,13 @@ defmodule Tycho.Attribution do
 
   ## Result
 
-  `%{attribution, class, method, score, baseline_score, check, probabilities}`:
+  `%{attribution, class, method, score, baseline_score, check, probabilities, without}`:
   `attribution` has the shape of the example (without the batch axis), `score` and
   `baseline_score` are `f(x)` and `f(baseline)`, `check` is the sum of the attributions
-  for `:integrated` (close to `score − baseline_score`; `nil` otherwise), and
-  `probabilities` is the model's prediction for the example.
+  for `:integrated` (close to `score − baseline_score`; `nil` otherwise),
+  `probabilities` is the model's prediction for the example, and `without`, for `:occlusion`,
+  has the probability of the class without each input (`nil` otherwise; NaN, with a weight of
+  0, where the model has no answer without it, as an average over the words of a text of one).
   """
 
   alias Tycho.Predict
@@ -79,19 +101,23 @@ defmodule Tycho.Attribution do
   the options of each call.
   """
   def explainer(model, opts \\ []) do
-    differentiable!(model)
-    compiled = compiled(model, Keyword.get(opts, :output, :logits))
+    ids? = embeds?(model)
+    output = Keyword.get(opts, :output, :logits)
+    compiled = compiled(model, output)
+    kind = if output == :probabilities, do: :given, else: kind(model)
 
     prepare =
       if is_struct(model, Axon), do: &Predict.model_state/1, else: &Tycho.Landscape.data/1
 
     fn params, example, opts ->
+      method = Keyword.get(opts, :method, if(ids?, do: :occlusion, else: :integrated))
+      if ids?, do: differentiable!(method)
+
       params = prepare.(params)
-      x = Nx.as_type(example, :f32)
+      # An id stays an id: only what is derived has to be a float.
+      x = if method == :occlusion, do: example, else: Nx.as_type(example, :f32)
       {score, gradient, probabilities} = compiled.(opts[:row])
       probs = params |> probabilities.(x) |> Nx.to_flat_list()
-      own = score.(params, x)
-      single = Nx.axis_size(own, 1) == 1
 
       class =
         case Keyword.get(opts, :class) do
@@ -99,60 +125,183 @@ defmodule Tycho.Attribution do
           c -> c
         end
 
-      # A single output is the score of class 1; class 0 is its opposite.
-      {column, sign} = if single, do: {0, if(class == 0, do: -1.0, else: 1.0)}, else: {class, 1.0}
-      onehot = Nx.multiply(Nx.equal(Nx.iota({1, Nx.axis_size(own, 1)}), column), sign)
-      method = Keyword.get(opts, :method, :integrated)
       base = baseline(x, Keyword.get(opts, :baseline, :zeros))
-      value = fn t -> t |> chosen(onehot) |> Nx.sum() end
 
-      {attribution, check} =
-        case method do
-          :gradient ->
-            {gradient.(params, x, onehot), nil}
-
-          :gradient_x_input ->
-            {Nx.multiply(gradient.(params, x, onehot), x), nil}
-
-          :integrated ->
-            steps = Keyword.get(opts, :steps, 32)
-            # Midpoints of `steps` equal segments of the path: one batch, one gradient.
-            alphas = Nx.divide(Nx.add(Nx.iota({steps}), 0.5), steps)
-            shape = Tuple.duplicate(1, Nx.rank(x) - 1)
-            alphas = Nx.reshape(alphas, Tuple.insert_at(shape, 0, steps))
-            path = Nx.add(base, Nx.multiply(alphas, Nx.subtract(x, base)))
-            grads = gradient.(params, path, onehot)
-            average = Nx.mean(grads, axes: [0], keep_axes: true)
-            ig = Nx.multiply(average, Nx.subtract(x, base))
-            {ig, ig |> Nx.sum() |> Nx.to_number()}
-
-          other ->
-            raise ArgumentError,
-                  "unknown method #{inspect(other)}, use :gradient, :gradient_x_input or :integrated"
-        end
-
-      %{
-        attribution: Nx.squeeze(attribution, axes: [0]),
-        class: class,
-        method: method,
-        score: own |> value.() |> Nx.to_number(),
-        baseline_score: params |> score.(base) |> value.() |> Nx.to_number(),
-        check: check,
-        probabilities: probs
-      }
+      if method == :occlusion do
+        params
+        |> occluded(x, base, class, score, kind)
+        |> Map.merge(%{class: class, method: method, check: nil, probabilities: probs})
+      else
+        derived(params, x, base, class, score, gradient, method, opts)
+        |> Map.merge(%{class: class, method: method, probabilities: probs, without: nil})
+      end
     end
   end
 
-  defp differentiable!(%{__struct__: Axon, nodes: nodes}) do
-    if Enum.any?(nodes, fn {_id, node} -> node.op_name == :embedding end) do
-      raise ArgumentError,
-            "this model looks its input up in an embedding: x holds ids, and the gradient by " <>
-              "an id does not exist. To see which ones a prediction depends on, replace one at " <>
-              "a time by the padding id and predict again"
-    end
+  defp derived(params, x, base, class, score, gradient, method, opts) do
+    own = score.(params, x)
+    single = Nx.axis_size(own, 1) == 1
+
+    # A single output is the score of class 1; class 0 is its opposite.
+    {column, sign} = if single, do: {0, if(class == 0, do: -1.0, else: 1.0)}, else: {class, 1.0}
+    onehot = Nx.multiply(Nx.equal(Nx.iota({1, Nx.axis_size(own, 1)}), column), sign)
+    value = fn t -> t |> chosen(onehot) |> Nx.sum() |> Nx.to_number() end
+
+    {attribution, check} =
+      case method do
+        :gradient ->
+          {gradient.(params, x, onehot), nil}
+
+        :gradient_x_input ->
+          {Nx.multiply(gradient.(params, x, onehot), x), nil}
+
+        :integrated ->
+          steps = Keyword.get(opts, :steps, 32)
+          # Midpoints of `steps` equal segments of the path: one batch, one gradient.
+          alphas = Nx.divide(Nx.add(Nx.iota({steps}), 0.5), steps)
+          shape = Tuple.duplicate(1, Nx.rank(x) - 1)
+          alphas = Nx.reshape(alphas, Tuple.insert_at(shape, 0, steps))
+          path = Nx.add(base, Nx.multiply(alphas, Nx.subtract(x, base)))
+          grads = gradient.(params, path, onehot)
+          average = Nx.mean(grads, axes: [0], keep_axes: true)
+          ig = Nx.multiply(average, Nx.subtract(x, base))
+          {ig, ig |> Nx.sum() |> Nx.to_number()}
+
+        other ->
+          raise ArgumentError,
+                "unknown method #{inspect(other)}, use :gradient, :gradient_x_input, " <>
+                  ":integrated or :occlusion"
+      end
+
+    %{
+      attribution: Nx.squeeze(attribution, axes: [0]),
+      score: value.(own),
+      baseline_score: params |> score.(base) |> value.(),
+      check: check
+    }
   end
 
-  defp differentiable!(_), do: :ok
+  ## Taking the inputs out, one at a time
+
+  @copies 64
+  @itself -1
+  @nothing -2
+
+  # The baseline takes the place of the input (of a word, the padding does). Cutting the word
+  # out and moving up the rest would be closer to a sentence someone wrote, but it also moves
+  # every word after it: on the sentences of SST-2 the weights then agreed less with what each
+  # word says over the training set (correlation 0.32 against 0.39 in an LSTM, 0.51 against
+  # 0.55 in a convolution, the same 0.91 in a mean of embeddings).
+  defp occluded(params, x, base, class, score, kind) do
+    width = x |> Nx.shape() |> Tuple.product()
+    [flat, flat_base] = for t <- [x, Nx.as_type(base, Nx.type(x))], do: Nx.reshape(t, {1, width})
+
+    # What is already the baseline has nothing to take out: the padding of a short text.
+    out =
+      for {1, i} <- flat |> Nx.not_equal(flat_base) |> Nx.to_flat_list() |> Enum.with_index(),
+          do: i
+
+    size = min(@copies, width + 2)
+
+    [own, none | each] =
+      [@itself, @nothing | out]
+      |> Enum.chunk_every(size, size, List.duplicate(@itself, size))
+      |> Enum.map(fn taken ->
+        taken = Nx.tensor(taken, type: :s64) |> Nx.new_axis(1)
+        # (Nx before 1.0 does not broadcast the condition of a select.)
+        each? = Nx.equal(taken, Nx.iota({size, width}, axis: 1))
+        out? = Nx.logical_or(each?, Nx.equal(taken, @nothing))
+        copies = out? |> Nx.select(flat_base, flat) |> Nx.reshape(put_elem(Nx.shape(x), 0, size))
+        score.(params, copies)
+      end)
+      |> Nx.concatenate()
+      |> Nx.slice_along_axis(0, length(out) + 2)
+      |> told(class, kind)
+
+    without = out |> Enum.zip(each) |> Map.new()
+    shape = x |> Nx.shape() |> Tuple.delete_at(0)
+    row = fn f -> 0..(width - 1) |> Enum.map(f) |> Nx.tensor(type: :f32) |> Nx.reshape(shape) end
+
+    p = fn
+      nil -> :nan
+      v when kind == :given -> v
+      v -> 1 / (1 + :math.exp(-max(min(v, 700.0), -700.0)))
+    end
+
+    %{
+      attribution: row.(&if(own && without[&1], do: own - without[&1], else: 0.0)),
+      without: row.(&p.(Map.get(without, &1, own))),
+      score: own,
+      baseline_score: none
+    }
+  end
+
+  # What the model says of the class in each row: its log-odds, or the output as it is; nil
+  # when that is NaN, as an average over no word is.
+  defp told(out, class, kind) do
+    out = Nx.as_type(out, :f32)
+    nan = out |> Nx.is_nan() |> Nx.any(axes: [1]) |> Nx.to_flat_list()
+    single = Nx.axis_size(out, 1) == 1
+
+    # Probabilities or scores: the answers tell, all of them together.
+    probs? =
+      case for {0, i} <- Enum.with_index(nan), do: i do
+        rows when rows != [] and kind == :auto ->
+          Predict.probs?(:auto, Nx.take(out, Nx.tensor(rows)), not single)
+
+        _ ->
+          false
+      end
+
+    cond do
+      kind == :given and single and class == 0 ->
+        Nx.subtract(1, out[[.., 0]])
+
+      kind == :given ->
+        out[[.., if(single, do: 0, else: class)]]
+
+      single ->
+        z = if probs?, do: Nx.subtract(logs(out), logs(Nx.subtract(1, out))), else: out
+        Nx.multiply(z[[.., 0]], if(class == 0, do: -1, else: 1))
+
+      true ->
+        z = if probs?, do: logs(out), else: out
+        # An answer that is not allowed has a score of minus infinity.
+        z = Nx.clip(z, -1.0e6, 1.0e6)
+        mine = Nx.equal(Nx.iota(Nx.shape(z), axis: 1), class)
+        others = Nx.select(mine, -1.0e6, z) |> Nx.logsumexp(axes: [1])
+        Nx.subtract(z[[.., class]], others)
+    end
+    |> Nx.to_flat_list()
+    |> Enum.zip_with(nan, &if(&2 == 1, do: nil, else: &1))
+  end
+
+  defp logs(p), do: Nx.log(Nx.max(p, 1.0e-30))
+
+  # Whether `scores/2` gives logits for sure, or the values have to tell.
+  defp kind(fun) when is_function(fun), do: :auto
+
+  defp kind(%{__struct__: Axon, output: id, nodes: nodes}) do
+    if nodes[id].op_name in (@squash ++ [:dense, :linear, :bias, :conv]), do: :logits, else: :auto
+  end
+
+  defp kind(_topology), do: :logits
+
+  @doc false
+  # Does the model look its input up in an embedding?
+  def embeds?(%{__struct__: Axon, nodes: nodes}),
+    do: Enum.any?(nodes, fn {_id, node} -> node.op_name == :embedding end)
+
+  def embeds?(_), do: false
+
+  defp differentiable!(:occlusion), do: :ok
+
+  defp differentiable!(method) do
+    raise ArgumentError,
+          "this model looks its input up in an embedding: x holds ids, and the gradient by an " <>
+            "id does not exist, so there is no #{inspect(method)}. method: :occlusion (the " <>
+            "default here) takes each one out in turn"
+  end
 
   # ∂/∂x of Σ (scores(x) · onehot), summed over the batch: each row's own gradient.
   defp gradient(scores, params, x, onehot) do

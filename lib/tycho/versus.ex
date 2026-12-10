@@ -98,7 +98,8 @@ defmodule Tycho.Versus do
 
   ## Options
 
-  Of both functions: `:group`, `:by`, `:features` (the names of `x`'s columns), `:discover`
+  Of both functions: `:group`, `:by`, `:features` (the names of `x`'s columns), `:text` (what
+  each row says: the slices are then searched by length and by word), `:discover`
   (`false` to search nothing), `:confirm`, `:min_size`, `:top` and `:metric` (the name of
   the error), all as in `Tycho.Slices`; `:limit`, how many examples to list for each model
   (default 20); and `:paired` (default `false`), for several runs of each. `compare/2` takes `:x` too, for the search; `models/4`, `:classes`,
@@ -122,7 +123,8 @@ defmodule Tycho.Versus do
       diff, interval, better, runs}`, `text` the group as a condition ("age < 30");
     * `:found`: the slices: the same, with `text`, `conditions`, `share`, `rows` and
       `confirm` (the same measures on the rows kept aside, and `held`);
-    * `:examples`: for each model, those it beats the other by most: `%{row, errors, diff}`;
+    * `:examples`: for each model, those it beats the other by most: `%{row, errors, diff}`,
+      and its `text` when given;
     * `:findings`, as those of `Tycho.Diagnosis`, and `:text`, the same in words.
   """
 
@@ -140,7 +142,7 @@ defmodule Tycho.Versus do
   def compare(pair, opts \\ []) do
     Tycho.Args.options!(
       opts,
-      ~w(x by features discover group confirm metric min_size top limit paired)a,
+      ~w(x by features text discover group confirm metric min_size top limit paired)a,
       "Tycho.Versus.compare/2"
     )
 
@@ -167,7 +169,7 @@ defmodule Tycho.Versus do
   def models(pair, x, y, opts \\ []) do
     Tycho.Args.options!(
       opts,
-      ~w(by features classes task discover group confirm error metric min_size top output
+      ~w(by features text classes task discover group confirm error metric min_size top output
          inverse limit paired)a,
       "Tycho.Versus.models/4"
     )
@@ -299,7 +301,7 @@ defmodule Tycho.Versus do
         _ -> []
       end
 
-    if by ++ features ++ group != [] or opts[:features],
+    if by ++ features ++ group != [] or is_function(opts[:text]) or opts[:features],
       do: raise(ArgumentError, "Tycho.Versus.compare/2: features and functions of a row need x:")
 
     Nx.broadcast(0, {n, 1})
@@ -331,6 +333,7 @@ defmodule Tycho.Versus do
       b: List.to_tuple(b),
       d: List.to_tuple(diffs),
       units: setup.units,
+      text: setup.text,
       runs: if(Enum.any?(sides, & &1.several), do: runs(sides, [a, b], diffs, paired))
     }
 
@@ -442,7 +445,10 @@ defmodule Tycho.Versus do
     |> Enum.filter(&(elem(ctx.d, &1) * sign > 0))
     |> Enum.sort_by(&{-elem(ctx.d, &1) * sign, &1})
     |> Enum.take(limit)
-    |> Enum.map(&%{row: &1, errors: [elem(ctx.a, &1), elem(ctx.b, &1)], diff: elem(ctx.d, &1)})
+    |> Enum.map(fn i ->
+      e = %{row: i, errors: [elem(ctx.a, i), elem(ctx.b, i)], diff: elem(ctx.d, i)}
+      if ctx.text, do: Map.put(e, :text, elem(ctx.text, i)), else: e
+    end)
   end
 
   defp groupings(setup, ctx) do

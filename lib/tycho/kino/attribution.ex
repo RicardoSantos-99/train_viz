@@ -13,12 +13,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         # tabular inputs: name the columns
         Tycho.Kino.Attribution.new(model, x, y: y, features: ["age", "income", ...])
 
+        # x holds the ids of words: say what each row says
+        Tycho.Kino.Attribution.new(model, x, y: y, text: sentences)
+
     Pick an example and a method (integrated gradients by default). Images get a map
     over the picture, blue where the input pushed toward the class and red where it
     pushed away; other inputs get one bar per feature, largest first. The prediction is
     shown beside it; pick another class to see what would have pushed toward that one.
     The slider goes back through the epochs: early on the map is noise, then it settles
     on what the network learned to look at.
+
+    When `x` holds ids looked up in an embedding there is no gradient: each one is taken out
+    in turn (`:occlusion` in `Tycho.Attribution`), and with `:text` the words of the sentence
+    are colored by what they brought, blue for the class and red against it. Over a word, the
+    prediction without it.
 
     For integrated gradients the widget also checks *completeness*: the attributions add
     up to the change in the class score from the baseline (a black image, or the mean of
@@ -32,11 +40,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:y`: their targets (one-hot or class indices), to show the true class;
       * `:classes`: names for the classes, by index;
       * `:features`: names for the inputs, when they are not images;
+      * `:text`: what each row of `x` says, when it holds ids: a list with a string or a list
+        of tokens per row (or a function of a row). A string is cut at its spaces; when the
+        tokenizer cuts it otherwise, give the tokens (those of a Bumblebee tokenizer come from
+        `Tycho.Attention.tokens/2`);
       * `:image`: how to draw an example (see `Tycho.Image`; guessed by default,
         `false` for bars);
-      * `:baseline`: where the path of integrated gradients starts: `:zeros` (the default
-        for images), `:mean`, the mean of the rows of `x` (the default for the others), a
-        number, or a tensor of one example's shape;
+      * `:baseline`: where the path of integrated gradients starts, or what takes the place of
+        an input taken out: `:zeros` (the default for images), `:mean`, the mean of the rows
+        of `x` (the default for the others), a number, or a tensor of one example's shape. For
+        ids, the default is the id of the padding: the one that fills the short rows when
+        `:text` tells which those are, or 0;
       * `:steps`: points along the path for integrated gradients (default 32);
       * `:output`: `:logits` (default) or `:probabilities`, see
         `Tycho.Attribution.explainer/2`;
@@ -53,12 +67,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Kino.JS.Live
     use Tycho.Kino.Assets, "attribution.js"
 
-    alias Tycho.{Attribution, History, Image, Predict}
+    alias Tycho.{Attribution, History, Image, Predict, Text}
+
+    @methods %{
+      "integrated" => :integrated,
+      "gradient_x_input" => :gradient_x_input,
+      "gradient" => :gradient,
+      "occlusion" => :occlusion
+    }
+    @derived ~w(integrated gradient_x_input gradient)
 
     def new(model, x, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(examples y classes features image baseline steps output keep link run id)a,
+        ~w(examples y classes features text image baseline steps output keep link run id)a,
         "Tycho.Kino.Attribution.new/3"
       )
 
@@ -68,7 +90,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       Tycho.Args.same_rows!(x, y_all, {"x", "y:"})
       Predict.check_input!(model, x)
       link = Tycho.Selection.link(x, opts)
-      all = %{x: x, y: y_all}
+      text = text(opts[:text], x)
+      # Ids have no gradient. Of a function we cannot see what it does with them.
+      ids? =
+        Attribution.embeds?(model) or
+          (is_function(model) and text != nil and Nx.Type.integer?(Nx.type(x)))
+
+      pad = if ids?, do: padding(text, x)
+      all = %{x: x, y: y_all, text: text, pad: pad}
+
       {[x, y], indices} = Tycho.Args.sample([x, y_all], Keyword.get(opts, :examples, 12))
       images = Image.option(x, opts[:image])
 
@@ -78,7 +108,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           Image.layout(x, if(option in [nil, true], do: nil, else: option))
         end
 
-      baseline = Keyword.get(opts, :baseline, if(images, do: :zeros, else: :mean))
+      baseline = Keyword.get(opts, :baseline, pad || if(images, do: :zeros, else: :mean))
       explain = Attribution.explainer(model, Keyword.take(opts, [:output]))
       width = x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
       names = opts[:features]
@@ -87,7 +117,18 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       if features && length(features) != width,
         do: raise(ArgumentError, "features: needs #{width} names, got #{length(features)}")
 
+      methods =
+        cond do
+          ids? -> ["occlusion"]
+          images -> @derived
+          true -> @derived ++ ["occlusion"]
+        end
+
       client = %{
+        methods: methods,
+        ids: ids?,
+        output: to_string(opts[:output] || :logits),
+        texts: all.text && Enum.map(indices, &said(all, &1)),
         indices: indices,
         labels: if(y, do: Tycho.Examples.labels!(y, "Tycho.Kino.Attribution")),
         classes: opts[:classes] && Enum.map(opts[:classes], &to_string/1),
@@ -95,7 +136,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         features: features,
         values: if(!images, do: x |> Nx.reshape({Nx.axis_size(x, 0), :auto}) |> Nx.to_list()),
         linked: link != nil,
-        baseline: baseline_text(baseline)
+        baseline: if(ids?, do: id_text(baseline, pad), else: baseline_text(baseline))
       }
 
       widget =
@@ -129,8 +170,38 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       widget
     end
 
+    defp text(nil, _x), do: nil
+
+    defp text(text, x) do
+      n = Nx.axis_size(x, 0)
+      rows = Enum.to_list(0..(n - 1)//1)
+      text |> Text.rows!(x, rows, n, "Tycho.Kino.Attribution.new/3") |> List.to_tuple()
+    end
+
+    # Some rows are enough to see which id fills the short ones.
+    defp padding(nil, _x), do: 0
+
+    defp padding(text, x) do
+      rows = Tycho.Args.evenly(tuple_size(text), 200)
+      ids = for row <- rows, do: Nx.to_flat_list(x[row])
+      rows |> Enum.map(&elem(text, &1)) |> Text.padding(ids)
+    end
+
+    # A row's sentence, the token behind each of its ids (nil when they do not match) and the
+    # words that did not fit in the row.
+    defp said(%{text: text, x: x, pad: pad}, row) do
+      entry = elem(text, row)
+      {tokens, left} = (pad && Text.align(entry, Nx.to_flat_list(x[row]), pad)) || {nil, []}
+      %{sentence: entry |> Text.sentence() |> Text.clip(5000), tokens: tokens, left: left}
+    end
+
     defp from(:mean, x), do: x |> Nx.mean(axes: [0]) |> Nx.backend_copy(Nx.BinaryBackend)
     defp from(given, _x), do: given
+
+    defp id_text(:zeros, pad), do: id_text(0, pad)
+    defp id_text(pad, pad), do: "#{pad}, the padding"
+    defp id_text(id, _pad) when is_number(id), do: "the id #{id}"
+    defp id_text(_, _pad), do: "the one given"
 
     defp baseline_text(:zeros), do: "all zeros"
     defp baseline_text(:mean), do: "the mean of the rows given"
@@ -185,7 +256,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       if snap do
         try do
-          method = method(request["method"])
+          method = method(request["method"], a.client.methods)
           row = Enum.at(a.client.indices, i)
           opts = Keyword.merge(a.options, method: method, class: request["class"], row: row)
           result = a.explain.(snap.params, a.x[i..i], opts)
@@ -196,6 +267,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             method: Atom.to_string(method),
             class: result.class,
             values: values(result.attribution, a.layout),
+            without: without(result.without),
             probabilities: Enum.map(result.probabilities, &Float.round(&1, 4)),
             score: result.score,
             baseline_score: result.baseline_score,
@@ -249,21 +321,24 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       label = if y = a.all.y, do: y[row..row] |> Tycho.Examples.labels!() |> hd()
       image = if a.client.images, do: xr |> Image.option(a.image) |> Map.fetch!(:data) |> hd()
       values = if a.client.values, do: xr |> Nx.flatten() |> Nx.to_list()
+      text = if a.client.texts, do: said(a.all, row)
 
       client =
         a.client
         |> Map.update!(:indices, &(&1 ++ [row]))
         |> Map.update!(:labels, &(&1 && &1 ++ [label]))
         |> Map.update!(:values, &(&1 && &1 ++ [values]))
+        |> Map.update!(:texts, &(&1 && &1 ++ [text]))
         |> Map.update!(:images, &(&1 && %{&1 | data: &1.data ++ [image]}))
 
       x = Nx.concatenate([a.x, xr])
-      {assign(ctx, client: client, x: x), %{label: label, image: image, values: values}}
+
+      {assign(ctx, client: client, x: x),
+       %{label: label, image: image, values: values, text: text}}
     end
 
-    defp method("gradient"), do: :gradient
-    defp method("gradient_x_input"), do: :gradient_x_input
-    defp method(_), do: :integrated
+    defp method(asked, methods),
+      do: @methods[if(asked in methods, do: asked, else: hd(methods))]
 
     # One value per pixel (channels summed) for images, per input otherwise.
     defp values(attribution, nil), do: attribution |> Nx.flatten() |> rounded()
@@ -277,6 +352,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       t |> Nx.flatten() |> rounded()
     end
+
+    defp without(nil), do: nil
+
+    # nil where the model has no answer.
+    defp without(p),
+      do: p |> Nx.flatten() |> rounded() |> Enum.map(&if(is_float(&1), do: &1))
 
     defp rounded(t) do
       t

@@ -12,7 +12,7 @@ defmodule Tycho.Args do
       raise ArgumentError, "#{where}: options must be a keyword list, got: #{inspect(opts)}"
     end
 
-    case Enum.uniq(Keyword.keys(opts) -- known) do
+    case Enum.uniq(Keyword.keys(opts)) -- known do
       [] ->
         opts
 

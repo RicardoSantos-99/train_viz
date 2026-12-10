@@ -23,6 +23,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * `:classes`: class names;
       * `:features`: input names, for the example list (only the first 12
         inputs are shown);
+      * `:text`: what each row of `x` says (a list with a string or a list of tokens per row,
+        or a function of a row), shown for each example instead of its inputs;
       * `:image`: show the examples of a cell as pictures: guessed when `x` is images,
         `{h, w}` for flat rows, `false` for none (see `Tycho.Image`);
       * `:samples`: how many rows of `x` to use (default 2000, evenly
@@ -42,7 +44,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(classes features image samples link run id)a,
+        ~w(classes features text image samples link run id)a,
         "Tycho.Kino.Confusion.new/4"
       )
 
@@ -56,7 +58,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       id = Keyword.get(opts, :id, :tycho_confusion)
       link = Tycho.Selection.link(x, opts)
       samples = Keyword.get(opts, :samples, 2000)
+      n = Nx.axis_size(x, 0)
       {[x, y], indices} = Tycho.Args.sample([x, y], samples)
+      text = Tycho.Text.rows!(opts[:text], x, indices, n, "Tycho.Kino.Confusion.new/4")
       count = length(indices)
       labels = Tycho.Examples.labels!(y, "Tycho.Kino.Confusion")
       flat = Nx.reshape(x, {count, :auto})
@@ -77,6 +81,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             n_inputs: n_inputs,
             images: Tycho.Image.option(x, opts[:image]),
             labels: labels,
+            texts: Tycho.Text.for_client(text),
             linked: link != nil,
             max_history: Tycho.History.budget(count * 3)
           },

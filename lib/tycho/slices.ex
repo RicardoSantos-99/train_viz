@@ -42,7 +42,9 @@ defmodule Tycho.Slices do
       `:features`), or by value when it has 8 values or fewer;
     * `{:feature, f, cuts}`: by the ranges between the given cut points;
     * `{name, labels}`: a group label per row of `x` (a list or a tensor);
-    * `{name, fun}`: `fun.(row)` gives the group of a row (its values, as a list).
+    * `{name, fun}`: `fun.(row)` gives the group of a row (its values, as a list);
+    * `:length` and `{:word, "not"}`: with `:text`, by how many words it has, and by whether
+      it has that one (or any of a list, `{:word, ["not", "never", "n't"]}`).
 
   ## Slices found
 
@@ -67,6 +69,19 @@ defmodule Tycho.Slices do
   are measured, and nothing is searched. When `x` holds ids of words or items (see
   `Tycho.Data`), only the groups given with `:by` are combined: "word 7 ≤ 412" is not
   something to act on. `discover: true` searches its columns all the same.
+
+  ## Texts (`:text`)
+
+  Say what each row of `x` says, a string or the list of its tokens, and the search goes
+  over the sentences instead of the ids: how many words they have, every word found in at
+  least `:min_size` of them and at most half, and the pairs of those.
+
+      Tycho.Slices.find(predictions, y, x, text: sentences)
+      # The errors concentrate where the text has “but”: ...
+
+  Words are compared in lower case; `?` and `!` count as words, the rest of the punctuation
+  does not. Each slice found has then `examples`, up to 5 of its rows with the largest errors,
+  and `by:` measures the lengths too unless you give it.
 
   ## Rows that go together (`:group`)
 
@@ -117,7 +132,8 @@ defmodule Tycho.Slices do
   ## Options
 
   Of `track/4`, `find/4` and `Tycho.Kino.Slices.new/4`: `:by`, `:features` (the
-  names of `x`'s columns), `:classes` (class names), `:task`, `:discover` (`false` to
+  names of `x`'s columns), `:text` (what each row says: a list with a string or a list of
+  tokens per row, or a function of a row), `:classes` (class names), `:task`, `:discover` (`false` to
   search nothing), `:group` (the rows that go together), `:confirm` (the share of the rows
   kept to check what is found), `:error` and `:metric` (another error, and its name),
   `:min_size` (default 2% of the examples searched, at least 20), `:top` (how many slices found, default 5); for a regression, `:output` and `:inverse` as in
@@ -130,9 +146,9 @@ defmodule Tycho.Slices do
     defstruct [:agent, :id, :setup]
   end
 
-  alias Tycho.Permutation
+  alias Tycho.{Permutation, Text}
 
-  @setup_options ~w(by features classes task discover group confirm error metric min_size top output
+  @setup_options ~w(by features text classes task discover group confirm error metric min_size top output
                     inverse)a
   @max_columns 200
   @distinct 8
@@ -156,17 +172,20 @@ defmodule Tycho.Slices do
     names = feature_names(opts[:features], columns)
     classes = opts[:classes] && Enum.map(opts[:classes], &to_string/1)
 
+    text = text!(opts[:text], flat, indices, n, who)
+
     ctx = %{
       x: flat,
       truth: truth,
       task: task,
       names: names,
+      words: text && Enum.map(text, &Text.words/1),
       classes: classes,
       indices: indices,
       n: n
     }
 
-    by = Keyword.get(opts, :by, default_by(task))
+    by = Keyword.get(opts, :by, default_by(task) ++ if(text, do: [:length], else: []))
     units = units!(opts[:group], ctx)
     {search, confirm} = parts!(opts[:confirm], units, n)
     groupings = Enum.map(List.wrap(by), &(&1 |> grouping!(ctx) |> count_units(units)))
@@ -179,16 +198,20 @@ defmodule Tycho.Slices do
 
     discover = Keyword.get(opts, :discover, :auto)
     table? = Nx.rank(x) == 2 and columns <= @max_columns
-    # A range of ids says nothing ("word 7 ≤ 412"), unless asked; the groups given do.
+    # A range of ids says nothing ("word 7 ≤ 412"), unless asked; the groups given do, and
+    # so does the text they stand for.
     ids? = table? and discover == :auto and Tycho.Data.tokens?(x, opts)
-    searchable = discover != false and table? and (not ids? or length(groupings) > 1)
+    columns? = table? and not ids?
+
+    searchable =
+      discover != false and (columns? or text != nil or (table? and length(groupings) > 1))
 
     candidates =
       if searchable,
         do:
           candidates(
             groupings,
-            if(ids?, do: %{ctx | names: []}, else: ctx),
+            if(columns?, do: ctx, else: %{ctx | names: []}),
             min_size,
             search.rows
           ),
@@ -207,6 +230,7 @@ defmodule Tycho.Slices do
       confirm: confirm,
       candidates: candidates,
       searched: searchable,
+      text: text && text |> Text.for_client() |> List.to_tuple(),
       min_size: min_size,
       top: top,
       indices: indices || Enum.to_list(0..(n - 1))
@@ -223,6 +247,12 @@ defmodule Tycho.Slices do
       :classification -> {:classification, Tycho.Examples.labels!(y, who)}
       :regression -> {:regression, Tycho.Regression.targets!(y, opts)}
     end
+  end
+
+  # The sample's rows are evenly spaced and include the last one.
+  defp text!(text, xs, indices, n, who) do
+    rows = indices || Enum.to_list(0..(n - 1)//1)
+    Text.rows!(text, xs, rows, Enum.max(rows, fn -> -1 end) + 1, who)
   end
 
   defp error!(nil, _task), do: nil
@@ -382,6 +412,33 @@ defmodule Tycho.Slices do
 
   defp grouping!(:target, ctx), do: by_values("target", "target", ctx.truth, nil)
 
+  defp grouping!(by, %{words: nil}) when by == :length or elem(by, 0) == :word,
+    do: raise(ArgumentError, "by: #{inspect(by)} needs to know what each row says: give text:")
+
+  defp grouping!(:length, ctx) do
+    lengths = Enum.map(ctx.words, &Text.count/1)
+    cuts = lengths |> quartiles() |> Enum.map(&trunc/1)
+    labels = for l <- length_labels(cuts), do: "texts of #{l}"
+    finish("length", :length, labels, Enum.map(lengths, &bin(&1, cuts)))
+  end
+
+  defp grouping!({:word, words}, ctx) do
+    words = List.wrap(words)
+
+    unless words != [] and Enum.all?(words, &is_binary/1),
+      do:
+        raise(
+          ArgumentError,
+          "by: {:word, word} takes a word or a list of them, got: #{inspect(words)}"
+        )
+
+    set = MapSet.new(words, &String.downcase/1)
+    quoted = words |> Enum.map(&"“#{&1}”") |> either()
+    has = for row <- ctx.words, do: if(Enum.any?(row, &(&1 in set)), do: 0, else: 1)
+    var = {:word, if(length(words) == 1, do: hd(MapSet.to_list(set)), else: words)}
+    finish(quoted, var, ["texts with #{quoted}", "texts without #{quoted}"], has)
+  end
+
   defp grouping!({:feature, f}, ctx), do: grouping!({:feature, f, nil}, ctx)
 
   defp grouping!({:feature, f, cuts}, ctx) do
@@ -408,7 +465,8 @@ defmodule Tycho.Slices do
       raise(
         ArgumentError,
         "by: expects :class, :target, {:feature, f}, {:feature, f, cuts}, " <>
-          "{name, labels} or {name, fun}, got: #{inspect(spec)}"
+          "{name, labels}, {name, fun} or, with text:, :length and {:word, word}, got: " <>
+          inspect(spec)
       )
 
   defp check_length!(name, labels, n) do
@@ -489,6 +547,26 @@ defmodule Tycho.Slices do
       Enum.map(pairs, fn {a, b} -> "#{num(a)} ≤ #{name} < #{num(b)}" end) ++
       ["#{name} ≥ #{num(List.last(cuts))}"]
   end
+
+  defp length_labels([]), do: ["any length"]
+
+  defp length_labels(cuts) do
+    between = fn a, b -> if b - a == 1, do: words(a), else: "#{a} to #{b - 1} words" end
+
+    ["fewer than #{words(hd(cuts))}"] ++
+      Enum.zip_with(cuts, tl(cuts), between) ++ ["#{words(List.last(cuts))} or more"]
+  end
+
+  # "“not”, “never” or “no”"
+  defp either([word]), do: word
+
+  defp either(words) do
+    {last, rest} = List.pop_at(words, -1)
+    Enum.join(rest, ", ") <> " or " <> last
+  end
+
+  defp words(1), do: "1 word"
+  defp words(n), do: "#{n} words"
 
   defp bin(v, cuts) when is_number(v), do: Enum.count(cuts, &(v >= &1))
   defp bin(_, _), do: nil
@@ -604,7 +682,7 @@ defmodule Tycho.Slices do
           cond <- feature_conditions(ctx, c),
           do: cond
 
-    (from_groupings ++ from_features)
+    (from_groupings ++ from_features ++ text_conditions(ctx, groupings, min_size))
     |> Enum.map(fn {var, text, rows} ->
       seen = if all?, do: rows, else: Enum.filter(rows, &elem(searched?, &1))
       {var, text, rows, seen}
@@ -623,7 +701,56 @@ defmodule Tycho.Slices do
   def condition_text(%{var: "class"}, "class " <> c), do: "class = #{c}"
   def condition_text(%{var: {:feature, _}}, label), do: label
   def condition_text(%{var: "target"}, label), do: label
+  def condition_text(%{var: :length}, "texts of " <> l), do: "the text has #{l}"
+  def condition_text(%{var: {:word, _}}, "texts with " <> w), do: "the text has #{w}"
+  def condition_text(%{var: {:word, _}}, "texts without " <> w), do: "the text has no #{w}"
   def condition_text(%{name: name}, label), do: "#{name} = #{label}"
+
+  # What can be said of the texts: short or long ones, and those that have a word. Not those
+  # without it, which are nearly all of them.
+  defp text_conditions(%{words: nil}, _groupings, _min_size), do: []
+
+  defp text_conditions(ctx, groupings, min_size) do
+    given = for g <- groupings, do: g.var
+    length = grouping!(:length, ctx)
+    bins = length(length.labels)
+
+    halves =
+      if bins == 4 do
+        median = ctx.words |> Enum.map(&Text.count/1) |> quartiles() |> Enum.at(1) |> trunc()
+        [short, long] = length_labels([median])
+
+        [
+          {:length, "the text has #{short}", rows_where(length.of, &(&1 < 2))},
+          {:length, "the text has #{long}", rows_where(length.of, &(&1 >= 2))}
+        ]
+      else
+        []
+      end
+
+    lengths =
+      if :length in given,
+        do: [],
+        else:
+          for(
+            {label, j} <- Enum.with_index(length.labels),
+            do: {:length, condition_text(length, label), rows_where(length.of, &(&1 == j))}
+          )
+
+    by_word =
+      for {words, i} <- Enum.with_index(ctx.words), w <- Enum.uniq(words), reduce: %{} do
+        acc -> Map.update(acc, w, [i], &[i | &1])
+      end
+
+    common =
+      for {w, rows} <- Enum.sort(by_word),
+          count = length(rows),
+          count >= min_size and count * 2 <= ctx.n,
+          {:word, w} not in given,
+          do: {{:word, w}, "the text has “#{w}”", Enum.reverse(rows)}
+
+    lengths ++ halves ++ common
+  end
 
   defp feature_conditions(ctx, c) do
     name = Enum.at(ctx.names, c)
@@ -1030,13 +1157,39 @@ defmodule Tycho.Slices do
         s
         |> told(scale, setup, original)
         |> Map.merge(%{
-          text: Enum.join(s.conditions, " and "),
+          text: joined(s.conditions),
           conditions: s.conditions,
           share: s.count / n,
           confirm: s.confirm
         })
+        |> with_examples(s.rows, errs, setup)
       end)
     end
+  end
+
+  # "the text has “but” and 20 words or more"
+  defp joined(["the text has " <> a, "the text has " <> b]), do: "the text has #{a} and #{b}"
+  defp joined(conditions), do: Enum.join(conditions, " and ")
+
+  # What the rows a slice gets most wrong say.
+  defp with_examples(slice, _rows, _errs, %{text: nil}), do: slice
+
+  defp with_examples(slice, rows, errs, setup) do
+    mu = slice.overall
+
+    worst =
+      rows
+      |> Enum.filter(&(elem(errs, &1) > mu))
+      |> Enum.sort_by(&{-elem(errs, &1), &1})
+      |> Enum.take(5)
+
+    original = List.to_tuple(setup.indices)
+
+    examples =
+      for i <- worst,
+          do: %{row: elem(original, i), text: elem(setup.text, i), error: elem(errs, i)}
+
+    Map.put(slice, :examples, examples)
   end
 
   defp told(s, scale, setup, original) do
@@ -1381,6 +1534,12 @@ defmodule Tycho.Slices do
   # How much worse is judged where the slice was not chosen for it.
   defp concentrated(s, detail) do
     at = s.confirm || s
+
+    detail =
+      case s[:examples] do
+        [e | _] -> detail <> " Row #{e.row}, for one: “#{Text.clip(e.text, 90)}”."
+        _ -> detail
+      end
 
     %{
       id: "concentrated",

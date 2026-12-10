@@ -9,6 +9,8 @@ defmodule Tycho.ArgsTest do
 
   test "unknown options are refused, with the closest known one" do
     assert Args.options!([every: 5], [:every, :run], "f/1") == [every: 5]
+    # Given twice, the first one counts, as in any keyword list.
+    assert Args.options!([every: 5, every: 6], [:every], "f/1")[:every] == 5
 
     error = assert_raise ArgumentError, fn -> Args.options!([evry: 5], [:every, :run], "f/1") end
     assert error.message =~ "f/1: unknown option :evry (did you mean :every?)"

@@ -65,13 +65,6 @@ defmodule Tycho.AttributionTest do
     assert Attribution.explainer(model()).(s, x, baseline: 1.0).class == predicted
   end
 
-  test "ids looked up in an embedding have no gradient, and it says so" do
-    m =
-      Axon.input("t", shape: {nil, 5}) |> Axon.embedding(20, 4) |> Axon.flatten() |> Axon.dense(2)
-
-    assert_raise ArgumentError, ~r/x holds ids/, fn -> Attribution.explainer(m) end
-  end
-
   test "a single sigmoid output: class 0 is the opposite of class 1" do
     m = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1, activation: :sigmoid)
     {init, _} = Axon.build(m, seed: 0)

@@ -15,7 +15,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     correlation with it.
 
     Options: those of `Tycho.Data.check/3` (`:test`, `:features`, `:classes`,
-    `:image`, `:tokens`, `:samples`, `:task`).
+    `:image`, `:text`, `:test_text`, `:tokens`, `:samples`, `:task`).
     """
 
     use Kino.JS
@@ -80,6 +80,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         Enum.map(r.outliers, & &1.row) ++
           List.flatten(r.duplicates.conflicting_examples) ++
           (r.duplicates.examples |> Enum.take(8) |> List.flatten()) ++
+          List.flatten(if(m = r.duplicates.merged, do: m.examples, else: [])) ++
           if(r.leakage, do: Enum.map(r.leakage.pairs, &Enum.at(&1, 1)), else: [])
 
       test_rows = if r.leakage, do: Enum.map(r.leakage.pairs, &hd/1), else: []
@@ -96,15 +97,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         classes: r.classes,
         features: drift_into(r.features, r.drift),
         pixels: r.pixels,
-        duplicates: r.duplicates,
+        duplicates: Map.update!(r.duplicates, :merged, &(&1 && Map.delete(&1, :texts))),
         leakage: r.leakage,
         outliers: r.outliers,
         tokens: r.tokens,
         separations: Enum.take(r.separations, 10),
         target: r.target,
         means: means(r),
-        train: rows_view(x, y, Enum.uniq(train_rows), r.image, names),
-        test: x_test && rows_view(x_test, y_test, Enum.uniq(test_rows), r.image, names)
+        train: rows_view(x, y, Enum.uniq(train_rows), r.image, names, opts[:text]),
+        test:
+          x_test &&
+            rows_view(x_test, y_test, Enum.uniq(test_rows), r.image, names, opts[:test_text])
       }
     end
 
@@ -136,9 +139,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       %{classes: Enum.map(means, & &1.class), images: Image.encode(stacked, layout)}
     end
 
-    defp rows_view(_x, _y, [], _image, _names), do: nil
+    defp rows_view(_x, _y, [], _image, _names, _text), do: nil
 
-    defp rows_view(x, y, rows, image, names) do
+    defp rows_view(x, y, rows, image, names, text) do
       picked = Nx.take(x, Nx.tensor(rows))
       labels = labels(y, rows, names)
 
@@ -153,7 +156,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           |> Nx.to_list()
           |> Enum.map(fn row -> Enum.map(row, &finite/1) end)
 
-        %{rows: rows, labels: labels, values: values}
+        texts = if text, do: Enum.map(rows, &Tycho.Text.clip(elem(text, &1), 1000))
+        %{rows: rows, labels: labels, values: values, texts: texts}
       end
     end
 

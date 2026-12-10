@@ -285,7 +285,8 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   Exec-managerial: 2.7× the average"); a group that gets worse while the average improves.
   `group:` says which rows go together (the positions of a game, the visits of a patient),
   so that a few bad ones do not look like a finding, and `confirm: 0.5` measures what it
-  finds on rows it did not search. The error can be any, or one you already have.
+  finds on rows it did not search. The error can be any, or one you already have. Texts are
+  searched by their words and their length.
 * `Tycho.Kino.Calibration` and `Tycho.Calibration`: whether a classifier's
   confidence can be taken at its word. The reliability diagram (the share right by
   confidence, against the diagonal), the confidence of right and wrong answers, ECE,
@@ -312,7 +313,7 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
 * `Tycho.Kino.Attribution` and `Tycho.Attribution`: which inputs pushed one
   prediction. Integrated gradients (checked for completeness), gradient × input or the
   plain gradient, for the class you pick, drawn over the image or as signed bars per
-  feature, at any epoch.
+  feature, at any epoch. For a text, what each word weighs: the prediction without it.
 * `Tycho.Kino.Conv` and `Tycho.Conv`: inside a convolutional network. The filters
   of every convolution as small pictures (red positive, blue negative), epoch by epoch
   with a slider, or as the change since the start; click one for its size over the
@@ -326,6 +327,9 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
 * Inputs as images (`Tycho.Image`): when `x` is `{n, h, w}`, `{n, h, w, c}` or
   channels first, Examples, Confusion and Embeddings draw the examples as thumbnails
   (`image: {h, w}` for flat rows), with no dependency.
+* Inputs as texts: when `x` holds the ids of words, `text:` says what each row says, and
+  the widgets show the sentences: Examples, Confusion, Embeddings, Regression, Slices,
+  Versus, Data and Attribution.
 * Linked widgets (`Tycho.Selection`): Embeddings, Confusion, Examples and
   Attribution given the same data follow each other. Click a point, an example of a
   confusion cell or a row of the hard examples, and the others pick the same row:

@@ -77,4 +77,17 @@ scale and without names, is read as ids, and only what makes sense for them is c
 classes, copies and leakage. The widget says when it did that; `tokens: true` or
 `tokens: false` decides it.
 
+Say what each row says, and the copies are those of the texts and not of their ids:
+
+```elixir
+Tycho.Kino.Data.new(x, y, text: sentences, test: {x_test, y_test}, test_text: test_sentences)
+```
+
+Two sentences whose words are not in the vocabulary, or that are cut at the same word, become
+the same row. In the 6920 sentences of SST-2, 11 rows hold the ids of another sentence: “a
+well-executed spy-thriller .” and “a reality-snubbing hodgepodge .” are the same to the
+network, and one is positive and the other negative. Without the sentences that looks like a
+wrong label. With them it is what it is, *Different texts became the same row*: a larger
+vocabulary, pieces of words or a longer row can tell them apart, and a longer training cannot.
+
 Notebook: [`data_check.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/data_check.livemd).

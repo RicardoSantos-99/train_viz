@@ -38,7 +38,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(by features classes task discover group confirm error metric min_size top
+        ~w(by features text classes task discover group confirm error metric min_size top
            output inverse samples run id)a,
         "Tycho.Kino.Slices.new/4"
       )
