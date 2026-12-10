@@ -107,6 +107,11 @@ defmodule Tycho.WhatIfTest do
     assert length(ex.rows.improved) == min(ex.improved, 50)
     assert ex.text =~ "160 examples became right"
 
+    # The same through a function, for a model that is not the whole prediction.
+    predict = fn params, x, _rows -> Axon.predict(c.model, params, x) end
+    by_function = WhatIf.examples(fork, 1, predict, c.x, c.y, classes: ~w(none one both))
+    assert by_function == ex
+
     Fork.close(fork)
     Tycho.stop(:what_if_test)
   end

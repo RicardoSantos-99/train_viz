@@ -30,6 +30,12 @@
 * The counts of dead neurons say on how many rows they are, as on more of them there are
   fewer. `Tycho.Kino.Histograms` takes `samples:` (a number, or `:all`), and its rows are
   evenly spaced: it used the first 500, which in sorted data are all alike.
+* **A function in place of the model** in every widget and analysis that predicts: `fn params,
+  x -> output end`, or `fn params, x, rows -> output end` with the index of each row, for what
+  is not in the network, such as the moves a game allows (see *When the model is not the
+  whole prediction* in Getting started).
+* `Tycho.Landscape` and `Tycho.Sharpness` take their `samples:` evenly spaced, as everything
+  else does: they used the first rows.
 * Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
 
 ## 0.1.1 (2026-12-09)

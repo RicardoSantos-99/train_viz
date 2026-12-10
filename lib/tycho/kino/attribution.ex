@@ -172,7 +172,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       if snap do
         try do
           method = method(request["method"])
-          opts = Keyword.merge(a.options, method: method, class: request["class"])
+          row = Enum.at(a.client.indices, i)
+          opts = Keyword.merge(a.options, method: method, class: request["class"], row: row)
           result = a.explain.(snap.params, a.x[i..i], opts)
 
           send_event(ctx, ctx.origin, "explained", %{

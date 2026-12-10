@@ -67,6 +67,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       samples =
         case opts[:inputs] do
           nil ->
+            if opts[:samples],
+              do:
+                raise(
+                  ArgumentError,
+                  "samples: is how many rows of inputs: to use: give inputs: too"
+                )
+
             nil
 
           x ->

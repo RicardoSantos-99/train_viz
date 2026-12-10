@@ -54,7 +54,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           setup: setup,
           x: xs,
           id: id,
-          predict: Slices.predictor(model, setup.task, opts)
+          predict: Slices.predictor(model, setup, opts)
         })
 
       relay = Tycho.Kino.Relay.start(widget)

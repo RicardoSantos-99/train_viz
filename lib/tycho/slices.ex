@@ -697,8 +697,11 @@ defmodule Tycho.Slices do
     do: raise(ArgumentError, "error: must return a number, got: #{inspect(other)}")
 
   @doc false
-  def predictor(model, :classification, _opts), do: Tycho.Predict.build(model)
-  def predictor(model, :regression, opts), do: Tycho.Regression.predictor(model, opts)
+  def predictor(model, %{task: :classification, indices: rows}, _opts),
+    do: Tycho.Predict.build(model, rows)
+
+  def predictor(model, %{task: :regression, indices: rows}, opts),
+    do: Tycho.Regression.predictor(model, opts, rows)
 
   ## Measuring
 
@@ -1490,7 +1493,7 @@ defmodule Tycho.Slices do
     )
 
     {setup, xs} = prepare!(model, x, y, opts, "Tycho.Slices")
-    predict = predictor(model, setup.task, opts)
+    predict = predictor(model, setup, opts)
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
     {:ok, agent} = Agent.start(fn -> [] end)
 

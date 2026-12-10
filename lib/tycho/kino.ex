@@ -12,6 +12,12 @@ defmodule Tycho.Kino do
   `:features` (the names of the inputs), `:samples` (how many rows to use) and `:image`
   (how to draw a row as an image).
 
+  Those that predict (the confusion matrix, examples, slices, calibration, regression,
+  attribution, landscape, sharpness, and the examples of a what if) take an Axon model, or a
+  function when the model is not the whole prediction, such as a game that does not allow
+  every move: `fn params, x -> output end`, or `fn params, x, rows -> output end` with the
+  index of each row in the data given (see the Getting started guide).
+
   **Is it learning?** `Tycho.Kino.Curves` (the metrics, training against validation),
   `Tycho.Kino.Progress` (where it is, pause and stop), `Tycho.Kino.Health` (NaN,
   divergence, spikes, dead neurons as they appear), `Tycho.Kino.Diagnosis` (everything

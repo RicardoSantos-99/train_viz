@@ -94,6 +94,11 @@ defmodule Tycho.Kino.HistogramsTest do
             rows.(samples: wrong)
           end)
 
+    # Before 0.1 the inputs themselves went there.
+    assert_raise ArgumentError, ~r/give inputs: too/, fn ->
+      Histograms.new(model, samples: inputs)
+    end
+
     # Only the last row wakes a neuron that fires above 1998.5: the sample has it.
     w = Histograms.new(model, inputs: inputs, id: :test_hist_rows)
     kernel = %{"kernel" => Nx.tensor([[1.0, 1.0]]), "bias" => Nx.tensor([0.0, -1998.5])}

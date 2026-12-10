@@ -55,14 +55,14 @@ defmodule Tycho.Regression do
   @listed 25
 
   @doc false
-  def predictor(model, opts \\ []) do
-    raw = Tycho.Predict.raw(model)
+  def predictor(model, opts \\ [], rows \\ nil) do
+    run = Tycho.Predict.run(model, rows)
     output = Keyword.get(opts, :output, 0)
     inverse = Keyword.get(opts, :inverse)
 
     fn params, x ->
-      x
-      |> Tycho.Predict.batched(&raw.(params, &1))
+      params
+      |> run.(x)
       |> column(output, "the model's output")
       |> transform(inverse)
       |> Nx.to_flat_list()
@@ -275,7 +275,7 @@ defmodule Tycho.Regression do
     )
 
     {x, targets, indices} = prepare!(model, x, y, opts)
-    predict = predictor(model, opts)
+    predict = predictor(model, opts, indices)
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
     {:ok, agent} = Agent.start(fn -> [] end)
 

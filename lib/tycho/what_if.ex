@@ -841,7 +841,7 @@ defmodule Tycho.WhatIf do
   end
 
   defp score(:number, model, state, x, y) do
-    out = Tycho.Predict.raw(model).(state, x) |> Nx.as_type(:f32) |> Nx.reshape({:auto})
+    out = Tycho.Predict.run(model).(state, x) |> Nx.as_type(:f32) |> Nx.reshape({:auto})
     Nx.negate(Nx.pow(Nx.subtract(out, Nx.reshape(y, {:auto})), 2))
   end
 

@@ -49,8 +49,8 @@ defmodule Tycho.Landscape do
     * `:model`, `:data` (`{x, y}`) and `:loss` (an `Axon.Losses` name or a
       `(y, predicted) -> scalar` function): what to evaluate; or `:evaluate`, a
       `params -> number` function, for anything else;
-    * `:samples`: rows of `:data` used (default 512): each grid point is one forward
-      pass over them;
+    * `:samples`: rows of `:data` used (default 512), evenly spaced: each grid point is
+      one forward pass over them;
     * `:resolution`: grid points per side (default 31, so 961 evaluations);
     * `:plane`: `:pca` (default) or `:random`;
     * `:center`: run whose last epoch is the origin (default: the first run);
@@ -123,9 +123,8 @@ defmodule Tycho.Landscape do
         model = opts[:model] || raise ArgumentError, "needs :model (or :evaluate)"
         {x, y} = opts[:data] || raise ArgumentError, "needs :data, a {x, y} tuple"
         loss = loss_function(opts[:loss] || raise(ArgumentError, "needs :loss"))
-        n = min(Keyword.get(opts, :samples, @samples), Nx.axis_size(x, 0))
-        {x, y} = {Nx.slice_along_axis(x, 0, n), Nx.slice_along_axis(y, 0, n)}
-        predict = Tycho.Predict.raw(model)
+        {[x, y], rows} = Tycho.Args.sample([x, y], Keyword.get(opts, :samples, @samples))
+        predict = Tycho.Predict.run(model, rows)
         fn params -> loss.(y, predict.(params, x)) |> number() end
     end
   end

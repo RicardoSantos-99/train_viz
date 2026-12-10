@@ -260,7 +260,7 @@ defmodule Tycho.Examples do
     Tycho.Predict.check_input!(model, x)
     {x, y, indices} = sample(x, y, Keyword.get(opts, :samples, 1000))
     labels = labels!(y)
-    predict = Tycho.Predict.build(model)
+    predict = Tycho.Predict.build(model, indices)
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
     {:ok, agent} = Agent.start(fn -> [] end)
 

@@ -137,9 +137,21 @@ defmodule Tycho.Topology do
     if Code.ensure_loaded?(Axon) and is_struct(model, Axon) do
       apply(__MODULE__, :from_axon, [model])
     else
-      raise ArgumentError, "expected an Axon model or a topology, got: #{inspect(model)}"
+      not_a_model!(model)
     end
   end
+
+  @doc false
+  def not_a_model!(fun) when is_function(fun),
+    do:
+      raise(
+        ArgumentError,
+        "this looks inside the layers of the model, and a prediction function has none to " <>
+          "show: give the Axon model or the topology"
+      )
+
+  def not_a_model!(model),
+    do: raise(ArgumentError, "expected an Axon model or a topology, got: #{inspect(model)}")
 
   if Code.ensure_loaded?(Axon) do
     @activations ~w(celu elu exp gelu hard_sigmoid hard_silu hard_tanh leaky_relu linear
@@ -221,6 +233,8 @@ defmodule Tycho.Topology do
         %{id: id, name: names[id], op: node.op_name, parents: node.parent}
       end)
     end
+
+    def named_nodes(model), do: not_a_model!(model)
 
     defp visit(id, nodes, {_order, seen} = acc) do
       if MapSet.member?(seen, id) do

@@ -12,7 +12,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * the epoch slider goes back in time.
 
     Works with any Axon model whose output is one probability (binary) or one score per
-    class: dense, convolutional, with dropout or normalization. Predictions are computed
+    class: dense, convolutional, with dropout or normalization, or with a prediction function
+    in its place (`Tycho.Kino` says when and how). Predictions are computed
     with Nx at the end of each epoch, outside the training process, over `x`. To measure
     generalization, pass a validation set instead of the training data.
 
@@ -79,7 +80,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             linked: link != nil,
             max_history: Tycho.History.budget(count * 3)
           },
-          predict: Tycho.Predict.build(model),
+          predict: Tycho.Predict.build(model, indices),
           x: x,
           link: link
         })

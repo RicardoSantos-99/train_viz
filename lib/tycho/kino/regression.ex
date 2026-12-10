@@ -63,7 +63,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           client: client,
-          predict: Regression.predictor(model, opts),
+          predict: Regression.predictor(model, opts, indices),
           x: xs,
           targets: targets,
           indices: indices,

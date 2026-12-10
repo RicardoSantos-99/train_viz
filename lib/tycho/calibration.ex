@@ -442,7 +442,7 @@ defmodule Tycho.Calibration do
   def track(model, x, y, opts \\ []) do
     Tycho.Args.options!(opts, ~w(samples bins id run)a, "Tycho.Calibration.track/4")
     {x, labels, indices} = prepare!(model, x, y, opts, "Tycho.Calibration")
-    predict = Tycho.Predict.build(model)
+    predict = Tycho.Predict.build(model, indices)
     measure_opts = Keyword.take(opts, [:bins])
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
     {:ok, agent} = Agent.start(fn -> [] end)

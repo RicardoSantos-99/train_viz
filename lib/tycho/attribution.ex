@@ -66,12 +66,15 @@ defmodule Tycho.Attribution do
   `fn params, example, opts -> result end` for `model` (see the moduledoc). `example` is
   one row with its batch axis (`x[i..i]`). Options: `output: :logits` (default) or
   `:probabilities`.
+
+  `model` can also be a function, `fn params, x -> scores end`, of what Nx can derive
+  (`Axon.predict/3` is). What it returns is what is explained, so have it return scores
+  rather than probabilities, with `-infinity` for an answer that is not allowed. A function
+  that takes the index of each row, `fn params, x, rows -> scores end`, needs `row: i` among
+  the options of each call.
   """
   def explainer(model, opts \\ []) do
-    scores = scores(model, Keyword.get(opts, :output, :logits))
-    probabilities = Predict.build(model)
-    gradient = Nx.Defn.jit(&gradient(scores, &1, &2, &3))
-    score = Nx.Defn.jit(fn params, x -> scores.(params, x) end)
+    compiled = compiled(model, Keyword.get(opts, :output, :logits))
 
     prepare =
       if is_struct(model, Axon), do: &Predict.model_state/1, else: &Tycho.Landscape.data/1
@@ -79,6 +82,7 @@ defmodule Tycho.Attribution do
     fn params, example, opts ->
       params = prepare.(params)
       x = Nx.as_type(example, :f32)
+      {score, gradient, probabilities} = compiled.(opts[:row])
       probs = params |> probabilities.(x) |> Nx.to_flat_list()
       own = score.(params, x)
       single = Nx.axis_size(own, 1) == 1
@@ -94,7 +98,7 @@ defmodule Tycho.Attribution do
       onehot = Nx.multiply(Nx.equal(Nx.iota({1, Nx.axis_size(own, 1)}), column), sign)
       method = Keyword.get(opts, :method, :integrated)
       base = baseline(x, Keyword.get(opts, :baseline, :zeros))
-      value = fn t -> t |> Nx.multiply(onehot) |> Nx.sum() end
+      value = fn t -> t |> chosen(onehot) |> Nx.sum() end
 
       {attribution, check} =
         case method do
@@ -135,7 +139,45 @@ defmodule Tycho.Attribution do
 
   # ∂/∂x of Σ (scores(x) · onehot), summed over the batch: each row's own gradient.
   defp gradient(scores, params, x, onehot) do
-    Nx.Defn.grad(x, fn x -> scores.(params, x) |> Nx.multiply(onehot) |> Nx.sum() end)
+    Nx.Defn.grad(x, fn x -> params |> scores.(x) |> chosen(onehot) |> Nx.sum() end)
+  end
+
+  # The score explained, the others left out: one of them may be infinite (an answer that
+  # is not allowed), and infinity times 0 is not 0.
+  defp chosen(t, onehot) do
+    asked = onehot |> Nx.not_equal(0) |> Nx.broadcast(Nx.shape(t))
+    Nx.select(asked, t, 0.0) |> Nx.multiply(onehot)
+  end
+
+  # `fn row -> {score, gradient, probabilities} end`. Compiled once, but for a function that
+  # asks for the index of the row: it looks things up with it (what is allowed there), which
+  # Nx does with a tensor at hand and not with a symbol of what is being compiled, as any
+  # tensor made here would be without saying its backend.
+  defp compiled(fun, _output) when is_function(fun, 3) do
+    raw = Predict.raw(fun)
+
+    fn
+      nil ->
+        raise ArgumentError, "the function takes the index of the row: say it with row:"
+
+      row ->
+        at = fn params, x ->
+          rows = List.duplicate(row, Nx.axis_size(x, 0))
+          raw.(params, x, Nx.tensor(rows, type: :s64, backend: Nx.BinaryBackend))
+        end
+
+        compiled(at, :logits).(row)
+    end
+  end
+
+  defp compiled(model, output) do
+    scores = scores(model, output)
+
+    parts =
+      {Nx.Defn.jit(fn params, x -> scores.(params, x) end),
+       Nx.Defn.jit(&gradient(scores, &1, &2, &3)), Predict.build(model)}
+
+    fn _row -> parts end
   end
 
   defp baseline(x, :zeros), do: Nx.broadcast(0.0, Nx.shape(x))
@@ -150,6 +192,9 @@ defmodule Tycho.Attribution do
   @doc false
   # Returns `fn params, x -> scores end`, traceable by Nx.Defn. With `output: :logits`
   # the scores are taken before a final softmax or sigmoid.
+  def scores(fun, _output) when is_function(fun, 2),
+    do: fn params, x -> params |> fun.(x) |> flat() end
+
   def scores(%{input: %{units: _}, layers: layers} = topology, output) do
     last = List.last(layers)
 
@@ -165,11 +210,10 @@ defmodule Tycho.Attribution do
     model = if output == :logits, do: logits(model), else: model
     {_init, predict} = Axon.build(model, mode: :inference)
 
-    fn params, x ->
-      out = predict.(params, x)
-      Nx.reshape(out, {Nx.axis_size(out, 0), :auto})
-    end
+    fn params, x -> params |> predict.(x) |> flat() end
   end
+
+  defp flat(out), do: Nx.reshape(out, {Nx.axis_size(out, 0), :auto})
 
   # The node before a final squashing activation (a separate node in Axon, also when
   # given as `activation:` to a layer).

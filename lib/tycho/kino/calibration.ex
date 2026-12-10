@@ -51,7 +51,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       model =
         if is_map(model) and not is_struct(model), do: Tycho.Topology.from(model), else: model
 
-      {xs, labels, _indices} =
+      {xs, labels, indices} =
         Calibration.prepare!(model, x, y, opts, "Tycho.Kino.Calibration")
 
       id = Keyword.get(opts, :id, :tycho_calibration)
@@ -69,7 +69,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
             class: class,
             classes: if(names, do: Enum.map(names, &to_string/1))
           },
-          predict: Tycho.Predict.build(model),
+          predict: Tycho.Predict.build(model, indices),
           id: id,
           x: xs,
           labels: labels,

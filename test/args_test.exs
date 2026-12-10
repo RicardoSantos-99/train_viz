@@ -30,7 +30,7 @@ defmodule Tycho.ArgsTest do
           {:inputs, :features, fn o -> Tycho.Kino.Decision.new(model, x, y, o) end},
           {:outputs, :classes, fn o -> Tycho.Kino.Confusion.new(model, x, y, o) end},
           {:max_samples, :samples, fn o -> Tycho.Kino.Confusion.new(model, x, y, o) end},
-          {:samples, :inputs, fn o -> Tycho.Kino.Histograms.new(model, o) end},
+          {:samples, :inputs, fn o -> Tycho.Kino.Health.new([model: model] ++ o) end},
           {:sample, :samples, fn o -> Tycho.Data.check(x, y, o) end}
         ] do
       error = assert_raise ArgumentError, fn -> widget.([{old, 1}]) end

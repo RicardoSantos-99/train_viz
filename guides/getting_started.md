@@ -106,6 +106,33 @@ does not mean megabytes per epoch. Widgets that predict on a sample of `x` (deci
 confusion matrix, examples, projections) take a `:samples` option: that many rows,
 evenly spaced, so data sorted by class still shows every class.
 
+## When the model is not the whole prediction
+
+A game does not allow every move, and the network does not know it: the moves are masked
+after it. Given the model alone, a confusion matrix would blame it for answers it could
+never have given. The widgets and analyses that predict (confusion matrix, examples, slices,
+calibration, regression, attribution, landscape, sharpness) take a function in its place:
+
+```elixir
+# legal: a {positions, moves} tensor of 0 and 1
+predict = fn params, x, rows ->
+  scores = Axon.predict(model, params, x)
+  Nx.select(Nx.take(legal, rows), scores, Nx.Constants.neg_infinity())
+end
+
+Tycho.Kino.Confusion.new(predict, boards, best_moves, classes: moves)
+Tycho.Kino.Slices.new(predict, boards, best_moves, group: {"game", game_ids})
+```
+
+`params` are the weights of the epoch (a map, as in its event), `x` some rows of the data and
+`rows` the index of each of them in it, as the widgets work on a sample and in batches: that
+is how each position gets its own moves. A function that does not need them takes two
+arguments, `fn params, x -> ... end`. It returns a tensor with a row per row of `x`: scores,
+which get a softmax, or probabilities; with some put to 0, they are divided by what is left.
+
+What draws the layers themselves (the graph, the decision map, the activations, embeddings,
+convolutions) still needs the model.
+
 ## Options and mistakes
 
 Every function checks its options: a misspelled one (`evry: 5`) raises with the

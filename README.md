@@ -147,7 +147,8 @@ Guide: [`guides/something_broken.md`](guides/something_broken.md).
   stops the run on the chosen ones. The rules live in `Tycho.Health`, usable outside
   Livebook.
 * `Tycho.Kino.Histograms`: per-layer distributions every epoch: weights (now × start
-  and percentiles over time), gradients and activations, with dead and saturated neurons.
+  and percentiles over time), gradients and activations, with dead and saturated neurons and
+  on how many rows they were counted.
   Statistics are computed on the server, so it works for any size of layer, convolutions
   included.
 * `Tycho.Kino.GradientFlow`: the gradient of every layer, epoch by epoch, as a
@@ -272,6 +273,9 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   epochs, with its uncertainty; the slices where the errors concentrate, found without
   being told the groups and said in words ("class = >50K and not occupation:
   Exec-managerial: 2.7× the average"); a group that gets worse while the average improves.
+  `group:` says which rows go together (the positions of a game, the visits of a patient),
+  so that a few bad ones do not look like a finding, and `confirm: 0.5` measures what it
+  finds on rows it did not search. The error can be any, or one you already have.
 * `Tycho.Kino.Calibration` and `Tycho.Calibration`: whether a classifier's
   confidence can be taken at its word. The reliability diagram (the share right by
   confidence, against the diagonal), the confidence of right and wrong answers, ECE,

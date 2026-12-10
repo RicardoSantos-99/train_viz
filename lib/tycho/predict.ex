@@ -13,20 +13,37 @@ defmodule Tycho.Predict do
   # so widgets work with any Axon model (convolutions, dropout, normalization...) and do
   # not ship the weights to the browser.
   #
+  # Where the model is not the whole prediction (the moves a game allows, two networks
+  # together), a function stands for it: `fn params, x -> output end`, or `fn params, x,
+  # rows -> output end` when it needs something else of each row: `rows` is a tensor with
+  # the index of each one in the data given, as the widgets work on a sample and in batches.
+  #
   # The result is always `{samples, classes}` with rows that sum to 1: a single output is
   # read as P(class 1) (sigmoid applied if it is not already in [0, 1]); several outputs
   # get a softmax unless they already are probabilities.
 
   @batch 1024
 
-  def build(model) do
-    raw = raw(model)
+  def build(model, rows \\ nil) do
+    run = run(model, rows)
     kind = output_kind(model)
+    fn params, x -> params |> run.(x) |> probabilities(kind) end
+  end
 
-    fn params, x ->
-      x
-      |> batched(&raw.(params, &1))
-      |> probabilities(kind)
+  @doc false
+  # `fn params, x -> output end`, in batches, as the model gives it. `rows` are the indices
+  # of the rows of `x` in the data they were taken from (all of it, without them).
+  def run(model, rows \\ nil) do
+    raw = raw(model)
+
+    if is_function(raw, 3) do
+      fn params, x ->
+        n = Nx.axis_size(x, 0)
+        rows = if rows, do: Nx.tensor(rows, type: :s64), else: Nx.iota({n}, type: :s64)
+        batched({x, rows}, fn {x, rows} -> raw.(params, x, rows) end)
+      end
+    else
+      fn params, x -> batched(x, &raw.(params, &1)) end
     end
   end
 
@@ -74,6 +91,21 @@ defmodule Tycho.Predict do
   end
 
   @doc false
+  def raw(fun) when is_function(fun, 2),
+    do: fn params, x -> params |> data() |> fun.(x) |> output!(x) end
+
+  def raw(fun) when is_function(fun, 3),
+    do: fn params, x, rows -> params |> data() |> fun.(x, rows) |> output!(x) end
+
+  def raw(fun) when is_function(fun),
+    do:
+      raise(
+        ArgumentError,
+        "a prediction function takes the weights and x, and the index of each row if it " <>
+          "needs them: fn params, x -> ... end or fn params, x, rows -> ... end, got: " <>
+          inspect(fun)
+      )
+
   def raw(%{input: %{units: _}, layers: _} = topology) do
     fn params, x -> topology |> Tycho.Topology.forward(params, x) |> List.last() end
   end
@@ -99,9 +131,28 @@ defmodule Tycho.Predict do
           end
       end
     else
-      raise ArgumentError, "expected an Axon model or a topology, got: #{inspect(model)}"
+      raise ArgumentError,
+            "expected an Axon model, a topology or a prediction function, got: #{inspect(model)}"
     end
   end
+
+  defp output!(%Nx.Tensor{} = out, x) do
+    rows = Nx.axis_size(x, 0)
+
+    if Nx.rank(out) > 0 and Nx.axis_size(out, 0) == rows,
+      do: out,
+      else: wrong_output!("shape #{inspect(Nx.shape(out))}", rows)
+  end
+
+  defp output!(other, x), do: wrong_output!(inspect(other, limit: 5), Nx.axis_size(x, 0))
+
+  defp wrong_output!(got, rows),
+    do:
+      raise(
+        ArgumentError,
+        "the prediction function must return a tensor with a row per row of x (#{rows}), got: " <>
+          got
+      )
 
   defp dense_chain(model) do
     Tycho.Topology.from_axon(model)
@@ -122,6 +173,23 @@ defmodule Tycho.Predict do
   end
 
   @doc false
+  def batched({x, rows}, fun) do
+    n = Nx.axis_size(x, 0)
+
+    if n != Nx.axis_size(rows, 0),
+      do: raise(ArgumentError, "x has #{n} rows, but #{Nx.axis_size(rows, 0)} indices")
+
+    if n <= @batch do
+      fun.({x, rows})
+    else
+      [x, rows]
+      |> Enum.map(&Nx.to_batched(&1, @batch, leftover: :repeat))
+      |> Enum.zip_with(fn [x, rows] -> fun.({x, rows}) end)
+      |> Nx.concatenate()
+      |> Nx.slice_along_axis(0, n)
+    end
+  end
+
   def batched(x, fun) do
     n = Nx.axis_size(x, 0)
 
@@ -146,8 +214,26 @@ defmodule Tycho.Predict do
         Nx.concatenate([Nx.subtract(1, p), p], axis: 1)
 
       _ ->
-        if probs?(kind, out, true), do: out, else: Tycho.Topology.activate(out, "softmax")
+        cond do
+          probs?(kind, out, true) ->
+            out
+
+          kind == :auto and masked?(out) ->
+            Nx.divide(out, Nx.sum(out, axes: [1], keep_axes: true))
+
+          true ->
+            Tycho.Topology.activate(out, "softmax")
+        end
     end
+  end
+
+  # Probabilities with some taken away (the moves a game does not allow) and not divided
+  # by what is left: no row adds up to more than 1, and none to 0.
+  defp masked?(out) do
+    sums = Nx.sum(out, axes: [1])
+
+    in_unit?(out) and Nx.to_number(Nx.reduce_min(sums)) > 0 and
+      Nx.to_number(Nx.reduce_max(sums)) <= 1 + 1.0e-3
   end
 
   defp probs?(:probs, _, _), do: true
@@ -158,6 +244,9 @@ defmodule Tycho.Predict do
     do:
       in_unit?(out) and Nx.to_number(Nx.all_close(Nx.sum(out, axes: [1]), 1.0, atol: 1.0e-3)) == 1
 
-  defp in_unit?(t),
-    do: Nx.to_number(Nx.reduce_min(t)) >= 0 and Nx.to_number(Nx.reduce_max(t)) <= 1
+  # Infinite scores (a forbidden move) and NaN come as atoms, larger than any number.
+  defp in_unit?(t) do
+    {lo, hi} = {Nx.to_number(Nx.reduce_min(t)), Nx.to_number(Nx.reduce_max(t))}
+    is_number(lo) and is_number(hi) and lo >= 0 and hi <= 1
+  end
 end
