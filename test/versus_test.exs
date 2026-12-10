@@ -730,6 +730,8 @@ defmodule Tycho.VersusTest do
     assert low < 0 and high < 0
     refute text =~ " 0.0 "
 
+    # With another seed, chance alone makes a slice in 1 of 36.
+    :rand.seed(:exsss, {2, 1, 1})
     wide = for _ <- 1..200, do: for(_ <- 1..205, do: :rand.uniform())
     names = for c <- 1..205, do: "c#{c}"
     e = for i <- 0..199, do: rem(i, 7) / 7
