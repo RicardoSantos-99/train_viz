@@ -1,0 +1,755 @@
+defmodule Tycho.Residuals do
+  @moduledoc false
+  # What the residuals of a regression say, in words: the findings of `Tycho.Regression`.
+  # Each looks at something the metrics hide, and has to be both more than chance and worth a
+  # word: in many rows anything is "significant".
+
+  alias Tycho.{Seeds, Slices}
+
+  @max_columns 200
+  @parts 10
+
+  # Shares of the squared error (or of the variance of the errors).
+  @bias 0.3
+  @bias_of_mean 0.1
+  @trend 0.05
+  @bend 0.08
+  @feature 0.05
+  @funnel 2.5
+  @few 0.4
+  @capped 0.1
+
+  @levels %{"critical" => 0, "warning" => 1, "info" => 2, "good" => 3}
+
+  @doc """
+  What does not change from one epoch to the next: the targets (also in the units the model
+  is trained on, when an `inverse:` undoes them), the rows of the data they are, and the rows
+  of each part of each column of `x`.
+  """
+  def setup(targets, opts \\ []) do
+    mean = mean(targets)
+
+    %{
+      targets: targets,
+      mean: mean,
+      positive?: mean > 0 and Enum.min(targets) >= 0,
+      capped: Tycho.Data.capped(targets),
+      raw_targets: opts[:raw_targets],
+      indices: opts[:indices] || Enum.to_list(0..(length(targets) - 1)//1),
+      columns: columns(opts[:x], opts[:features], length(targets))
+    }
+  end
+
+  defp columns(nil, _names, _n), do: []
+
+  defp columns(x, names, n) do
+    width = if Nx.rank(x) == 2, do: Nx.axis_size(x, 1), else: 0
+
+    if width in 1..@max_columns//1 and n >= 50 and not Tycho.Data.tokens?(x, features: names) do
+      # As the widget calls them.
+      names = names || for(i <- 1..width, do: "x#{i}")
+
+      x
+      |> Nx.transpose()
+      |> Nx.to_list()
+      |> Enum.zip(names)
+      |> Enum.map(fn {values, name} -> values |> parts() |> Map.put(:name, to_string(name)) end)
+      |> Enum.filter(&(length(&1.rows) > 1))
+    else
+      []
+    end
+  end
+
+  # The rows in at most 10 parts of about the same size, by value; equal values stay
+  # together. `from` is the smallest value of each, `single?` whether it is the only one.
+  defp parts(values) do
+    size = length(values) / @parts
+
+    equal =
+      values
+      |> Enum.with_index()
+      |> Enum.filter(&is_number(elem(&1, 0)))
+      |> Enum.sort()
+      |> Enum.chunk_by(&elem(&1, 0))
+
+    {full, rest} =
+      Enum.reduce(equal, {[], []}, fn same, {full, part} ->
+        part = [same | part]
+
+        if part |> Enum.map(&length/1) |> Enum.sum() >= size,
+          do: {[part | full], []},
+          else: {full, part}
+      end)
+
+    # What is left at the end is too little for a part of its own.
+    full =
+      case {rest, full} do
+        {[], full} -> full
+        {rest, []} -> [rest]
+        {rest, [last | full]} -> [rest ++ last | full]
+      end
+
+    parts = Enum.reverse(full)
+    value = fn [{v, _} | _] -> v end
+
+    %{
+      rows: for(p <- parts, do: p |> Enum.concat() |> Enum.map(&elem(&1, 1))),
+      from: for(p <- parts, do: value.(List.last(p))),
+      single?: for(p <- parts, do: length(p) == 1),
+      flag?: Enum.map(equal, value) in [[0, 1], [0.0, 1.0]]
+    }
+  end
+
+  @doc """
+  The findings at the last of `observations` (oldest first): each `%{id, level, title, detail}`
+  and often a `hint`, most serious first.
+  """
+  def findings([], _setup), do: []
+
+  def findings(observations, setup) do
+    last = List.last(observations)
+
+    cond do
+      setup.targets == [] -> []
+      last.metrics.rmse == nil -> [not_finite(last, setup)]
+      true -> observations |> told(last, setup) |> Enum.sort_by(&@levels[&1.level])
+    end
+  end
+
+  defp not_finite(last, setup) do
+    k = Enum.count(last.predictions, &(not is_number(&1)))
+
+    finding(
+      "not_finite",
+      "critical",
+      "Predictions that are not numbers",
+      "#{k} of #{length(setup.targets)} are NaN or infinite, so there is no error to measure.",
+      "NaN in the weights or in the rows of x, or an inverse: that overflows (the exponential of a large number)."
+    )
+  end
+
+  defp told(observations, last, setup) do
+    residuals = Enum.zip_with(last.predictions, setup.targets, &(&1 - &2))
+    of_prediction = last.predictions |> parts() |> Map.put(:name, "prediction")
+
+    s = %{
+      predictions: last.predictions,
+      residuals: residuals,
+      metrics: last.metrics,
+      raw: raw(last, setup),
+      parts: of_prediction,
+      n: length(residuals)
+    }
+
+    lost = no_better(s, setup)
+
+    found =
+      [lost, bias(s, setup, observations)] ++
+        patterns(s, setup, lost != nil) ++
+        [
+          rose(observations, setup),
+          funnel(s),
+          few(s, setup),
+          at_the_cap(s, setup),
+          below_zero(s, setup)
+        ]
+
+    case Enum.reject(found, &is_nil/1) do
+      [] -> [sound(s, setup)]
+      found -> found
+    end
+  end
+
+  # The residuals in the units the model is trained on, when they are others.
+  defp raw(%{raw: raw}, %{raw_targets: targets}) when is_list(raw) and is_list(targets),
+    do: Enum.zip_with(raw, targets, &(&1 - &2))
+
+  defp raw(_, _), do: nil
+
+  ## Is it of any use?
+
+  defp no_better(%{metrics: %{r2: r2}} = s, setup) when is_number(r2) and r2 < 0.05 do
+    {low, high} = Enum.min_max(s.predictions)
+    {from, to} = Enum.min_max(setup.targets)
+    spread = Tycho.Regression.spread(setup.targets)
+    same? = Tycho.Regression.spread(s.predictions) < 0.02 * spread
+
+    finding(
+      "no_better",
+      "warning",
+      cond do
+        same? -> "It says about the same for every example"
+        r2 < -0.05 -> "Worse than always saying the average"
+        true -> "No better than always saying the average"
+      end,
+      "Its RMSE is #{num(s.metrics.rmse)}. Always saying the average of these targets, " <>
+        "#{num(setup.mean)}, has #{num(spread)} (R² #{num(Float.round(r2 * 1.0, 3))})." <>
+        if(same?,
+          do:
+            " It says from #{num(low)} to #{num(high)}, and the targets go from #{num(from)} to #{num(to)}.",
+          else: ""
+        ),
+      if(same?,
+        do:
+          "Dead units or a learning rate far too high or too low; a target far from 0 that was not standardized; or features that say nothing about it.",
+        else:
+          "The features may say nothing about the target, or these examples may be unlike the training ones: compare with the error on the training rows."
+      )
+    )
+  end
+
+  defp no_better(_, _), do: nil
+
+  ## Too much or too little, on average
+
+  defp bias(%{n: n, metrics: m} = s, setup, observations) when n >= 30 do
+    sd = :math.sqrt(max(m.mse - m.bias ** 2, 0.0))
+    off = off(m, setup)
+
+    # The weights move until the last step, and the average with them: not told of one epoch.
+    held? =
+      observations
+      |> Enum.take(-3)
+      |> Enum.all?(&(&1.metrics.rmse != nil and off(&1.metrics, setup) * sign(off) >= 0.5))
+
+    if abs(off) >= 1 and abs(m.bias) >= 4 * sd / :math.sqrt(n) and held? do
+      said = mean(s.predictions)
+      is = said - m.bias
+
+      finding(
+        "bias",
+        "warning",
+        "It says too #{if m.bias > 0, do: "much", else: "little"} on average",
+        "#{num(said)}, when the target is #{num(is)}: #{num(abs(m.bias))} " <>
+          "#{if m.bias > 0, do: "more", else: "less"}" <>
+          "#{if setup.positive?, do: " (#{pct(abs(m.bias) / is)})", else: ""}. Without that its " <>
+          "RMSE would be #{num(sd)} and not #{num(m.rmse)}.",
+        bias_hint(s, share(m), said)
+      )
+    end
+  end
+
+  defp bias(_, _, _), do: nil
+
+  # How far off, 1 being worth a word: as a share of the RMSE or, for a target that is never
+  # negative, of its mean (with a long tail the RMSE is so large that nothing is a share of
+  # it, and still all the predictions together add up to much less).
+  defp off(m, setup) do
+    relative = if setup.positive?, do: abs(m.bias) / setup.mean / @bias_of_mean, else: 0.0
+    sign(m.bias) * max(abs(share(m)) / @bias, relative)
+  end
+
+  # Centered before the inverse and off after it: the inverse did it.
+  defp bias_hint(%{raw: raw, metrics: m}, share, said) when raw != nil do
+    ratio = if said != 0, do: (said - m.bias) / said, else: 0.0
+
+    if abs(raw_share(raw)) < abs(share) / 2 and ratio > 0,
+      do:
+        "Before inverse: it is about centered. The average of a log turned back is not the " <>
+          "average: it is nearer the middle of the possible values, which a long tail leaves " <>
+          "below. Multiplying the predictions by #{num(ratio)} puts the average right (take the " <>
+          "factor from the training rows and check it here).",
+      else: bias_hint()
+  end
+
+  defp bias_hint(_, _, _), do: bias_hint()
+
+  defp bias_hint,
+    do:
+      "These examples may have other targets than the training ones (a split by time or by " <>
+        "place: Tycho.Data.check/3 compares them), the training may have ended too early, or the " <>
+        "loss asks for the middle and not for the average (an absolute error, Huber)."
+
+  defp share(%{bias: bias, rmse: rmse}) when rmse > 0, do: bias / rmse
+  defp share(_), do: 0.0
+
+  defp raw_share(residuals) do
+    rmse = :math.sqrt(mean(Enum.map(residuals, &(&1 * &1))))
+    if rmse > 0, do: mean(residuals) / rmse, else: 0.0
+  end
+
+  ## Errors that follow the prediction, or a feature
+
+  # The one that explains most is told, and the other only if it is still there without it: a
+  # line drawn through a curve errs by the feature, and so also by the prediction. What is
+  # told of either is always of the errors as they are.
+  defp patterns(%{n: n}, _setup, _lost?) when n < 50, do: []
+
+  defp patterns(s, setup, lost?) do
+    trend = if lost?, do: nil, else: trend(s, s.residuals)
+    feature = feature(setup, s.residuals)
+
+    {trend, feature} =
+      cond do
+        trend == nil or feature == nil ->
+          {trend, feature}
+
+        trend.share >= feature.share ->
+          {trend, if(feature(setup, without(s.residuals, s.parts)), do: feature)}
+
+        true ->
+          {if(trend(s, without(s.residuals, feature.column)), do: trend), feature}
+      end
+
+    [trend && trend_finding(s, trend), feature && feature_finding(s, setup, feature)]
+  end
+
+  # The residuals less their mean in each part.
+  defp without(residuals, parts) do
+    t = List.to_tuple(residuals)
+
+    less =
+      for rows <- parts.rows, m = mean(Enum.map(rows, &elem(t, &1))), i <- rows, into: %{} do
+        {i, m}
+      end
+
+    residuals |> Enum.with_index() |> Enum.map(fn {r, i} -> r - Map.get(less, i, 0.0) end)
+  end
+
+  # With a good prediction p, the targets of the examples given p have p for average: how
+  # much they go up when it goes up by 1 (1, or it holds back or goes too far), and whether
+  # what is left bends.
+  defp trend(s, residuals) do
+    mp = mean(s.predictions)
+    mr = mean(residuals)
+    spp = s.predictions |> Enum.map(&((&1 - mp) ** 2)) |> Enum.sum()
+    srr = residuals |> Enum.map(&((&1 - mr) ** 2)) |> Enum.sum()
+
+    if spp > 0 and srr > 0 do
+      sum = Enum.zip_with(s.predictions, residuals, &((&1 - mp) * (&2 - mr))) |> Enum.sum()
+      lean = sum / spp
+      share = lean * sum / srr
+      error = :math.sqrt(max(srr - lean * sum, 0.0) / (s.n - 2) / spp)
+
+      left = Enum.zip_with(s.predictions, residuals, &(&2 - mr - lean * (&1 - mp)))
+      bend = explained(left, s.parts)
+
+      cond do
+        share >= @trend and abs(lean) > 4 * error ->
+          %{share: share, lean: lean}
+
+        bend.share * (1 - share) >= @bend and bend.chance < 0.001 ->
+          %{share: bend.share * (1 - share), lean: nil}
+
+        true ->
+          nil
+      end
+    end
+  end
+
+  # A lean is told by its two ends, unless the largest error is in between.
+  defp trend_finding(s, %{lean: lean}) do
+    t = List.to_tuple(s.residuals)
+    means = for rows <- s.parts.rows, do: mean(Enum.map(rows, &elem(t, &1)))
+    {low, high} = {hd(means), List.last(means)}
+    largest = means |> Enum.map(&abs/1) |> Enum.max()
+
+    if lean != nil and max(abs(low), abs(high)) >= largest / 2,
+      do: lean_finding(s, lean, low, high),
+      else: bend_finding(s)
+  end
+
+  defp lean_finding(s, lean, low, high) do
+    p = List.to_tuple(s.predictions)
+
+    [at_low, at_high] =
+      for {rows, residual} <- [{hd(s.parts.rows), low}, {List.last(s.parts.rows), high}] do
+        said = mean(Enum.map(rows, &elem(p, &1)))
+        "#{num(said)} on average, the target is #{num(said - residual)}"
+      end
+
+    # An end that is hardly off next to the other is not called too high or too low.
+    off = fn r -> if abs(r) < 0.2 * max(abs(low), abs(high)), do: 0, else: sign(r) end
+
+    title =
+      case {lean < 0, off.(low), off.(high)} do
+        {true, 1, -1} -> "It holds back: the high ones too low, the low ones too high"
+        {true, _, -1} -> "The more it says, the more it is short"
+        {true, _, _} -> "The less it says, the more it is too much"
+        {false, -1, 1} -> "It goes too far: the high ones too high, the low ones too low"
+        {false, _, 1} -> "The more it says, the more it is too much"
+        {false, _, _} -> "The less it says, the more it is short"
+      end
+
+    detail =
+      "Where it says the most, #{at_high}; where it says the least, #{at_low}. For each 1 more " <>
+        "it says, the target goes up #{num(Float.round(1 - lean, 2))}."
+
+    if lean < 0,
+      do:
+        finding(
+          "holds_back",
+          "warning",
+          title,
+          detail,
+          "It has not learned all the features can tell: train longer, a larger network, less weight decay or dropout."
+        ),
+      else:
+        finding(
+          "goes_too_far",
+          "warning",
+          title,
+          detail,
+          "Often part of what it learned is noise of the training rows: stop earlier, regularize, or get more of them. With examples of another time or place, the relation may have changed."
+        )
+  end
+
+  defp bend_finding(s) do
+    finding(
+      "bends",
+      "warning",
+      "The errors bend with the prediction",
+      "#{extremes(s.residuals, s.parts, &where_says/3)} Knowing the prediction explains " <>
+        "#{pct(explained(s.residuals, s.parts).share)} of the variance of its errors.",
+      "The model is too simple for the shape of the data (a linear one, or too few units), or " <>
+        if(s.raw,
+          do: "another transformation of the target would be straighter.",
+          else: "a transformation of the target, such as its log, would be straighter."
+        )
+    )
+  end
+
+  defp feature(%{columns: []}, _residuals), do: nil
+
+  defp feature(setup, residuals) do
+    tried = length(setup.columns)
+
+    setup.columns
+    |> Enum.map(&Map.put(&1, :explained, explained(residuals, &1)))
+    |> Enum.filter(&(&1.explained.share >= @feature and &1.explained.chance < 0.001 / tried))
+    |> Enum.max_by(& &1.explained.share, fn -> nil end)
+    |> then(&(&1 && %{share: &1.explained.share, column: &1}))
+  end
+
+  defp feature_finding(s, setup, %{share: share, column: top}) do
+    # Another feature, for what the first one does not explain.
+    rest = %{setup | columns: Enum.reject(setup.columns, &(&1.name == top.name))}
+    also = feature(rest, without(s.residuals, top))
+
+    "feature_pattern"
+    |> finding(
+      if(share >= 2 * @feature, do: "warning", else: "info"),
+      "The errors follow #{top.name}",
+      "#{extremes(s.residuals, top, &where/3)} Knowing #{top.name} explains #{pct(share)} of the " <>
+        "variance of its errors#{if also, do: ", and #{also.column.name} part of the rest", else: ""}.",
+      "The model has not learned all that this feature says: a larger network, a longer training, " <>
+        "or the feature in another form (for an hour or a month, its sine and cosine, or a column " <>
+        "per value). If these examples are from another time or place, the relation may have changed."
+    )
+    |> Map.put(:feature, top.name)
+  end
+
+  # How much of the variance of the residuals the part they are in explains, less what chance
+  # would (omega squared), and how often chance alone does this much. Chance is judged with
+  # the 2% largest cut to the others: one far-out row is not a pattern.
+  defp explained(residuals, parts) do
+    {ssb, sse, k, n} = between(residuals, parts)
+
+    if k < 2 or sse <= 0 do
+      %{share: 0.0, chance: 1.0}
+    else
+      mse = sse / (n - k)
+      share = max(0.0, (ssb - (k - 1) * mse) / (ssb + sse + mse))
+      {ssb, sse, _, _} = residuals |> cut() |> between(parts)
+      chi2 = if sse > 0, do: ssb / (sse / (n - k)), else: 0.0
+      %{share: share, chance: Seeds.chi2_tail(chi2, k - 1)}
+    end
+  end
+
+  defp between(residuals, parts) do
+    t = List.to_tuple(residuals)
+    groups = for rows <- parts.rows, do: Enum.map(rows, &elem(t, &1))
+    m = mean(Enum.concat(groups))
+
+    {ssb, sse, n} =
+      Enum.reduce(groups, {0.0, 0.0, 0}, fn g, {ssb, sse, n} ->
+        gm = mean(g)
+        within = g |> Enum.map(&((&1 - gm) ** 2)) |> Enum.sum()
+        {ssb + length(g) * (gm - m) ** 2, sse + within, n + length(g)}
+      end)
+
+    {ssb, sse, length(groups), n}
+  end
+
+  defp cut(values) do
+    sorted = values |> Enum.sort() |> List.to_tuple()
+    n = tuple_size(sorted)
+    {low, high} = {elem(sorted, div(n, 100)), elem(sorted, n - 1 - div(n, 100))}
+    Enum.map(values, &(&1 |> max(low) |> min(high)))
+  end
+
+  # Where the residual is the highest and where it is the lowest, the larger first. The
+  # other side is left out when it is hardly anything next to it.
+  defp extremes(residuals, parts, where) do
+    t = List.to_tuple(residuals)
+
+    means =
+      parts.rows
+      |> Enum.map(fn rows -> {mean(Enum.map(rows, &elem(t, &1))), length(rows)} end)
+      |> Enum.with_index()
+
+    sides =
+      for {text, sign} <- [{"too much", 1}, {"too little", -1}],
+          runs = runs(means, sign),
+          runs != [],
+          do: {text, value(runs), runs}
+
+    [{_, largest, _} | _] = sides = Enum.sort_by(sides, fn {_, value, _} -> -value end)
+
+    said =
+      for {text, value, runs} <- sides, value >= 0.2 * largest do
+        places =
+          runs |> Enum.sort() |> Enum.map_join(" or ", fn {i, j, _, _} -> where.(parts, i, j) end)
+
+        "#{num(value)} #{text} where #{places}"
+      end
+
+    "It says " <> Enum.join(said, ", and ") <> "."
+  end
+
+  # The parts with at least half of the largest mean on one side, neighbors together, as
+  # `{first, last, sum, rows}`: the two that weigh the most, for an error that is alike at both
+  # ends.
+  defp runs(means, sign) do
+    top = means |> Enum.map(fn {{m, _}, _} -> m * sign end) |> Enum.max()
+
+    if top > 0 do
+      means
+      |> Enum.chunk_by(fn {{m, _}, _} -> m * sign >= top / 2 end)
+      |> Enum.filter(fn [{{m, _}, _} | _] -> m * sign >= top / 2 end)
+      |> Enum.map(fn run ->
+        {_, i} = hd(run)
+        {_, j} = List.last(run)
+        sum = run |> Enum.map(fn {{m, n}, _} -> m * sign * n end) |> Enum.sum()
+        {i, j, sum, run |> Enum.map(fn {{_, n}, _} -> n end) |> Enum.sum()}
+      end)
+      |> Enum.sort_by(fn {_, _, sum, _} -> -sum end)
+      |> Enum.take(2)
+    else
+      []
+    end
+  end
+
+  defp value(runs) do
+    {sum, rows} =
+      Enum.reduce(runs, {0, 0}, fn {_, _, s, n}, {sum, rows} -> {sum + s, rows + n} end)
+
+    sum / rows
+  end
+
+  defp where(%{flag?: true, name: name}, i, _j) do
+    cond do
+      not String.contains?(name, "=") -> "#{name} = #{i}"
+      i == 0 -> "not #{name}"
+      true -> name
+    end
+  end
+
+  defp where(parts, i, j), do: range(parts, i, j, parts.name)
+
+  defp where_says(parts, i, j), do: range(parts, i, j, "the prediction")
+
+  defp range(parts, i, j, name) do
+    from = Enum.at(parts.from, i)
+    to = Enum.at(parts.from, j + 1)
+
+    cond do
+      i == j and Enum.at(parts.single?, i) -> "#{name} = #{num(from)}"
+      i == 0 -> "#{name} < #{num(to)}"
+      to == nil -> "#{name} ≥ #{num(from)}"
+      true -> "#{num(from)} ≤ #{name} < #{num(to)}"
+    end
+  end
+
+  ## Larger errors for larger values
+
+  defp funnel(%{n: n, parts: %{rows: rows}} = s) when n >= 100 and length(rows) >= 6 do
+    {ratio, z, low, high} = thirds(s.residuals, s.parts)
+
+    # A log that has evened them out is not told to take one.
+    evened? = s.raw != nil and s.raw |> thirds(s.parts) |> elem(0) < @funnel
+
+    if ratio >= @funnel and z >= 4 and not evened? do
+      p = List.to_tuple(s.predictions)
+      said = fn third -> mean(Enum.map(third.rows, &elem(p, &1))) end
+
+      positive? = Enum.min(s.predictions) >= 0 or said.(low) > 0
+
+      finding(
+        "funnel",
+        "info",
+        "The error grows with the prediction",
+        "It is off by #{num(low.error)} on average in the third where it says the least " <>
+          "(#{num(said.(low))}), and by #{num(high.error)} where it says the most (#{num(said.(high))}).",
+        "One number for the error does not fit all of them. If what matters is the error as a share of the value#{if positive?, do: ", training on the log of the target asks for that", else: ", train with a loss that divides by it"}; if it is in its own units, this is expected."
+      )
+    end
+  end
+
+  defp funnel(_), do: nil
+
+  defp thirds(residuals, parts) do
+    t = List.to_tuple(residuals)
+    k = length(parts.rows)
+    third = max(1, round(k / 3))
+
+    [low, high] =
+      for rows <- [Enum.take(parts.rows, third), Enum.take(parts.rows, -third)] do
+        rows = Enum.concat(rows)
+        errors = Enum.map(rows, &abs(elem(t, &1)))
+        error = mean(errors)
+        var = mean(Enum.map(errors, &((&1 - error) ** 2)))
+        %{rows: rows, error: error, se: var / length(rows)}
+      end
+
+    gap = high.error - low.error
+    se = :math.sqrt(low.se + high.se)
+    {high.error / max(low.error, 1.0e-12), if(se > 0, do: gap / se, else: 0.0), low, high}
+  end
+
+  ## A few rows that hold the error
+
+  defp few(%{n: n} = s, setup) when n >= 200 do
+    k = max(3, div(n, 100))
+
+    sorted =
+      [s.residuals, s.predictions, setup.targets, setup.indices]
+      |> Enum.zip()
+      |> Enum.sort_by(fn {r, _, _, _} -> -abs(r) end)
+
+    total = s.metrics.mse * n
+    {top, rest} = Enum.split(sorted, k)
+    squared = fn rows -> rows |> Enum.map(fn {r, _, _, _} -> r * r end) |> Enum.sum() end
+
+    if total > 0 and squared.(top) / total >= @few do
+      [{_, said, target, row} | _] = top
+
+      finding(
+        "few_hold_it",
+        "info",
+        "A few examples hold most of the error",
+        "#{k} of #{n} have #{pct(squared.(top) / total)} of the squared error. Without them the " <>
+          "RMSE is #{num(:math.sqrt(squared.(rest) / (n - k)))} and not #{num(s.metrics.rmse)}. The " <>
+          "worst is row #{row}: it says #{num(said)}, and the target is #{num(target)}.",
+        "Look at them before changing the model: a typo, another unit, another kind of case. A robust loss (Huber) keeps the ones in training from leading it."
+      )
+    end
+  end
+
+  defp few(_, _), do: nil
+
+  ## Targets cut at a value
+
+  defp at_the_cap(s, %{capped: %{value: value, side: side, rows: rows}} = setup) do
+    at = for {r, y} <- Enum.zip(s.residuals, setup.targets), y == value, do: r
+    squared = at |> Enum.map(&(&1 * &1)) |> Enum.sum()
+    total = s.metrics.mse * s.n
+    off = mean(at)
+
+    if total > 0 and squared / total >= @capped and squared / total >= 2 * rows / s.n and
+         off * if(side == :max, do: -1, else: 1) > 0 do
+      finding(
+        "at_the_cap",
+        "info",
+        "Much of the error is where the target is #{num(value)}, its #{if side == :max, do: "largest", else: "smallest"} value",
+        "#{rows} of #{s.n} examples are at exactly #{num(value)}, and have #{pct(squared / total)} of the " <>
+          "squared error: it says #{num(abs(off))} too #{if side == :max, do: "little", else: "much"} on average " <>
+          "there. Without them the RMSE is #{num(:math.sqrt(max(total - squared, 0.0) / (s.n - rows)))} " <>
+          "and not #{num(s.metrics.rmse)}.",
+        if(value == 0,
+          do:
+            "A mass at zero is often real (nothing happened): consider predicting whether it is zero apart from how much it is when it is not.",
+          else:
+            "If #{if side == :max, do: "larger", else: "smaller"} values were recorded as this one, what these are really worth is unknown and no model can learn it: leave them out, of the training and of this measure."
+        )
+      )
+    end
+  end
+
+  defp at_the_cap(_, _), do: nil
+
+  ## Less than nothing
+
+  defp below_zero(%{n: n} = s, setup) do
+    below = Enum.filter(s.predictions, &(&1 < 0))
+    k = length(below)
+
+    if k >= 3 and k / n >= 0.01 and Enum.min(setup.targets) >= 0 do
+      finding(
+        "below_zero",
+        "info",
+        "It says less than 0, and no target is",
+        "For #{k} of #{n} examples (#{pct(k / n)}), down to #{num(Enum.min(below))}.",
+        "If the target cannot be negative, cut the predictions at 0 (Nx.max(prediction, 0)), or train on its log (Nx.log1p/1)."
+      )
+    end
+  end
+
+  ## An error that was lower before
+
+  defp rose(observations, setup) when length(observations) >= 4 do
+    errors = Enum.map(observations, & &1.metrics.rmse)
+
+    if Enum.all?(errors, &is_number/1) do
+      {best, at} = errors |> Enum.with_index() |> Enum.min_by(&elem(&1, 0))
+      last = List.last(errors)
+
+      # The best of the last three epochs, not the last: it goes up and down a little.
+      if errors |> Enum.take(-3) |> Enum.min() > 1.05 * best do
+        worse =
+          [
+            Enum.at(observations, at).predictions,
+            List.last(observations).predictions,
+            setup.targets
+          ]
+          |> Enum.zip_with(fn [then, now, y] -> abs(now - y) > abs(then - y) end)
+          |> Enum.count(& &1)
+
+        finding(
+          "error_rose",
+          "warning",
+          "The error was lower at #{epoch(Enum.at(observations, at)[:epoch])}",
+          "Its RMSE was #{num(best)} there and is #{num(last)} now (+#{round(100 * (last / best - 1))}%): " <>
+            "#{pct(worse / length(setup.targets))} of the examples are predicted worse than then.",
+          "If the training loss still falls, it is overfitting: stop there, regularize, or get more data."
+        )
+      end
+    end
+  end
+
+  defp rose(_, _), do: nil
+
+  defp epoch(nil), do: "the start"
+  defp epoch(e), do: "epoch #{e}"
+
+  defp sound(s, setup) do
+    r2 = s.metrics.r2
+
+    finding(
+      "sound",
+      "good",
+      "Nothing stands out in the errors",
+      "It is off by #{num(s.metrics.mae)} on average#{if r2, do: " (R² #{num(Float.round(r2 * 1.0, 3))})", else: ""}, " <>
+        "neither too high nor too low, and no pattern by what it says" <>
+        "#{if setup.columns != [], do: " or by feature"} was found.",
+      nil
+    )
+  end
+
+  ## Helpers
+
+  defp finding(id, level, title, detail, nil),
+    do: %{id: id, level: level, title: title, detail: detail}
+
+  defp finding(id, level, title, detail, hint),
+    do: %{id: id, level: level, title: title, detail: detail, hint: hint}
+
+  defp mean([]), do: 0.0
+  defp mean(values), do: Enum.sum(values) / length(values)
+
+  defp sign(v) when v < 0, do: -1
+  defp sign(_), do: 1
+
+  defp num(v), do: Slices.num(v)
+  defp pct(v), do: "#{round(100 * v)}%"
+end

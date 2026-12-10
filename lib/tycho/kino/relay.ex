@@ -25,6 +25,31 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       :ok
     end
 
+    @doc """
+    At the end of a training: waits (up to `timeout` ms) until the widget has handled what
+    was sent to it and reported what it found, so that the findings of the last epoch are in
+    the recording, which closes when the run ends. The widget gets `{:finish, ref}` and
+    answers with `finished/1`.
+    """
+    def finish(relay, timeout \\ 10_000) do
+      ref = Process.monitor(relay, alias: :reply_demonitor)
+      cast(relay, {:finish, ref})
+
+      receive do
+        {^ref, :finished} -> :ok
+        {:DOWN, ^ref, :process, _, _} -> :ok
+      after
+        timeout ->
+          Process.demonitor(ref, [:flush])
+          :ok
+      end
+    end
+
+    def finished(ref) do
+      send(ref, {ref, :finished})
+      :ok
+    end
+
     defp loop(%{ref: ref, busy: busy} = s) do
       receive do
         {:cast, message, key} -> s |> hold(message, key) |> flush() |> loop()

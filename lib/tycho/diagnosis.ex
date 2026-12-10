@@ -11,10 +11,10 @@ defmodule Tycho.Diagnosis do
       the metrics, the weights and the gradients) and `Tycho.Performance` (from
       their timing);
     * reported by the analyses that need the model and data to look at, as `:findings`
-      events: `Tycho.Calibration`, `Tycho.Slices` and their widgets report theirs
-      at every epoch, under the run of the epoch they looked at. Being events, they are
-      recorded with the run (`Tycho.record/2`) and follow it to another machine
-      (`Tycho.Remote`), so a diagnosis read weeks later still has them.
+      events: `Tycho.Calibration`, `Tycho.Regression`, `Tycho.Slices` and their widgets
+      report theirs at every epoch, under the run of the epoch they looked at. Being
+      events, they are recorded with the run (`Tycho.record/2`) and follow it to another
+      machine (`Tycho.Remote`), so a diagnosis read weeks later still has them.
 
   Anything else can report findings too, with `report/3`: the checks of the data
   before training, your own.
@@ -38,6 +38,7 @@ defmodule Tycho.Diagnosis do
     "health" => Tycho.Kino.Health,
     "performance" => Tycho.Kino.Performance,
     "calibration" => Tycho.Kino.Calibration,
+    "regression" => Tycho.Kino.Regression,
     "slices" => Tycho.Kino.Slices,
     "data" => Tycho.Kino.Data,
     "what_if" => Tycho.Kino.WhatIf

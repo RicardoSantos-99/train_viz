@@ -29,6 +29,17 @@
 * **`error: :log_loss`** in `Tycho.Slices` and `Tycho.Versus.models/4`: the loss of a
   classifier, which also counts how sure a wrong answer was.
 * `Tycho.Calibration.observe/3` gives the `:findings` of a model already trained.
+* **`Tycho.Regression` says what stands out, in words**: too much or too little on average (and
+  whether it is the model or the `inverse:` that is off), errors that lean or bend with the
+  prediction, that follow a feature, or that grow with the value, a capped target or a few
+  examples that hold most of the error, negative predictions of a target that never is, an
+  error that was lower at an earlier epoch, a model no better than the average. In
+  `Tycho.Kino.Regression`, where "show it" puts the feature in its chart, in the diagnosis,
+  the terminal and the report, and in the `:findings` of `result/1`.
+* `Tycho.Regression.find/4`: the same for a model already trained, from its predictions.
+  `track/4` takes `features:`.
+* The terminal prints what calibration, regression and slices found with its numbers, and not
+  only its title and what to try.
 
 **Changed: fewer false alarms**
 
@@ -54,6 +65,9 @@
 * `Tycho.Slices.find/4` took every prediction given as one column for class 0, without a
   word: the errors it found were of a model that always says no. `find/4` with a function in
   `error:` now gets two probabilities there, as `track/4` did.
+* The findings of the last epoch were missing from a recording, and so from its report: the
+  calibration and slices widgets report a moment after the epoch, when the recording had
+  closed. At the end of a run the training now waits for them (up to 10 seconds each).
 * `Tycho.Versus` could tell the group of a class twice, with two answers.
 * `Tycho.Calibration.scale/2` returned ones for a single column.
 * `Tycho.Attribution` says that ids looked up in an embedding have no gradient, instead of

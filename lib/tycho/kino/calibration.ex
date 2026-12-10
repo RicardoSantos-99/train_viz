@@ -89,6 +89,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
               message = {:epoch, meta[:epoch], params, meta[:run]}
               Tycho.Kino.Relay.cast(relay, message, {:epoch, meta[:run]})
 
+            %{type: :done} ->
+              Tycho.Kino.Relay.finish(relay)
+
             _ ->
               :ok
           end
@@ -161,28 +164,37 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         {:noreply, assign(ctx, error: message)}
     end
 
+    # The run ended: what is not out yet goes now.
+    def handle_cast({:finish, ref}, ctx) do
+      ctx = flush(ctx)
+      Tycho.Kino.Relay.finished(ref)
+      {:noreply, ctx}
+    end
+
     @impl true
-    def handle_info(:flush, ctx) do
+    def handle_info(:flush, ctx), do: {:noreply, ctx |> flush() |> assign(scheduled: false)}
+
+    def handle_info(_msg, ctx), do: {:noreply, ctx}
+
+    defp flush(%{assigns: %{pending: []}} = ctx), do: ctx
+
+    defp flush(ctx) do
       a = ctx.assigns
       findings = a.observations |> Enum.reverse() |> Calibration.analyze() |> Map.get(:findings)
 
-      if a.observations != [],
-        do:
-          Tycho.Diagnosis.report(:calibration, findings,
-            run: a.run,
-            epoch: hd(a.observations).epoch,
-            key: a.id
-          )
+      Tycho.Diagnosis.report(:calibration, findings,
+        run: a.run,
+        epoch: hd(a.observations).epoch,
+        key: a.id
+      )
 
       broadcast_event(ctx, "update", %{
         epochs: Enum.reverse(a.pending),
         findings: findings
       })
 
-      {:noreply, assign(ctx, pending: [], findings: findings, scheduled: false)}
+      assign(ctx, pending: [], findings: findings)
     end
-
-    def handle_info(_msg, ctx), do: {:noreply, ctx}
 
     defp schedule(%{assigns: %{scheduled: true}} = ctx), do: ctx
 

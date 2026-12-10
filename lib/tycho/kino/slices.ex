@@ -70,6 +70,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
               message = {:epoch, meta[:epoch], params, meta[:run]}
               Tycho.Kino.Relay.cast(relay, message, {:epoch, meta[:run]})
 
+            %{type: :done} ->
+              Tycho.Kino.Relay.finish(relay)
+
             _ ->
               :ok
           end
@@ -163,8 +166,21 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         {:noreply, assign(ctx, error: message)}
     end
 
+    # The run ended: what is not out yet goes now.
+    def handle_cast({:finish, ref}, ctx) do
+      ctx = flush(ctx)
+      Tycho.Kino.Relay.finished(ref)
+      {:noreply, ctx}
+    end
+
     @impl true
-    def handle_info(:flush, ctx) do
+    def handle_info(:flush, ctx), do: {:noreply, ctx |> flush() |> assign(scheduled: false)}
+
+    def handle_info(_msg, ctx), do: {:noreply, ctx}
+
+    defp flush(%{assigns: %{pending: []}} = ctx), do: ctx
+
+    defp flush(ctx) do
       a = ctx.assigns
       entries = Enum.reverse(a.entries)
       by_epoch = for {obs, packed} <- entries, do: {obs.epoch, packed}
@@ -182,13 +198,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       findings =
         entries |> Enum.map(&elem(&1, 0)) |> Slices.analyze(a.setup, found) |> Map.get(:findings)
 
-      if entries != [],
-        do:
-          Tycho.Diagnosis.report(:slices, findings,
-            run: a.run,
-            epoch: elem(List.last(entries), 0).epoch,
-            key: a.id
-          )
+      Tycho.Diagnosis.report(:slices, findings,
+        run: a.run,
+        epoch: elem(List.last(entries), 0).epoch,
+        key: a.id
+      )
 
       broadcast_event(ctx, "update", %{
         epochs: Enum.reverse(a.pending),
@@ -196,10 +210,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         findings: findings
       })
 
-      {:noreply, assign(ctx, pending: [], found: found, findings: findings, scheduled: false)}
+      assign(ctx, pending: [], found: found, findings: findings)
     end
-
-    def handle_info(_msg, ctx), do: {:noreply, ctx}
 
     defp schedule(%{assigns: %{scheduled: true}} = ctx), do: ctx
 

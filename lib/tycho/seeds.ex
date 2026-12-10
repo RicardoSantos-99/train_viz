@@ -930,6 +930,14 @@ defmodule Tycho.Seeds do
     if t >= 0, do: 1 - tail, else: tail
   end
 
+  @doc false
+  # How often a chi-squared with `df` degrees of freedom is above `chi2` (the approximation of
+  # Wilson and Hilferty, close enough for a threshold).
+  def chi2_tail(chi2, df) do
+    v = 2 / (9 * df)
+    0.5 * :math.erfc((:math.pow(chi2 / df, 1 / 3) - (1 - v)) / :math.sqrt(2 * v))
+  end
+
   defp beta_inc(_a, _b, x) when x <= 0, do: 0.0
   defp beta_inc(_a, _b, x) when x >= 1, do: 1.0
 

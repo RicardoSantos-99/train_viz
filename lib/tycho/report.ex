@@ -13,7 +13,7 @@ defmodule Tycho.Report do
   backend, versions, git commit, note, tags, artifacts), its final and best metrics, its
   curves by epoch (training and validation together) and by step, and then the
   analyses its events allow, drawn by the widgets themselves: `Tycho.Kino.Diagnosis`
-  (everything found, the findings recorded by calibration and slices included),
+  (everything found, the findings recorded by calibration, regression and slices included),
   `Tycho.Kino.Health`, `Tycho.Kino.Histograms` (when the weights were recorded),
   `Tycho.Kino.GradientFlow`, `Tycho.Kino.Performance`, `Tycho.Kino.Generations`
   and `Tycho.Kino.Graph` (when the recording was given the model).

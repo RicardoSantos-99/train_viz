@@ -48,6 +48,7 @@ weights in the epoch events of `Tycho.Axon.attach/2`), with a slider and ▶:
 * **the histogram of the residuals**, with a normal curve of the same spread;
 * the metrics at the epoch: R², RMSE, MAE, bias (the mean residual) and the largest
   error, and RMSE by epoch;
+* **what stands out**, in words (the next section);
 * **largest errors** and **errors that grew**: examples whose mean error over the last
   fifth of the epochs is clearly above the lowest it had before (a fifth of the target's
   spread, and half again). Many of them while the training loss still falls is
@@ -57,6 +58,46 @@ Clicking an example shows its prediction over the epochs and its inputs, and pic
 out in every chart; with `Tycho.Selection`, in the other widgets on the same data
 too.
 
+### What stands out, in words
+
+The charts have to be read; these say it, with the numbers they come from and what to try.
+They are at the top of the widget, in `Tycho.Kino.Diagnosis`, in the terminal and in the
+report of a recorded run.
+
+| What it says | What it saw |
+|---|---|
+| **It says too little** (or too much) **on average** | a bias of 30% of the RMSE or more, or of 10% of the mean of a target that is never negative |
+| **It holds back**, **it goes too far**, **the more it says, the more it is short** | the error leans with the prediction |
+| **The errors bend with the prediction** | it depends on the prediction some other way: a shape the model cannot draw |
+| **The errors follow** *a feature* | the feature explains 5% of the variance of the errors or more: it has more to say than the model has learned |
+| **The error grows with the prediction** | it is 2.5 times larger in the highest third of the predictions than in the lowest |
+| **Much of the error is where the target is** *its largest value* | a cap: those examples have much more than their share of the squared error |
+| **A few examples hold most of the error** | 1% of them have 40% of the squared error |
+| **It says less than 0, and no target is** | at least 1% of the predictions |
+| **The error was lower at epoch** *n* | the RMSE has been 5% above its best for three epochs |
+| **No better than always saying the average** | an R² under 0.05 |
+
+A network that counts the bikes rented in an hour, trained on the first months and measured
+on the next ones, had an R² of 0.67. In words:
+
+> **It says too little on average.** 231, when the target is 278: 47.1 less (17%).
+>
+> **The errors follow weekday.** It says 75 too little where 1 ≤ weekday < 6, and 25.2 too
+> much where weekday = 6. Knowing weekday explains 14% of the variance of its errors, and hr
+> part of the rest.
+
+Both were the service growing: against the same weeks of the year before, rentals were 48%
+up from Monday to Friday and 36% up at weekends, and a model of the past knew of neither.
+
+The patterns and the bias are told only when chance would not do as much. With perfect
+predictions and only noise left (five kinds of noise, 400 times each), at most 4 in 100 sets
+of 60 examples had one of them, and none of the sets of 1000. Where both the prediction and a
+feature explain the errors, the second is told only if it is still there without the first.
+
+"show it" puts the feature in the chart of the residuals. To see *where* the errors are
+large, and not whether they are too high or too low, use `Tycho.Slices`
+([For whom does it fail?](for_whom_does_it_fail.md)).
+
 ### A transformed target
 
 A model trained on a standardized or log target predicts in those units. Give the
@@ -65,6 +106,11 @@ widget the inverse, and everything is measured in the target's own units:
 ```elixir
 Tycho.Kino.Regression.new(model, x_val, Nx.log(y_val), inverse: &Nx.exp/1)
 ```
+
+A model centered on the log is not centered on the value: the average of a log turned back
+is nearer the middle of the possible values than their average, and a long tail leaves it
+below. The widget measures both, and when only the inverse is off it says so, with the
+factor that puts the average right.
 
 With several outputs, `output:` picks the column.
 
@@ -77,7 +123,14 @@ result = Tycho.Regression.result(tracker)
 List.last(result.metrics)   # %{r2, rmse, mae, bias, max_error, n, mse, epoch}
 result.worst                # rows of x_val, largest error first
 result.growing              # rows whose error grew
+result.findings             # what stands out, in words
 Tycho.Regression.stop(tracker)
+```
+
+For a model already trained, on predictions you have:
+
+```elixir
+Tycho.Regression.find(Axon.predict(model, state, x_test), y_test, x_test, features: names).findings
 ```
 
 `Tycho.Regression.metrics/2` computes the metrics of any two lists.

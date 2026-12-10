@@ -55,6 +55,186 @@ defmodule Tycho.RegressionTest do
     end
   end
 
+  describe "findings" do
+    # A target with two features, spread 0 to 100, and noise of 5 around it.
+    defp points(n) do
+      :rand.seed(:exsss, {1, 2, 3})
+
+      for _ <- 1..n do
+        {p, flag} = {:rand.uniform() * 100, if(:rand.uniform() < 0.4, do: 1.0, else: 0.0)}
+        %{p: p, flag: flag, other: :rand.normal(), noise: 5 * :rand.normal()}
+      end
+    end
+
+    # The findings when the model says `says` and the target is `is`.
+    defp found(points, says, is, opts \\ []) do
+      x = Nx.tensor(for d <- points, do: [d.flag, d.other])
+      opts = Keyword.put_new(opts, :features, ["member", "other"])
+      Regression.find(Enum.map(points, says), Enum.map(points, is), x, opts).findings
+    end
+
+    defp ids(findings), do: Enum.map(findings, & &1.id)
+    defp get(findings, id), do: Enum.find(findings, &(&1.id == id))
+    defp mean(list), do: Enum.sum(list) / length(list)
+
+    test "nothing stands out in predictions that only miss the noise" do
+      assert [%{id: "sound", level: "good", detail: detail}] =
+               found(points(1000), & &1.p, &(&1.p + &1.noise))
+
+      assert detail =~ "or by feature"
+
+      assert [%{id: "sound", detail: detail}] =
+               Regression.find([1.0, 2.1, 2.9, 4.0], [1.1, 2.0, 3.0, 3.9]).findings
+
+      refute detail =~ "feature"
+    end
+
+    test "too much or too little on average" do
+      f = found(points(500), &(&1.p - 8), &(&1.p + &1.noise))
+      assert ["bias"] = ids(f)
+      assert hd(f).title == "It says too little on average"
+      assert hd(f).hint =~ "split by time"
+
+      # 1 of 20 in a short training is no bias: not more than chance.
+      refute "bias" in (points(40) |> found(&(&1.p + 1), &(&1.p + &1.noise)) |> ids())
+    end
+
+    test "a log turned back: the model is centered, the inverse is not" do
+      # The model says the mean of the log exactly; the target has a long tail around it.
+      f =
+        found(points(2000), fn d -> d.p / 30 end, fn d -> d.p / 30 + d.noise / 5 end,
+          inverse: &Nx.exp/1
+        )
+
+      assert %{title: "It says too little on average", hint: hint} = get(f, "bias")
+      assert hint =~ "Before inverse: it is about centered"
+      # exp(1/2): what the mean of a log-normal is over its median.
+      [factor] = Regex.run(~r/predictions by ([\d.]+)/, hint, capture: :all_but_first)
+      assert_in_delta String.to_float(factor), :math.exp(0.5), 0.2
+    end
+
+    test "holds back, goes too far, bends" do
+      is = &(&1.p + &1.noise)
+      assert %{level: "warning"} = f = points(500) |> found(&(50 + 0.6 * (&1.p - 50)), is) |> hd()
+      assert f.id == "holds_back" and f.title =~ "the high ones too low, the low ones too high"
+      assert [%{id: "goes_too_far"}] = found(points(500), &(50 + 1.4 * (&1.p - 50)), is)
+
+      # Right for the low ones, short for the high ones: not "the low ones too high".
+      f = found(points(500), &(&1.p * 0.7), is)
+      assert get(f, "holds_back").title == "The more it says, the more it is short"
+
+      f = found(points(500), &(&1.p + 0), &(&1.p + 0.02 * (&1.p - 50) ** 2 - 16 + &1.noise))
+      assert %{detail: detail} = get(f, "bends")
+      assert detail =~ ~r/too little where the prediction < .* or the prediction ≥/
+    end
+
+    test "errors that follow a feature" do
+      is = &(&1.p + 8 * &1.flag + &1.noise)
+
+      assert %{level: "warning"} =
+               f = points(1000) |> found(&(&1.p + 3), is) |> get("feature_pattern")
+
+      assert f.title == "The errors follow member" and f.feature == "member"
+      assert f.detail =~ ~r/too little where member = 1, and .* too much where member = 0/
+
+      # Columns without a name are called as in the widget.
+      x = Nx.tensor(for d <- points(1000), do: [d.other, d.flag])
+      [says, y] = for f <- [& &1.p, is], do: Enum.map(points(1000), f)
+
+      assert Regression.find(says, y, x).findings |> get("feature_pattern") |> Map.get(:feature) ==
+               "x2"
+
+      # Without x, only what the prediction tells.
+      assert Regression.find(says, y).findings |> get("feature_pattern") == nil
+    end
+
+    test "two patterns at once are both told with the errors as they are" do
+      data = points(2000)
+      is = &(&1.p - 0.2 * (&1.p - 50) + 14 * &1.flag + &1.noise)
+      f = found(data, & &1.p, is)
+      assert "feature_pattern" in ids(f)
+      assert %{detail: detail} = get(f, "goes_too_far")
+
+      # What it says the target is where the prediction is in its highest tenth.
+      top = data |> Enum.sort_by(&(-&1.p)) |> Enum.take(200)
+      [_, told] = Regex.run(~r/it says the most, .* the target is ([\d.]+); where/, detail)
+      assert_in_delta String.to_float(told), mean(Enum.map(top, is)), 0.1
+    end
+
+    test "a funnel, a few that hold the error, less than nothing" do
+      f = found(points(1000), & &1.p, &(&1.p * (1 + &1.noise / 20)))
+      assert [%{id: "funnel", level: "info"}] = f
+
+      data = points(1000)
+      far = &if(&1 == Enum.at(data, 17), do: 900.0, else: &1.p + &1.noise)
+      f = found(data, & &1.p, far)
+      assert %{detail: detail} = get(f, "few_hold_it")
+      assert detail =~ "10 of 1000" and detail =~ "row 17" and detail =~ "the target is 900"
+
+      f = found(data, &(&1.p - 4), &abs(&1.p + &1.noise / 5 - 4))
+      assert get(f, "below_zero").title == "It says less than 0, and no target is"
+    end
+
+    test "targets cut at a value" do
+      cut = &min(&1.p + &1.noise, 80.0)
+      f = points(1000) |> found(& &1.p, cut) |> get("at_the_cap")
+      # There it says more than the cap, not less: nothing the cap hides.
+      assert f == nil
+
+      # A model that holds back to fit the rest, as a network trained on them does.
+      f = points(1000) |> found(&min(&1.p, 65), cut) |> get("at_the_cap")
+      assert f.title == "Much of the error is where the target is 80, its largest value"
+
+      assert f.detail =~
+               ~r/\d+ of 1000 examples are at exactly 80, and have \d+% of the squared error/
+
+      assert f.hint =~ "leave them out"
+
+      f =
+        points(1000)
+        |> found(&max(&1.p, 30), &max(&1.p + &1.noise - 15, 0.0))
+        |> get("at_the_cap")
+
+      assert f.title =~ "the target is 0, its smallest value" and f.hint =~ "A mass at zero"
+    end
+
+    test "no better than the average; predictions that are not numbers" do
+      assert [%{id: "no_better"} = f | _] = found(points(500), fn _ -> 50 end, &(&1.p + &1.noise))
+      assert f.title == "It says about the same for every example"
+      f = found(points(500), &(50 + 40 * &1.other), &(&1.p + &1.noise))
+      assert get(f, "no_better").title == "Worse than always saying the average"
+
+      assert [%{id: "not_finite", level: "critical", detail: "1 of 2 are" <> _}] =
+               Regression.find(Nx.tensor([:nan, 1.0]), [1.0, 2.0]).findings
+    end
+
+    test "an error that was lower before" do
+      data = points(300)
+      y = Enum.map(data, &(&1.p + &1.noise))
+
+      observations =
+        for {extra, e} <- Enum.with_index([20, 4, 1, 4, 6, 7, 8, 8]),
+            do:
+              data
+              |> Enum.map(&(&1.p + extra * &1.other))
+              |> Regression.observe(y)
+              |> Map.put(:epoch, e)
+
+      rows = Enum.to_list(0..299)
+      f = Regression.analyze(observations, y, rows).findings
+      assert get(f, "error_rose").title == "The error was lower at epoch 2"
+
+      assert get(Regression.analyze(Enum.take(observations, 3), y, rows).findings, "error_rose") ==
+               nil
+    end
+
+    test "features: needs a name per column" do
+      assert_raise ArgumentError, "features: needs 2 names, got 1", fn ->
+        found(points(10), & &1.p, & &1.p, features: ["one"])
+      end
+    end
+  end
+
   test "follows an Axon training; output and inverse" do
     key = Nx.Random.key(3)
     {x, key} = Nx.Random.uniform(key, -1.0, 1.0, shape: {200, 2})
@@ -154,10 +334,47 @@ defmodule Tycho.Kino.RegressionTest do
     assert length(data.epochs) == 3 and length(p) == 50
     assert %{i: _, row: _, best_epoch: _} = hd(data.analysis.worst)
 
+    # What stands out, in words.
+    assert [%{id: _, level: _, title: _, detail: _} | _] = data.analysis.findings
+
     # A row picked in another widget on the same x.
     Tycho.Selection.publish(Tycho.Selection.link(x, []), 7, self())
     assert_broadcast_event(widget, "select", %{row: 7}, 1000)
 
     Tycho.stop(:regression_widget)
+  end
+
+  test "the findings of the last epoch are in the recording, which closes with the run" do
+    key = Nx.Random.key(4)
+    {x, _} = Nx.Random.uniform(key, shape: {200, 2})
+    # A square that a line cannot draw.
+    y = x[[.., 0]] |> Nx.subtract(0.5) |> Nx.pow(2) |> Nx.multiply(10)
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1)
+    path = Path.join(System.tmp_dir!(), "regression_#{System.unique_integer([:positive])}.tycho")
+    on_exit(fn -> File.rm(path) end)
+
+    widget =
+      Tycho.Kino.Regression.new(model, x, y, features: ["a", "b"], id: :rec_widget, run: "rec")
+
+    connect(widget)
+
+    model
+    |> Axon.Loop.trainer(:mean_squared_error, Polaris.Optimizers.adam(learning_rate: 0.05),
+      log: 0,
+      seed: 0
+    )
+    |> Tycho.Axon.attach(run: "rec", record: [path: path, git: false])
+    |> Axon.Loop.run(
+      Stream.zip(Nx.to_batched(x, 20), Nx.to_batched(Nx.new_axis(y, 1), 20)),
+      Axon.ModelState.empty(),
+      epochs: 12
+    )
+
+    # As soon as the training returns, with nothing to wait for.
+    findings = Tycho.diagnose(path).findings
+    Tycho.stop(:rec_widget)
+
+    assert %{epoch: 11, title: "The errors follow a", widget: Tycho.Kino.Regression} =
+             Enum.find(findings, &(&1.source == "regression" and &1.id == "feature_pattern"))
   end
 end

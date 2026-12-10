@@ -28,6 +28,36 @@ defmodule Tycho.Kino.RelayTest do
     def handle_call(:seen, _from, ctx), do: {:reply, Enum.reverse(ctx.assigns.seen), ctx}
   end
 
+  # A widget that takes its time with an epoch, and says when the run's are all handled.
+  defmodule Reports do
+    use Kino.JS
+    use Kino.JS.Live
+
+    asset "main.js" do
+      "export function init() {}"
+    end
+
+    @impl true
+    def init(_, ctx), do: {:ok, assign(ctx, handled: 0)}
+
+    @impl true
+    def handle_connect(ctx), do: {:ok, nil, ctx}
+
+    @impl true
+    def handle_cast({:epoch, _}, ctx) do
+      Process.sleep(20)
+      {:noreply, update(ctx, :handled, &(&1 + 1))}
+    end
+
+    def handle_cast({:finish, ref}, ctx) do
+      Relay.finished(ref)
+      {:noreply, ctx}
+    end
+
+    @impl true
+    def handle_call(:handled, _from, ctx), do: {:reply, ctx.assigns.handled, ctx}
+  end
+
   defp seen_until(widget, done?) do
     Enum.reduce_while(1..500, nil, fn _, _ ->
       seen = Kino.JS.Live.call(widget, :seen)
@@ -74,6 +104,24 @@ defmodule Tycho.Kino.RelayTest do
     end
 
     assert Kino.JS.Live.call(fast, :seen) == for(e <- 0..9, do: {:epoch, e})
+  end
+
+  test "the end of a training waits for the widget, not forever nor for one that is gone" do
+    widget = Kino.JS.Live.new(Reports, nil)
+    relay = Relay.start(widget)
+    for e <- 0..3, do: Relay.cast(relay, {:epoch, e})
+    assert Relay.finish(relay) == :ok
+    assert Kino.JS.Live.call(widget, :handled) == 4
+
+    # One that does not answer, then one that ended.
+    silent = Kino.JS.Live.new(Slow, 0)
+    relay = Relay.start(silent)
+    assert Relay.finish(relay, 20) == :ok
+    ref = Process.monitor(relay)
+    Process.exit(silent.pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, ^relay, _}
+    assert Relay.finish(relay) == :ok
+    refute_received _
   end
 
   test "the relay ends with its widget" do

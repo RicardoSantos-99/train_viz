@@ -19,7 +19,7 @@ defmodule Tycho.Terminal do
 
   One line per epoch with its metrics, a sparkline of the loss over the epochs, the
   epoch's duration and the time left; the problems `Tycho.Health` finds, and the
-  findings that calibration and slices report (`Tycho.Diagnosis`), when they appear;
+  findings that calibration, regression and slices report (`Tycho.Diagnosis`), when they appear;
   the changes made while it trains (`Tycho.Control.change/2`: `↳ learning rate 0.001 →
   0.0005`); and a last line when the run ends. On an interactive terminal a progress bar
   is redrawn in place during the epoch. It listens to every run (or to `run:`), like a
@@ -325,7 +325,7 @@ defmodule Tycho.Terminal do
     do: %{run | health: Tycho.Diagnosis.observe(run.health, m, meta)}
 
   # Findings of the health checks and of the analyses that report theirs (calibration,
-  # slices), raised for the first time, or again after they went away. The timing's are
+  # regression, slices), raised for the first time, or again after they went away. The timing's are
   # left to the last line: they change from one epoch to the next.
   defp new_alerts(%{health: nil} = run, _config), do: {run, []}
 
@@ -362,7 +362,9 @@ defmodule Tycho.Terminal do
           end
 
         [clear(run), color(config, c, mark), " · #{since} · #{a.title}\n"] ++
-          if(a.hint, do: [color(config, :faint, "    #{a.hint}\n")], else: [])
+          for text <- [if(a.source != "health", do: a.detail), a.hint], text not in [nil, ""] do
+            color(config, :faint, "    #{text}\n")
+          end
       end
 
     {%{run | seen: seen, bar: if(lines == [], do: run.bar, else: false)}, lines}

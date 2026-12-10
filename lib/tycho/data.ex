@@ -405,7 +405,8 @@ defmodule Tycho.Data do
 
   # Many rows at exactly the largest (or smallest) value, in a target with many values: more
   # than at the values next to it. A count (1 sold, 2 sold...) has many rows at them all.
-  defp capped(values) do
+  @doc false
+  def capped(values) do
     n = length(values)
     frequencies = Enum.frequencies(values)
 
@@ -1131,7 +1132,7 @@ defmodule Tycho.Data do
   defp class_shift_findings(_), do: []
 
   # The chi-squared test of two rows of counts with the same shares: how often chance alone
-  # does this much (the approximation of Wilson and Hilferty, close enough for a threshold).
+  # does this much.
   defp chance(train, test, n, m) do
     cells = train |> Enum.zip(test) |> Enum.filter(fn {a, b} -> a + b > 0 end)
     df = length(cells) - 1
@@ -1144,8 +1145,7 @@ defmodule Tycho.Data do
       end)
       |> Enum.sum()
 
-    v = 2 / (9 * df)
-    0.5 * :math.erfc((:math.pow(chi2 / df, 1 / 3) - (1 - v)) / :math.sqrt(2 * v))
+    Tycho.Seeds.chi2_tail(chi2, df)
   end
 
   defp duplicate_findings(%{duplicates: %{rows: k}, rows: n}) when k > 0 do

@@ -158,7 +158,7 @@ defmodule Tycho.DiagnosisTest do
           id: "overconfident",
           level: "warning",
           title: "Overconfident",
-          detail: "d",
+          detail: "80% right, 95% sure",
           hint: "try T"
         }
       ],
@@ -176,7 +176,7 @@ defmodule Tycho.DiagnosisTest do
     {_, out} = StringIO.contents(device)
 
     assert out =~ "⚠ warning · calibration, epoch 0 · Overconfident"
-    assert out =~ "try T"
+    assert out =~ "80% right, 95% sure" and out =~ "try T"
     refute out =~ "Fine"
   end
 end

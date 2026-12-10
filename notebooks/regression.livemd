@@ -150,6 +150,11 @@ model
 
 ## What the errors say
 
+**In words**, above the charts: *Much of the error is where the target is 5, its largest
+value*. 55 of the 1000 districts followed are capped, and they have about a quarter of the
+squared error. Nothing else stands out: the predictions are not too high nor too low on
+average, and the errors follow no feature enough to be told. The charts show the same:
+
 **Metrics**: after 30 epochs R² is about 0.77 (the model explains three quarters of the
 variance of prices between districts) and the RMSE about 0.55: a typical error of 55,000
 dollars, on houses worth 180,000 in the middle.
@@ -233,7 +238,7 @@ model
 ```
 
 The RMSE falls to about 0.51 (51,000 dollars), and the wall is gone from predicted ×
-actual. R² goes **down**, to about 0.73: not because the model got worse, but because R²
+actual: the widget now says that nothing stands out in the errors. R² goes **down**, to about 0.73: not because the model got worse, but because R²
 measures the error against the spread of the target, and leaving out the most expensive
 districts narrowed that spread. Compare RMSEs, then, and even those only in part: the
 validation set changed too (the capped districts, impossible to predict, are gone from
@@ -255,4 +260,5 @@ tracker = Tycho.Regression.track(model, xs_val, y_val)
 result = Tycho.Regression.result(tracker)
 List.last(result.metrics)   # %{r2: ..., rmse: ..., mae: ..., bias: ..., max_error: ...}
 result.worst                # rows of x_val, largest error first
+result.findings             # what stands out, in words
 ```

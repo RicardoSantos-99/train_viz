@@ -14,6 +14,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     * **Histogram of the residuals**, with a normal curve of the same spread: long tails
       and a shifted center show here.
     * **Metrics** at the epoch (R², RMSE, MAE, bias, largest error) and RMSE by epoch.
+    * **What stands out**, in words: too much or too little on average, errors that follow
+      the prediction or a feature, a few examples that hold most of the error (the findings
+      of `Tycho.Regression`). They are also reported to `Tycho.Diagnosis`.
     * **Largest errors** and **errors that grew** across the epochs, as lists; clicking
       one shows its prediction over the epochs and its inputs, and picks it out in
       every chart.
@@ -48,7 +51,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       id = Keyword.get(opts, :id, :tycho_regression)
       link = Tycho.Selection.link(Tycho.Args.tensor!(x, "x"), opts)
-      {xs, targets, indices} = Regression.prepare!(model, x, y, opts)
+      {xs, setup} = Regression.prepare!(model, x, y, named(opts, Tycho.Args.tensor!(x, "x")))
+      %{targets: targets, indices: indices} = setup
 
       client = %{
         n: length(targets),
@@ -63,10 +67,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           client: client,
-          predict: Regression.predictor(model, opts, indices),
+          observe: Regression.observer(model, setup, opts, indices),
           x: xs,
-          targets: targets,
-          indices: indices,
+          setup: setup,
+          id: id,
           link: link
         })
 
@@ -80,7 +84,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
               Tycho.Kino.Relay.cast(relay, :start)
 
             %{type: :epoch, params: params} ->
-              Tycho.Kino.Relay.cast(relay, {:epoch, meta[:epoch], params}, :epoch)
+              message = {:epoch, meta[:epoch], params, meta[:run]}
+              Tycho.Kino.Relay.cast(relay, message, {:epoch, meta[:run]})
+
+            %{type: :done} ->
+              Tycho.Kino.Relay.finish(relay)
 
             _ ->
               :ok
@@ -93,6 +101,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     defp width(x), do: x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
+
+    # A name per column, as the widget shows them, when some are given.
+    defp named(opts, x) do
+      if names = opts[:features] do
+        named = for i <- 0..(width(x) - 1)//1, do: Enum.at(names, i) || "x#{i + 1}"
+        Keyword.put(opts, :features, named)
+      else
+        opts
+      end
+    end
 
     defp features(x, names) do
       for i <- 0..(min(width(x), @max_features) - 1)//1 do
@@ -116,10 +134,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       {:ok,
        assign(ctx,
          client: opts.client,
-         predict: opts.predict,
+         observe: opts.observe,
          x: opts.x,
-         targets: opts.targets,
-         indices: opts.indices,
+         setup: opts.setup,
+         id: opts.id,
+         run: nil,
          link: opts.link,
          observations: [],
          pending: [],
@@ -147,17 +166,14 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       {:noreply, assign(ctx, observations: [], pending: [], analysis: nil, error: nil)}
     end
 
-    def handle_cast({:epoch, epoch, params}, ctx) do
-      obs =
-        params
-        |> ctx.assigns.predict.(ctx.assigns.x)
-        |> Regression.observe(ctx.assigns.targets)
-        |> Map.put(:epoch, epoch)
+    def handle_cast({:epoch, epoch, params, run}, ctx) do
+      obs = params |> ctx.assigns.observe.(ctx.assigns.x) |> Map.put(:epoch, epoch)
 
       ctx =
         assign(ctx,
           observations: [obs | ctx.assigns.observations],
-          pending: [obs | ctx.assigns.pending]
+          pending: [obs | ctx.assigns.pending],
+          run: run
         )
 
       {:noreply, schedule(ctx)}
@@ -168,18 +184,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         {:noreply, assign(ctx, error: message)}
     end
 
-    @impl true
-    def handle_info(:flush, ctx) do
-      a = ctx.assigns
-      analysis = a.observations |> Enum.reverse() |> analysis(a.targets, a.indices)
-
-      broadcast_event(ctx, "update", %{
-        epochs: a.pending |> Enum.reverse() |> Enum.map(&epoch/1),
-        analysis: analysis
-      })
-
-      {:noreply, assign(ctx, pending: [], analysis: analysis, scheduled: false)}
+    # The run ended: what is not out yet goes now.
+    def handle_cast({:finish, ref}, ctx) do
+      ctx = flush(ctx)
+      Tycho.Kino.Relay.finished(ref)
+      {:noreply, ctx}
     end
+
+    @impl true
+    def handle_info(:flush, ctx), do: {:noreply, ctx |> flush() |> assign(scheduled: false)}
 
     def handle_info({:tycho_select, row}, ctx) do
       broadcast_event(ctx, "select", %{row: row})
@@ -187,6 +200,22 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     def handle_info(_msg, ctx), do: {:noreply, ctx}
+
+    defp flush(%{assigns: %{pending: []}} = ctx), do: ctx
+
+    defp flush(ctx) do
+      a = ctx.assigns
+      observations = Enum.reverse(a.observations)
+      analysis = analysis(observations, a.setup)
+      Regression.report(observations, fn -> analysis.findings end, a.run, a.id)
+
+      broadcast_event(ctx, "update", %{
+        epochs: a.pending |> Enum.reverse() |> Enum.map(&epoch/1),
+        analysis: analysis
+      })
+
+      assign(ctx, pending: [], analysis: analysis)
+    end
 
     @impl true
     def handle_event("select", %{"row" => row}, ctx) do
@@ -209,8 +238,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       }
     end
 
-    defp analysis(observations, targets, indices) do
-      result = Regression.analyze(observations, targets, indices)
+    defp analysis(observations, %{targets: targets, indices: indices} = setup) do
+      result = Regression.analyze(observations, targets, indices, setup: setup)
       position = indices |> Enum.with_index() |> Map.new()
 
       by_index = Map.new(result.examples, &{&1.index, &1})
@@ -230,7 +259,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       %{
         worst: Enum.map(result.worst, describe),
         growing: Enum.map(result.growing, describe),
-        growing_count: result.growing_count
+        growing_count: result.growing_count,
+        findings: result.findings
       }
     end
 

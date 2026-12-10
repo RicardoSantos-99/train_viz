@@ -9,6 +9,10 @@ defmodule Tycho.Regression do
       result.metrics        # R², RMSE, MAE, bias, max error, per epoch
       result.worst          # the largest errors at the end
       result.growing        # errors that grew across the epochs
+      result.findings       # what stands out, in words
+
+      # after training, on predictions you have
+      Tycho.Regression.find(Axon.predict(model, state, x_test), y_test, x_test).findings
 
   `Tycho.Kino.Regression` draws the same, live: predicted × actual, the residuals
   against the prediction and against each feature, their histogram, by epoch.
@@ -20,6 +24,34 @@ defmodule Tycho.Regression do
   trend against the prediction (a model too simple, or a target that should have been
   transformed), no funnel (an error that grows with the value: a log of the target
   often helps), no pattern against a feature (something the model has not captured).
+
+  ## Findings
+
+  The same, in words, each with the numbers it comes from and what to try:
+
+    * `bias`: too much or too little on average, by 30% of the RMSE or more, or by 10% of the
+      mean of a target that is never negative. With `:inverse` it
+      tells whether the model is off, or only undoing the transformation is (the average of a
+      log turned back is not the average);
+    * `holds_back`, `goes_too_far`: the highest predictions are too low and the lowest too
+      high, or the opposite; `bends`: an error that depends on the prediction some other way;
+    * `feature_pattern`: the errors follow a feature of `x` (a table of up to 200 columns), by
+      5% of their variance or more: where it says too much and where too little. Unlike
+      `Tycho.Slices`, which finds where the errors are large, this is about their sign;
+    * `funnel`: the error grows with the prediction, 2.5 times from its lowest third to its
+      highest;
+    * `few_hold_it`: 1% of the examples have 40% of the squared error;
+    * `at_the_cap`: many targets are exactly the largest (or the smallest) value, as when all
+      above a limit is written down as the limit, and have much more than their share of the
+      squared error;
+    * `below_zero`: negative predictions for a target that never is;
+    * `error_rose`: the RMSE was clearly lower at an earlier epoch;
+    * `no_better`: an R² under 0.05: always saying the average would do as well;
+    * `sound`: none of these.
+
+  `bias`, the patterns and `funnel` also have to be more than chance would do with this many
+  examples. While it trains, they are reported to `Tycho.Diagnosis` from the third epoch on:
+  before that every model is off.
 
   ## Examples
 
@@ -33,21 +65,25 @@ defmodule Tycho.Regression do
 
   ## Options
 
-  Of `track/4` and `Tycho.Kino.Regression.new/4`:
+  Of `track/4`, `find/4` and `Tycho.Kino.Regression.new/4`:
 
-    * `:samples`: how many rows of `x` are followed (default 1000), evenly spaced;
+    * `:features`: names for the columns of `x`, for the findings;
+    * `:samples`: how many rows of `x` are followed (default 1000), evenly spaced (not of
+      `find/4`, which takes them all);
     * `:output`: which column of the model's output (and of `y`) is the target, when
       there are several (default 0);
     * `:inverse`: a function applied to the predictions and the targets before
       anything is measured, to undo a transformation of the target
       (`&Nx.exp/1` for a log, `&Nx.add(Nx.multiply(&1, sd), mean)` for a standardized
       target): the residuals are then in the target's own units;
-    * `:run`: only follow this run; `:id`: the listener id.
+    * `:run`: only follow this run; `:id`: the listener id (not of `find/4`).
   """
+
+  alias Tycho.Residuals
 
   defmodule Tracker do
     @moduledoc false
-    defstruct [:agent, :id, :targets, :indices, :std]
+    defstruct [:agent, :id, :targets, :indices, :setup]
   end
 
   @growth_share 0.2
@@ -67,6 +103,28 @@ defmodule Tycho.Regression do
       |> transform(inverse)
       |> Nx.to_flat_list()
     end
+  end
+
+  @doc false
+  # `fn params, x -> observation end`: the predictions, also in the units the model is
+  # trained on when `:inverse` undoes them, and the metrics.
+  def observer(model, setup, opts, rows) do
+    inverse = Keyword.get(opts, :inverse)
+    raw = predictor(model, Keyword.delete(opts, :inverse), rows)
+
+    fn params, x -> params |> raw.(x) |> observation(setup, inverse) end
+  end
+
+  defp observation(raw, setup, nil), do: observe(raw, setup.targets)
+
+  defp observation(raw, setup, inverse) do
+    # Numbers that are not finite come as atoms, and say so after the inverse as well.
+    own =
+      if Enum.all?(raw, &is_number/1),
+        do: raw |> Nx.tensor(type: :f32) |> transform(inverse) |> Nx.to_flat_list(),
+        else: raw
+
+    own |> observe(setup.targets) |> Map.put(:raw, raw)
   end
 
   @doc false
@@ -152,7 +210,7 @@ defmodule Tycho.Regression do
   The analysis of observations (oldest first, each `observe/2`'s result with an
   `:epoch`), for the examples with these targets and original row indices:
 
-      %{epochs, metrics, examples, worst, growing}
+      %{epochs, metrics, examples, worst, growing, growing_count, findings}
 
   `metrics` is one map per epoch (with its `:epoch`); each example is
   `%{index, target, prediction, residual, error, best_error, best_epoch, growth,
@@ -160,10 +218,12 @@ defmodule Tycho.Regression do
   `best_error` the smallest over the epochs, `growth` how much the error rose, from
   `grown_from` (see the moduledoc; `nil` with fewer than three epochs), `history` the
   prediction epoch by epoch). `worst` and `growing` are the original row indices of the examples
-  in those lists, most telling first (see the moduledoc).
+  in those lists, most telling first, and `findings` what stands out at the last epoch, each
+  `%{id, level, title, detail}` and often a `hint`, most serious first (see the moduledoc).
   """
   def analyze(observations, targets, indices, opts \\ []) do
     listed = Keyword.get(opts, :listed, @listed)
+    setup = opts[:setup] || Residuals.setup(targets, indices: indices)
     epochs = Enum.map(observations, &Map.get(&1, :epoch))
     metrics = Enum.map(observations, &Map.put(&1.metrics, :epoch, Map.get(&1, :epoch)))
 
@@ -197,7 +257,8 @@ defmodule Tycho.Regression do
       examples: examples,
       worst: finite |> Enum.sort_by(&(-&1.error)) |> Enum.take(listed) |> Enum.map(& &1.index),
       growing: growing |> Enum.take(listed) |> Enum.map(& &1.index),
-      growing_count: length(growing)
+      growing_count: length(growing),
+      findings: Residuals.findings(observations, setup)
     }
   end
 
@@ -277,12 +338,12 @@ defmodule Tycho.Regression do
   def track(model, x, y, opts \\ []) do
     Tycho.Args.options!(
       opts,
-      ~w(samples output inverse id run)a,
+      ~w(samples output inverse features id run)a,
       "Tycho.Regression.track/4"
     )
 
-    {x, targets, indices} = prepare!(model, x, y, opts)
-    predict = predictor(model, opts, indices)
+    {x, setup} = prepare!(model, x, y, opts)
+    observe = observer(model, setup, opts, setup.indices)
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
     {:ok, agent} = Agent.start(fn -> [] end)
 
@@ -294,8 +355,9 @@ defmodule Tycho.Regression do
             Agent.update(agent, fn _ -> [] end)
 
           %{type: :epoch, params: params} ->
-            obs = params |> predict.(x) |> observe(targets) |> Map.put(:epoch, meta[:epoch])
-            Agent.update(agent, &[obs | &1])
+            obs = params |> observe.(x) |> Map.put(:epoch, meta[:epoch])
+            all = Agent.get_and_update(agent, &{Enum.reverse([obs | &1]), [obs | &1]})
+            report(all, fn -> Residuals.findings(all, setup) end, meta[:run], id)
 
           _ ->
             :ok
@@ -304,7 +366,24 @@ defmodule Tycho.Regression do
       Keyword.take(opts, [:run])
     )
 
-    %Tracker{agent: agent, id: id, targets: targets, indices: indices}
+    %Tracker{
+      agent: agent,
+      id: id,
+      targets: setup.targets,
+      indices: setup.indices,
+      setup: setup
+    }
+  end
+
+  @doc false
+  # To the diagnosis of the run. In the first epochs every model is off: not a finding yet.
+  def report(observations, findings, run, key) do
+    if length(observations) >= 3 do
+      epoch = List.last(observations)[:epoch]
+      Tycho.Diagnosis.report(:regression, findings.(), run: run, epoch: epoch, key: key)
+    end
+
+    :ok
   end
 
   @doc false
@@ -313,14 +392,65 @@ defmodule Tycho.Regression do
     y = Tycho.Args.tensor!(y, "y")
     Tycho.Args.same_rows!(x, y)
     Tycho.Predict.check_input!(model, x)
+    names!(opts[:features], x)
     {[x, y], indices} = Tycho.Args.sample([x, y], Keyword.get(opts, :samples, 1000))
-    {x, targets!(y, opts), indices}
+    {x, setup(y, x, opts, indices)}
+  end
+
+  defp setup(y, x, opts, indices) do
+    Residuals.setup(targets!(y, opts),
+      x: x,
+      features: opts[:features],
+      indices: indices,
+      raw_targets: if(opts[:inverse], do: targets!(y, Keyword.delete(opts, :inverse)))
+    )
+  end
+
+  defp names!(nil, _x), do: :ok
+
+  defp names!(names, x) do
+    width =
+      if Nx.rank(x) == 1, do: 1, else: x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
+
+    if length(names) != width,
+      do: raise(ArgumentError, "features: needs #{width} names, got #{length(names)}")
+  end
+
+  @doc """
+  The analysis of predictions you already have, as `result/1` gives it, of one epoch:
+  `predictions` is the model's output (a tensor or a list) for the rows of `x`, and `y` the
+  target. With `:inverse`, both are in the units the model is trained on. Without `x` (`nil`)
+  the errors are not looked at by feature.
+
+      Tycho.Regression.find(Axon.predict(model, state, x_test), y_test, x_test,
+        features: names
+      ).findings
+  """
+  def find(predictions, y, x \\ nil, opts \\ []) do
+    Tycho.Args.options!(opts, ~w(output inverse features)a, "Tycho.Regression.find/4")
+    predictions = Tycho.Args.tensor!(predictions, "predictions")
+    y = Tycho.Args.tensor!(y, "y")
+    x = x && Tycho.Args.tensor!(x, "x")
+    Tycho.Args.same_rows!(predictions, y, {"the predictions", "y"})
+    if x, do: Tycho.Args.same_rows!(x, y)
+    if x, do: names!(opts[:features], x)
+
+    indices = Enum.to_list(0..(Nx.axis_size(y, 0) - 1)//1)
+    setup = setup(y, x, opts, indices)
+
+    observation =
+      predictions
+      |> column(Keyword.get(opts, :output, 0), "the predictions")
+      |> Nx.to_flat_list()
+      |> observation(setup, opts[:inverse])
+
+    analyze([observation], setup.targets, indices, setup: setup)
   end
 
   @doc "The analysis so far (see `analyze/4`)."
   def result(%Tracker{} = tracker) do
     observations = tracker.agent |> Agent.get(& &1) |> Enum.reverse()
-    analyze(observations, tracker.targets, tracker.indices)
+    analyze(observations, tracker.targets, tracker.indices, setup: tracker.setup)
   end
 
   @doc "Stops following."
