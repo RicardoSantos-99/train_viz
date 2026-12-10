@@ -52,7 +52,8 @@ every pair of them on different features, and keeps a slice when:
   half;
 * its error is at least 1.25 times the average;
 * it stands above the average by more than chance would put the worst of all the slices
-  tried (about 4 standard errors when thousands are tried);
+  tried (about 4 standard errors when thousands are tried); this takes the rows as
+  independent unless told otherwise (see *Rows that go together*);
 * for a pair, it is clearly worse than each of its two conditions alone.
 
 They are ranked by the errors they account for beyond the average, and each is judged
@@ -68,6 +69,38 @@ For a regression, the absolute error grows with the target, so expensive houses 
 look served worse: the target's own ranges are left out of the search for that reason,
 and the slices found tend to be where the targets are large. Compare them with the
 error by quartile of the target.
+
+## Rows that go together
+
+The positions of one game, the visits of one patient, the frames of one video are alike:
+40 of them are not 40 independent examples. A few hard games are then enough for whatever
+those games share to look like the cause, and the search, which tries hundreds of
+conditions, is good at finding it. Say which rows go together:
+
+```elixir
+Tycho.Kino.Slices.new(model, x_val, y_val,
+  features: names,
+  group: {"game", game_ids}
+)
+```
+
+`:group` takes a label per row (a list or a tensor), a function of the row or
+`{:feature, f}` for a column of `x`, with a name or without (`group: game_ids`). The errors
+measured are the same. What changes is what counts as more than chance: each slice is
+compared with what it would hold if the games were dealt to it at random, so one game that
+went wrong is one case, with 5 positions or with 500. The uncertainty of the bars is over
+games too, and each finding says how many it comes from: "653 examples (27.2%; game: 29 of
+60)".
+
+How much it matters, in simulations with 60 games of 40 positions and no slice that is
+really worse: without `:group` the search found one in 99 runs of 100 when the positions of
+a game shared part of their error, and in 1 of 100 when they did not. With `:group`, in 2
+and in 0. When one was planted, it was found in 94 of 100.
+
+It takes games to say something about games: with fewer than some 15 of them hardly any
+slice can be told from chance, and the findings say it instead of "no group stands out".
+Without `:group`, when errors next to each other in the data are alike, a slice found comes
+with a warning that it may be this.
 
 ## After training
 

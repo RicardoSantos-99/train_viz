@@ -10,7 +10,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         )
 
     * **The error by group** at the epoch shown: a bar per group with its uncertainty
-      (± two standard errors), and the average as a dashed line.
+      (± two standard errors), and the average as a dashed line. With `:group` (rows that
+      go together: the positions of a game, the visits of a patient) it is the
+      uncertainty over those, not over rows.
     * **The error by epoch** of each group, and the average dashed: a group that climbs
       while the average falls pays for the improvement.
     * **Slices found**: where the errors concentrate, in words, without being told the
@@ -36,7 +38,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(by features classes task discover min_size top output inverse samples run id)a,
+        ~w(by features classes task discover group min_size top output inverse samples run id)a,
         "Tycho.Kino.Slices.new/4"
       )
 
@@ -109,7 +111,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          metric: s.metric,
          searched: s.searched,
          conditions: length(s.candidates),
-         groupings: Enum.map(s.groupings, &Map.take(&1, [:name, :labels, :counts])),
+         group: Slices.group(s),
+         groupings: Enum.map(s.groupings, &Map.take(&1, [:name, :labels, :counts, :units])),
          epochs: Enum.reverse(a.views),
          found: a.found,
          findings: a.findings,
@@ -202,17 +205,18 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     # What the browser draws of an epoch: the error overall and, per grouping, each
-    # group's [error, standard error] (nil for an empty group).
+    # group's [error, standard error] (nil for an empty group; the standard error nil
+    # when all its rows go together).
     defp view(obs) do
       %{
         epoch: obs.epoch,
         error: obs.error,
         groups:
-          for g <- obs.groups do
+          for {g, uncertainty} <- Enum.zip(obs.groups, obs.uncertainty) do
             g &&
-              Enum.map(g, fn
-                nil -> nil
-                [c, mean, sd] -> [mean, sd / :math.sqrt(c)]
+              Enum.zip_with(g, uncertainty, fn
+                nil, _ -> nil
+                [_, mean, _], [se, _] -> [mean, se]
               end)
           end
       }

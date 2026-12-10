@@ -53,6 +53,29 @@ defmodule Tycho.Slices do
   Only for tabular data (a 2-D `x` with up to 200 columns): on images the given groups
   are measured, and nothing is searched.
 
+  ## Rows that go together (`:group`)
+
+  The positions of one game, the visits of one patient, the frames of one video are
+  alike: 40 of them are not 40 independent examples, and a few hard games are enough to
+  make a feature those games share look like the cause. Say which rows go together, and
+  each group counts as one:
+
+      Tycho.Slices.find(predictions, y, x, group: {"game", game_ids})
+
+  `:group` takes a label per row of `x` (a list or a tensor), or a function of the row, or
+  `{name, either}` to name it in the text, or `{:feature, f}` for a column of `x`; a row
+  labeled `nil` is on its own. What is measured is the same (the error of each slice and
+  each group of `:by`); what changes is what is told from chance: the bound of the slices found, the
+  groups served worst and the uncertainty drawn. Each slice gets a permutation test over the
+  groups: if they were dealt to the slice at random, how often would it be this bad? One
+  game that went wrong proves nothing alone, however many positions it has. It holds with
+  few groups and with groups of very different sizes, where the usual cluster-robust error
+  does not. Below some 15 groups hardly anything can stand out of a search over many
+  slices, and the findings say so.
+
+  Without `:group`, when errors next to each other in the data are alike, the finding of a
+  slice says that it may be that.
+
   ## Findings
 
     * a group that got worse while the average held or improved (`got_worse`);
@@ -64,8 +87,8 @@ defmodule Tycho.Slices do
 
   Of `track/4`, `find/4` and `Tycho.Kino.Slices.new/4`: `:by`, `:features` (the
   names of `x`'s columns), `:classes` (class names), `:task`, `:discover` (`false` to
-  search nothing), `:min_size` (default 2% of the examples, at least 20), `:top` (how
-  many slices found, default 5); for a regression, `:output` and `:inverse` as in
+  search nothing), `:group` (the rows that go together), `:min_size` (default 2% of the
+  examples, at least 20), `:top` (how many slices found, default 5); for a regression, `:output` and `:inverse` as in
   `Tycho.Regression`; and of `track/4` and the widget, `:samples` (rows followed,
   default 4000, evenly spaced), `:run` and `:id`.
   """
@@ -75,7 +98,9 @@ defmodule Tycho.Slices do
     defstruct [:agent, :id, :setup]
   end
 
-  @setup_options ~w(by features classes task discover min_size top output inverse)a
+  alias Tycho.Permutation
+
+  @setup_options ~w(by features classes task discover group min_size top output inverse)a
   @max_columns 200
   @distinct 8
 
@@ -114,7 +139,8 @@ defmodule Tycho.Slices do
     }
 
     by = Keyword.get(opts, :by, if(task == :classification, do: [:class], else: [:target]))
-    groupings = Enum.map(List.wrap(by), &grouping!(&1, ctx))
+    units = units!(opts[:group], ctx)
+    groupings = Enum.map(List.wrap(by), &(&1 |> grouping!(ctx) |> count_units(units)))
 
     min_size = min_size!(opts[:min_size], n)
     top = Keyword.get(opts, :top, 5)
@@ -136,6 +162,7 @@ defmodule Tycho.Slices do
       n: n,
       truth: truth,
       groupings: groupings,
+      units: units,
       candidates: candidates,
       searched: searchable,
       min_size: min_size,
@@ -226,30 +253,9 @@ defmodule Tycho.Slices do
     by_values(name, {:feature, c}, values, cuts && Enum.sort(cuts))
   end
 
-  defp grouping!({name, fun}, ctx) when is_function(fun, 1) do
-    rows = Nx.to_list(ctx.x)
-    labels = Enum.map(rows, fun)
-    from_labels(to_string(name), labels)
-  end
-
-  defp grouping!({name, %Nx.Tensor{} = t}, ctx),
-    do: grouping!({name, t |> Nx.flatten() |> Nx.to_list()}, ctx)
-
-  defp grouping!({name, labels}, ctx) when is_list(labels) do
-    labels =
-      case ctx.indices do
-        nil ->
-          check_length!(name, labels, ctx.n)
-
-        idx ->
-          # The sample's rows are evenly spaced and include the last one.
-          check_length!(name, labels, Enum.max(idx) + 1)
-          tuple = List.to_tuple(labels)
-          Enum.map(idx, &elem(tuple, &1))
-      end
-
-    from_labels(to_string(name), labels)
-  end
+  defp grouping!({name, spec}, ctx)
+       when is_function(spec, 1) or is_list(spec) or is_struct(spec, Nx.Tensor),
+       do: from_labels(to_string(name), row_labels!(name, spec, ctx))
 
   defp grouping!(spec, _ctx),
     do:
@@ -351,6 +357,83 @@ defmodule Tycho.Slices do
       of: List.to_tuple(of),
       counts: for(j <- 0..(length(labels) - 1)//1, do: Map.get(counts, j, 0))
     }
+  end
+
+  ## The rows that go together
+
+  # `group:` as %{name, of: a tuple with each row's unit (an index), count}, or nil.
+  defp units!(nil, _ctx), do: nil
+
+  defp units!(spec, ctx) do
+    {name, labels} = unit_labels!(spec, ctx)
+
+    # A row without a label is a unit of its own.
+    {of, index} =
+      Enum.map_reduce(labels, %{}, fn label, index ->
+        key = if label == nil, do: {:alone, map_size(index)}, else: {:label, label}
+        index = Map.put_new(index, key, map_size(index))
+        {index[key], index}
+      end)
+
+    if map_size(index) < 2,
+      do: raise(ArgumentError, "group: every row has the same label: there is nothing to compare")
+
+    %{name: name, of: List.to_tuple(of), count: map_size(index)}
+  end
+
+  defp unit_labels!({:feature, f}, ctx) do
+    c = column!(f, ctx)
+    {Enum.at(ctx.names, c), ctx.x[[.., c]] |> Nx.to_flat_list()}
+  end
+
+  defp unit_labels!({name, spec}, ctx) when is_binary(name) or is_atom(name),
+    do: {to_string(name), row_labels!(name, spec, ctx)}
+
+  defp unit_labels!(spec, ctx), do: {"group", row_labels!("group", spec, ctx)}
+
+  defp row_labels!(_name, fun, ctx) when is_function(fun, 1),
+    do: ctx.x |> Nx.to_list() |> Enum.map(fun)
+
+  defp row_labels!(name, %Nx.Tensor{} = t, ctx),
+    do: row_labels!(name, Nx.to_flat_list(t), ctx)
+
+  defp row_labels!(name, labels, ctx) when is_list(labels) do
+    case ctx.indices do
+      nil ->
+        check_length!(name, labels, ctx.n)
+
+      idx ->
+        # The sample's rows are evenly spaced and include the last one.
+        check_length!(name, labels, Enum.max(idx) + 1)
+        tuple = List.to_tuple(labels)
+        Enum.map(idx, &elem(tuple, &1))
+    end
+  end
+
+  defp row_labels!(_name, other, _ctx),
+    do:
+      raise(
+        ArgumentError,
+        "group: expects a label per row (a list or a tensor), a function of a row, " <>
+          "{name, either} or {:feature, f}, got: #{inspect(other)}"
+      )
+
+  # How many units each group of a grouping has rows from.
+  defp count_units(grouping, nil), do: Map.put(grouping, :units, nil)
+
+  defp count_units(grouping, units) do
+    by_group =
+      grouping.of
+      |> Tuple.to_list()
+      |> Enum.zip(Tuple.to_list(units.of))
+      |> Enum.uniq()
+      |> Enum.frequencies_by(&elem(&1, 0))
+
+    Map.put(
+      grouping,
+      :units,
+      for(j <- 0..(length(grouping.labels) - 1)//1, do: Map.get(by_group, j, 0))
+    )
   end
 
   ## Conditions searched
@@ -474,20 +557,136 @@ defmodule Tycho.Slices do
   (see `errors/3`) and the setup's groupings: `%{n, error, groups}`, `groups` one list
   per grouping of `[count, mean error, standard deviation]` per group (`nil` for an
   empty group). `error` is `nil` when an error is.
+
+  Also `uncertainty`, one list per grouping of `[standard error, z]` per group: the
+  standard error of its mean, and how far it stands above the average in standard
+  deviations; with `group:`, both over the rows that go together (see the moduledoc), the
+  standard error `nil` for a group of `:by` with rows from one only. And `alike`: how
+  alike the errors of neighboring rows are (their correlation), without `group:`.
   """
-  def observe(errors, %{groupings: groupings}) do
+  def observe(errors, %{groupings: groupings} = setup) do
     if Enum.any?(errors, &is_nil/1) do
-      %{n: length(errors), error: nil, groups: Enum.map(groupings, fn _ -> nil end)}
+      none = Enum.map(groupings, fn _ -> nil end)
+      %{n: length(errors), error: nil, groups: none, uncertainty: none, alike: nil}
     else
       errs = List.to_tuple(errors)
+      scale = scale(errs, setup)
+      stats = Enum.map(groupings, &group_stats(&1, errs))
 
       %{
         n: tuple_size(errs),
-        error: Enum.sum(errors) / max(1, tuple_size(errs)),
-        groups: Enum.map(groupings, &group_stats(&1, errs))
+        error: scale.mu,
+        groups: stats,
+        uncertainty:
+          for({g, s} <- Enum.zip(groupings, stats), do: group_uncertainty(g, s, errs, scale)),
+        alike: if(setup[:units] == nil, do: alike(errors, scale))
       }
     end
   end
+
+  # The correlation between the error of a row and the next one's.
+  defp alike([_, _ | _] = errors, %{mu: mu, sigma: sigma, n: n}) when sigma > 0 do
+    errors
+    |> Enum.zip(tl(errors))
+    |> Enum.reduce(0.0, fn {a, b}, acc -> acc + (a - mu) * (b - mu) end)
+    |> Kernel./((n - 1) * sigma * sigma)
+  end
+
+  defp alike(_, _), do: nil
+
+  defp group_uncertainty(_g, stats, _errs, %{units: nil} = scale) do
+    for s <- stats do
+      with [c, mean, sd] <- s, do: [sd / :math.sqrt(c), z(c, mean, nil, scale)]
+    end
+  end
+
+  defp group_uncertainty(g, stats, errs, scale) do
+    rows =
+      g.of |> Tuple.to_list() |> Enum.with_index() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for {s, j} <- Enum.with_index(stats) do
+      with [c, mean, _sd] <- s do
+        rows = fn -> rows[j] |> Enum.map(&{&1, elem(errs, &1)}) end
+        [unit_error(rows.(), mean, scale.units), z(c, mean, rows, scale)]
+      end
+    end
+  end
+
+  # The standard error of a mean when the rows of a unit vary together.
+  defp unit_error(rows, mean, units) do
+    sums = unit_sums(rows, mean, units)
+    k = map_size(sums)
+
+    if k > 1 do
+      squares = for {_, {d, _}} <- sums, reduce: 0.0, do: (acc -> acc + d * d)
+      :math.sqrt(squares * k / (k - 1)) / length(rows)
+    end
+  end
+
+  # Per unit, the sum of its errors less the mean, and its rows.
+  defp unit_sums(rows, mean, units) do
+    Enum.reduce(rows, %{}, fn {i, e}, acc ->
+      Map.update(acc, elem(units.of, i), {e - mean, 1}, fn {d, c} -> {d + e - mean, c + 1} end)
+    end)
+  end
+
+  ## Telling a slice from chance
+
+  # What the mean of any slice is measured against: the mean and deviation of all the
+  # errors and, with units, what each one adds to the total.
+  defp scale(errs, %{task: task} = setup) do
+    units = setup[:units]
+    n = tuple_size(errs)
+    list = Tuple.to_list(errs)
+    mu = Enum.sum(list) / max(1, n)
+    sigma = :math.sqrt(max(0.0, Enum.sum(for e <- list, do: (e - mu) ** 2) / max(1, n)))
+    scale = %{n: n, mu: mu, sigma: sigma, units: units}
+
+    if units do
+      totals = list |> Enum.with_index(fn e, i -> {i, e} end) |> unit_sums(mu, units)
+      # A count of errors goes one by one.
+      step = if task == :classification, do: 1.0, else: 0.0
+      Map.merge(scale, %{totals: totals, step: step})
+    else
+      scale
+    end
+  end
+
+  # How far the mean of `c` errors stands above the average of all, in standard
+  # deviations. `rows` gives them, as {row, error}, when there are units.
+  defp z(c, mean, _rows, %{units: nil} = scale) do
+    %{n: n, mu: mu, sigma: sigma} = scale
+    se = sigma / :math.sqrt(c) * :math.sqrt(max(0.0, (n - c) / max(1, n - 1)))
+    if se > 0, do: (mean - mu) / se, else: 0.0
+  end
+
+  # With units, what each one has in the slice is tested (Tycho.Permutation).
+  defp z(_c, _mean, rows, scale) do
+    inside = unit_sums(rows.(), scale.mu, scale.units)
+
+    for {unit, {total, size}} <- scale.totals do
+      {sum, count} = Map.get(inside, unit, {0.0, 0})
+      {sum, total, count / size}
+    end
+    |> Permutation.z(scale.step)
+  end
+
+  # The bound a slice must pass: the z that chance reaches in one search out of twenty
+  # when it tries this many slices (Bonferroni), and never under 3.
+  defp bound(setup) do
+    vars = setup.candidates |> Enum.frequencies_by(& &1.var) |> Map.values()
+    m = length(setup.candidates)
+    tried = m + div(m * m - Enum.sum(for(f <- vars, do: f * f)), 2)
+    max(3.0, Permutation.normal_quantile(-:math.log(0.05 / max(1, tried))))
+  end
+
+  # With this few units, not even a slice of the worst half of them passes the bound.
+  defp too_few_units?(%{units: nil}), do: false
+
+  defp too_few_units?(setup),
+    do:
+      setup.candidates != [] and
+        Permutation.one_deal(setup.units.count) < bound(setup)
 
   defp group_stats(g, errs) do
     k = length(g.labels)
@@ -516,7 +715,8 @@ defmodule Tycho.Slices do
   @doc """
   Searches where the errors concentrate (see "Slices found" in the moduledoc), from the
   error of each example and the setup: a list of `%{text, conditions, count, share,
-  error, overall, lift, z, rows}`, `rows` being the rows of the original data.
+  error, overall, lift, z, units, rows}`, `rows` being the rows of the original data, and
+  `units`, with `group:`, how many of its groups those come from.
   """
   def discover(errors, setup) do
     if setup.candidates == [] or Enum.any?(errors, &is_nil/1) or errors == [],
@@ -525,26 +725,32 @@ defmodule Tycho.Slices do
   end
 
   defp search(errs, setup) do
-    n = tuple_size(errs)
-    mu = Enum.sum(Tuple.to_list(errs)) / n
-    sigma = :math.sqrt(max(0.0, Enum.sum(for e <- Tuple.to_list(errs), do: (e - mu) ** 2) / n))
+    scale = scale(errs, setup)
+    %{n: n, mu: mu} = scale
 
-    if sigma == 0.0 do
+    if scale.sigma == 0.0 do
       []
     else
       stats = fn rows ->
         {c, s} = Enum.reduce(rows, {0, 0.0}, fn i, {c, s} -> {c + 1, s + elem(errs, i)} end)
-        mean = s / c
-        se = sigma / :math.sqrt(c) * :math.sqrt(max(0.0, (n - c) / max(1, n - 1)))
-        %{count: c, error: mean, z: if(se > 0, do: (mean - mu) / se, else: 0.0)}
+        %{count: c, error: s / c, rows: rows}
       end
 
       original = List.to_tuple(setup.indices)
       singles = Enum.map(setup.candidates, &Map.merge(&1, stats.(&1.rows)))
-      m = length(singles)
-      tried = m + Enum.sum(for a <- singles, b <- singles, a.var < b.var, do: 1)
-      z_min = max(3.0, normal_quantile(0.05 / tried))
-      keep? = &keep?(&1, mu, n, z_min, setup)
+      bound = bound(setup)
+
+      # The slice with its z, or nil when it is not one to keep. The z comes last: with
+      # units it costs more than the rest.
+      judge = fn s ->
+        with true <- worth_telling?(s, mu, n, setup),
+             z = z(s.count, s.error, fn -> Enum.map(s.rows, &{&1, elem(errs, &1)}) end, scale),
+             true <- z >= bound do
+          Map.put(s, :z, z)
+        else
+          _ -> nil
+        end
+      end
 
       pairs =
         for {a, i} <- Enum.with_index(singles),
@@ -556,19 +762,21 @@ defmodule Tycho.Slices do
             length(rows) >= setup.min_size,
             s = stats.(rows),
             s.error - mu >= 1.25 * (max(a.error, b.error) - mu),
-            do: Map.merge(s, %{conditions: [a.text, b.text], rows: rows})
+            do: Map.put(s, :conditions, [a.text, b.text])
 
-      singles = Enum.map(singles, &Map.merge(&1, %{conditions: [&1.text]}))
+      singles = Enum.map(singles, &Map.put(&1, :conditions, [&1.text]))
 
       (singles ++ pairs)
-      |> Enum.filter(keep?)
+      |> Enum.map(judge)
+      |> Enum.reject(&is_nil/1)
       |> Enum.sort_by(&(-&1.count * (&1.error - mu)))
-      |> pick(setup.top, [], MapSet.new(), &(&1 |> stats.() |> keep?.()))
+      |> pick(setup.top, [], MapSet.new(), &(&1 |> stats.() |> judge.()))
       |> Enum.map(fn s ->
         %{
           text: Enum.join(s.conditions, " and "),
           conditions: s.conditions,
           count: s.count,
+          units: setup.units && s.rows |> Enum.uniq_by(&elem(setup.units.of, &1)) |> length(),
           share: s.count / n,
           error: s.error,
           overall: mu,
@@ -580,19 +788,9 @@ defmodule Tycho.Slices do
     end
   end
 
-  defp keep?(s, mu, n, z_min, setup) do
-    s.count >= setup.min_size and s.count * 2 <= n and s.error >= 1.25 * mu and s.z >= z_min and
+  defp worth_telling?(s, mu, n, setup) do
+    s.count >= setup.min_size and s.count * 2 <= n and s.error >= 1.25 * mu and
       (setup.task == :regression or s.error - mu >= 0.02)
-  end
-
-  # The z above which a share p of a standard normal lies (Abramowitz and Stegun
-  # 26.2.23, within 4.5e-4).
-  defp normal_quantile(p) do
-    t = :math.sqrt(-2 * :math.log(p))
-
-    t -
-      (2.515517 + 0.802853 * t + 0.010328 * t * t) /
-        (1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t)
   end
 
   # The best slices, each judged without the rows of those picked before it: a slice
@@ -661,7 +859,7 @@ defmodule Tycho.Slices do
 
     worse = worse_findings(observations, setup)
     worst = worst_findings(last, setup)
-    concentrated = found_findings(found, setup)
+    concentrated = found_findings(found, setup, last)
 
     case worse ++ worst ++ concentrated do
       [] -> [even_finding(last, setup)]
@@ -671,6 +869,7 @@ defmodule Tycho.Slices do
 
   defp worse_findings(observations, setup) when length(observations) >= 5 do
     window = 3
+    last = List.last(observations)
     overall = Enum.map(observations, & &1.error)
     {o_best, _} = best(overall, window)
     o_last = mean(Enum.take(overall, -window))
@@ -682,13 +881,15 @@ defmodule Tycho.Slices do
             j <- 0..(length(g.labels) - 1)//1,
             series = Enum.map(observations, &stat(&1, gi, j)),
             Enum.all?(series, & &1),
-            [count, _, sd] = List.last(series),
+            [count, _, _] = List.last(series),
             count >= 10,
+            se = standard_error(last, gi, j, g),
+            se != nil,
             errors = Enum.map(series, &Enum.at(&1, 1)),
             {g_best, at} = best(errors, window),
             g_last = mean(Enum.take(errors, -window)),
             rise = g_last - g_best,
-            rise > 2 * sd / :math.sqrt(count),
+            rise > 2 * se,
             rise > threshold(setup, g_best),
             rise > 2 * max(o_rise, 0.0),
             do: %{
@@ -748,6 +949,23 @@ defmodule Tycho.Slices do
 
   defp stat(obs, gi, j), do: obs.groups |> Enum.at(gi) |> then(&(&1 && Enum.at(&1, j)))
 
+  # The standard error of a group's mean at an epoch. With units, only from 5 of them:
+  # with fewer it says too little.
+  defp standard_error(obs, gi, j, g) do
+    if g.units == nil or Enum.at(g.units, j) >= 5,
+      do: obs.uncertainty |> Enum.at(gi) |> Enum.at(j) |> hd()
+  end
+
+  # Above the average by more than two standard errors of the group (its own spread). With
+  # units, by the permutation test, and not from one of them alone.
+  defp stands_out?(last, gi, j, g, [count, e, sd]) do
+    if g.units == nil,
+      do: e - last.error >= 2 * sd / :math.sqrt(count),
+      else:
+        Enum.at(g.units, j) > 1 and
+          last.uncertainty |> Enum.at(gi) |> Enum.at(j) |> List.last() >= 2
+  end
+
   defp worst_findings(last, setup) do
     overall = last.error
 
@@ -755,13 +973,13 @@ defmodule Tycho.Slices do
         hits =
           for(
             {label, j} <- Enum.with_index(g.labels),
-            [count, e, sd] <- [stat(last, gi, j)],
+            [count, e, _] = stat <- [stat(last, gi, j)],
             count >= 10,
             overall > 0,
             e >= 1.5 * overall,
             setup.task == :regression or e - overall >= 0.02,
-            e - overall >= 2 * sd / :math.sqrt(count),
-            do: %{label: label, count: count, error: e}
+            stands_out?(last, gi, j, g, stat),
+            do: %{label: label, count: count, error: e, units: g.units && Enum.at(g.units, j)}
           ),
         hits != [] do
       top = Enum.sort_by(hits, &(-&1.error))
@@ -775,7 +993,7 @@ defmodule Tycho.Slices do
             (top |> Enum.take(3) |> Enum.map_join(", ", & &1.label)),
         detail:
           Enum.map_join(Enum.take(top, 3), "; ", fn h ->
-            "#{h.label}: #{value(setup, h.error)} (#{h.count} examples)"
+            "#{h.label}: #{value(setup, h.error)} (#{h.count} examples#{units_text(h, setup)})"
           end) <>
             " against #{value(setup, overall)} overall" <>
             if(length(top) > 3, do: ", and #{length(top) - 3} more.", else: ".")
@@ -783,9 +1001,9 @@ defmodule Tycho.Slices do
     end
   end
 
-  defp found_findings([], _setup), do: []
+  defp found_findings([], _setup, _last), do: []
 
-  defp found_findings([s | rest], setup) do
+  defp found_findings([s | rest], setup, last) do
     more =
       case rest do
         [] -> ""
@@ -798,8 +1016,9 @@ defmodule Tycho.Slices do
         level: if(s.lift && s.lift >= 2, do: "warning", else: "info"),
         title: "The errors concentrate where #{s.text}",
         detail:
-          "#{s.count} examples (#{pct(s.share)}): #{setup.metric} #{value(setup, s.error)} against " <>
-            "#{value(setup, s.overall)} overall#{lift_text(s.lift)}." <> more,
+          "#{s.count} examples (#{pct(s.share)}#{units_text(s, setup)}): #{setup.metric} " <>
+            "#{value(setup, s.error)} against " <>
+            "#{value(setup, s.overall)} overall#{lift_text(s.lift)}." <> more <> alike_text(last),
         hint:
           "Look at these examples: too few of them in training, a feature the model cannot " <>
             "use there, or labels noisier there."
@@ -807,19 +1026,44 @@ defmodule Tycho.Slices do
     ]
   end
 
+  defp units_text(%{units: units}, %{units: %{name: name, count: count}}),
+    do: "; #{name}: #{units} of #{count}"
+
+  defp units_text(_, _), do: ""
+
+  # Nobody said which rows go together, and the errors look as if some did.
+  defp alike_text(%{alike: r, n: n}) when is_float(r) do
+    if r >= 0.1 and r * :math.sqrt(n) >= 5,
+      do:
+        " Errors next to each other in the data are alike (correlation " <>
+          "#{:erlang.float_to_binary(r, decimals: 2)}): if those rows go together (a game, a " <>
+          "patient), say it with group:, or this may be chance.",
+      else: ""
+  end
+
+  defp alike_text(_), do: ""
+
   defp even_finding(last, setup) do
     searched =
       if setup.searched,
         do: " nor among the #{length(setup.candidates)} conditions searched",
         else: ""
 
+    few? = setup.searched and too_few_units?(setup)
+
     %{
       id: "even",
-      level: "good",
+      level: if(few?, do: "info", else: "good"),
       title: "No group stands out",
       detail:
         "No group given is served much worse than the average#{searched} " <>
-          "(#{setup.metric} #{value(setup, last.error)} overall)."
+          "(#{setup.metric} #{value(setup, last.error)} overall)." <>
+          if(few?,
+            do:
+              " But with rows from #{setup.units.count} groups only (#{setup.units.name}), no " <>
+                "slice searched could be told from chance.",
+            else: ""
+          )
     }
   end
 
@@ -868,8 +1112,9 @@ defmodule Tycho.Slices do
   Measures predictions you already have: `predictions` as in `errors/3` (for a
   classification, the probabilities; for a regression, the model's output, a tensor or
   a list), against `y`, with `x` for the groups and the search. Returns
-  `%{task, metric, n, error, groupings, found, findings}`, `groupings` each with its
-  `name`, `labels`, `counts` and `errors` (the mean error per group).
+  `%{task, metric, n, error, group, groupings, found, findings}`, `groupings` each with its
+  `name`, `labels`, `counts` and `errors` (the mean error per group), and `group` the
+  `%{name, count}` of the rows that go together (`nil` without `group:`).
   """
   def find(predictions, y, x, opts \\ []) do
     Tycho.Args.options!(opts, @setup_options, "Tycho.Slices.find/4")
@@ -884,6 +1129,7 @@ defmodule Tycho.Slices do
       metric: setup.metric,
       n: setup.n,
       error: obs.error,
+      group: group(setup),
       groupings:
         for {g, stats} <- Enum.zip(setup.groupings, obs.groups) do
           %{
@@ -897,6 +1143,10 @@ defmodule Tycho.Slices do
       findings: analysis.findings
     }
   end
+
+  @doc false
+  def group(%{units: nil}), do: nil
+  def group(%{units: units}), do: Map.take(units, [:name, :count])
 
   defp prediction_values(p, %{task: :classification}, _opts) when is_list(p), do: p
   defp prediction_values(%Nx.Tensor{} = p, %{task: :classification}, _opts), do: p
@@ -1003,6 +1253,7 @@ defmodule Tycho.Slices do
     |> Map.merge(%{
       task: setup.task,
       metric: setup.metric,
+      group: group(setup),
       groupings: Enum.map(setup.groupings, &Map.take(&1, [:name, :labels, :counts]))
     })
   end

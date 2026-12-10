@@ -80,6 +80,7 @@ defmodule Tycho.BrowserTest do
           classes: classes,
           features: ["a", "b"],
           by: [:class, {:feature, "a"}],
+          group: {"set", for(i <- 0..119, do: div(i, 3))},
           min_size: 5,
           id: id.(:slices),
           run: "w"

@@ -14,6 +14,11 @@
 * A metric whose name says nothing is still taken as better when higher, but no longer in
   silence: what shows it says "highest" instead of "best", and a checkpoint or a fork that
   decides by it logs a warning.
+* **Rows that go together** in `Tycho.Slices` and `Tycho.Kino.Slices`: `group: {"game", ids}`
+  says which rows are of the same game, patient or video. Their errors are alike, so taken
+  one by one chance looks like a finding. With it each slice gets a permutation test over
+  the groups, the uncertainty of the bars is over them, and the findings say how many they
+  come from. Without it, a slice found among errors that look like that says so.
 * Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
 
 ## 0.1.1 (2026-12-09)

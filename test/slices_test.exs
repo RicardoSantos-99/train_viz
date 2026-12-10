@@ -190,6 +190,148 @@ defmodule Tycho.SlicesTest do
     assert_received {:findings, %{source: "slices", epoch: 2, findings: [_ | _]}}
   end
 
+  # `games` of 40 positions: the features and part of the error are the game's, as its
+  # positions are alike. With `real?`, the error is 2.5 times larger where a and b are.
+  defp games(seed, games, real? \\ false) do
+    :rand.seed(:exsss, {seed, 1, 1})
+
+    rows =
+      for g <- 1..games,
+          f = for(_ <- 1..6, do: :rand.normal()),
+          e = :rand.normal(),
+          _ <- 1..40 do
+        [a, b | _] = x = Enum.map(f, &(&1 + 0.3 * :rand.normal()))
+        k = if real? and a > 0.67 and b > 0, do: 2.5, else: 1.0
+        {x, k * abs(e + :rand.normal()), "game #{g}"}
+      end
+
+    [x, y, games] = for i <- 0..2, do: Enum.map(rows, &elem(&1, i))
+    {List.duplicate(0.0, length(y)), Nx.tensor(y), Nx.tensor(x), games}
+  end
+
+  defp search(seed, count, opts) do
+    {predictions, y, x, games} = games(seed, count, Keyword.get(opts, :real, false))
+    opts = if opts[:group], do: [group: {"game", games}], else: []
+
+    Slices.find(predictions, y, x, [task: :regression, by: [], features: ~w(a b c d e f)] ++ opts)
+  end
+
+  describe "rows that go together" do
+    test "chance looks like a finding until they are said to" do
+      false_slices = fn opts -> Enum.count(1..20, &(search(&1, 60, opts).found != [])) end
+      # Nothing real in any of the 20 sets.
+      assert false_slices.([]) >= 15
+      assert false_slices.(group: true) <= 2
+
+      # What is real is still found, under its name.
+      found =
+        Enum.count(1..20, fn seed ->
+          case search(seed, 60, real: true, group: true).found do
+            [s | _] -> s.conditions |> Enum.map(&String.first/1) |> Enum.sort() == ["a", "b"]
+            [] -> false
+          end
+        end)
+
+      assert found >= 12
+    end
+
+    test "the slice says how many of them it is from" do
+      r = search(3, 60, real: true, group: true)
+      assert r.group == %{name: "game", count: 60}
+      assert [%{units: units, z: z} | _] = r.found
+      assert units in 10..40 and z > 3
+      assert [%{id: "concentrated", detail: detail} | _] = r.findings
+      assert detail =~ "game: #{units} of 60"
+      refute detail =~ "group:"
+    end
+
+    test "without group:, alike neighbors are told next to what was found" do
+      r = Enum.find_value(1..5, &(search(&1, 60, []) |> then(fn r -> r.found != [] && r end)))
+      assert r.group == nil and hd(r.found).units == nil
+      detail = Enum.find(r.findings, &(&1.id == "concentrated")).detail
+      assert detail =~ "Errors next to each other in the data are alike (correlation 0."
+      assert detail =~ "say it with group:"
+
+      # Independent rows: nothing is said.
+      {x, y, predicted} = planted(1)
+      assert [%{detail: detail}] = Slices.find(predicted, y, x, by: []).findings
+      refute detail =~ "alike"
+    end
+
+    test "too few of them: says that nothing could be told from chance" do
+      r = search(1, 8, real: true, group: true)
+      assert r.found == []
+      assert [%{id: "even", level: "info", detail: detail}] = r.findings
+      assert detail =~ "rows from 8 groups only (game)"
+    end
+
+    test "every row on its own is the same as no group" do
+      {x, y, predicted} = planted(1)
+      alone = Slices.find(predicted, y, x, group: Enum.to_list(1..3000))
+      unlabeled = Slices.find(predicted, y, x, group: List.duplicate(nil, 3000))
+      plain = Slices.find(predicted, y, x)
+      assert alone.group.count == 3000 and unlabeled.group.count == 3000
+
+      assert Enum.map(alone.found, & &1.rows) == Enum.map(plain.found, & &1.rows)
+      assert Enum.map(unlabeled.found, & &1.z) == Enum.map(alone.found, & &1.z)
+    end
+
+    test "a group of by: whose rows are from few of them is not called served worst" do
+      # 10 games of 30: every position of one of them wrong, a tenth of the others.
+      x = Nx.iota({300, 1}, type: :f32)
+      games = for i <- 0..299, do: div(i, 30)
+      openings = for g <- games, do: if(g == 4, do: "rare", else: "usual")
+      truth = List.duplicate(0, 300)
+
+      predicted =
+        for {g, i} <- Enum.with_index(games), do: if(g == 4 or rem(i, 10) == 0, do: 1, else: 0)
+
+      opts = [by: [{"opening", openings}], discover: false, task: :classification]
+
+      assert [%{id: "served_worst"}] = Slices.find(predicted, Nx.tensor(truth), x, opts).findings
+
+      r = Slices.find(predicted, Nx.tensor(truth), x, [group: games] ++ opts)
+      assert [%{id: "even"}] = r.findings
+      # What is measured does not change.
+      assert [%{errors: [1.0, usual]}] = r.groupings
+      assert_in_delta usual, 0.1, 1.0e-9
+    end
+
+    test "labels as a list, a tensor, a function or a column; with :samples; errors" do
+      {predictions, y, x, games} = games(1, 12)
+      ids = for "game " <> g <- games, do: String.to_integer(g)
+      x = Nx.concatenate([x, ids |> Nx.tensor(type: :f32) |> Nx.new_axis(1)], axis: 1)
+      names = ~w(a b c d e f id)
+      find = &Slices.find(predictions, y, x, task: :regression, features: names, group: &1)
+      r = find.(ids)
+      assert r.group == %{name: "group", count: 12}
+
+      for spec <- [Nx.tensor(ids), &List.last/1, {"g", ids}, {:feature, "id"}, {:feature, 6}] do
+        assert find.(spec).group.count == 12
+        assert Enum.map(find.(spec).found, & &1.z) == Enum.map(r.found, & &1.z)
+      end
+
+      assert find.({:feature, "id"}).group.name == "id"
+
+      # A sample of the rows takes the labels of its own.
+      {[xs, ys], indices} = Tycho.Args.sample([x, y], 96)
+      setup = Slices.setup!(xs, ys, [task: :regression, group: ids], "t", indices)
+      assert setup.units.count == 12 and tuple_size(setup.units.of) == 96
+      of = for i <- indices, do: Enum.at(ids, i)
+      assert of |> Enum.zip(Tuple.to_list(setup.units.of)) |> Enum.uniq() |> length() == 12
+
+      for {spec, message} <- [
+            {[1, 2], ~r/"group" have 2 entries, one per row is 480/},
+            {{"game", [1]}, ~r/"game" have 1 entries/},
+            {List.duplicate("a", 480), ~r/group: every row has the same label/},
+            {:class, ~r/group: expects a label per row/},
+            {{:feature, "nope"}, ~r/no feature named "nope"/}
+          ] do
+        assert_raise ArgumentError, message, fn -> find.(spec) end
+      end
+    end
+  end
+
   test "numbers in three significant digits" do
     assert Slices.num(2.4166) == "2.42"
     assert Slices.num(1234.5) == "1235"
@@ -217,10 +359,13 @@ defmodule Tycho.Kino.SlicesTest do
         classes: ["left", "right"],
         features: ["u", "v"],
         by: [:class, {:feature, "v"}],
+        group: {"pair", for(i <- 0..299, do: div(i, 2))},
         id: :slices_widget
       )
 
     data = connect(widget)
+    assert data.group == %{name: "pair", count: 150}
+    assert [%{units: [_, _]}, %{units: [_, _, _, _]}] = data.groupings
     assert data.n == 300 and data.metric == "error rate" and data.searched
     assert [%{name: "class", labels: ["left", "right"]}, %{name: "v"}] = data.groupings
     assert data.epochs == [] and data.found == [] and data.conditions > 0
