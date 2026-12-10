@@ -64,6 +64,36 @@ defmodule Tycho.Kino.ProgressTest do
     assert Tycho.Control.check("ctl") == :continue
   end
 
+  test "a training that starts forgets what was asked of the last one; a replay does not" do
+    path = Path.join(System.tmp_dir!(), "control-#{System.unique_integer([:positive])}.tycho")
+    on_exit(fn -> File.rm(path) end)
+
+    recorder = Tycho.record(path, run: "again")
+
+    Tycho.Control.request("again", :stop)
+    Tycho.Control.change("again", :checkpoint)
+    Tycho.emit(%{}, %{type: :start, run: "again", epochs: 1})
+    assert Tycho.Control.check("again") == :continue
+    assert Tycho.Control.take_changes("again") == []
+
+    # An atom names the same run.
+    Tycho.Control.request("again", :stop)
+    Tycho.emit(%{}, %{type: :start, run: :again})
+    assert Tycho.Control.check("again") == :continue
+
+    # Any other event leaves the request, and so does the start of another run.
+    Tycho.Control.request("again", :stop)
+    Tycho.emit(%{}, %{type: :epoch, run: "again", epoch: 0})
+    Tycho.emit(%{}, %{type: :start, run: "another"})
+    assert Tycho.Control.check("again") == :stop
+
+    Tycho.Recorder.stop(recorder)
+    Tycho.Control.request("again", :pause)
+    assert Tycho.Recorder.replay(path) > 0
+    assert Tycho.Control.status("again") == :pause
+    Tycho.Control.reset("again")
+  end
+
   test "pause blocks until resumed" do
     Tycho.Control.request("p", :pause)
     task = Task.async(fn -> Tycho.Control.check("p") end)

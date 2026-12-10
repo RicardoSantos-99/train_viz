@@ -140,6 +140,24 @@ defmodule Tycho.SearchTest do
     assert result.best.status == :completed
   end
 
+  test "run: a training that only checks Tycho.Control is stopped, and not in the next search" do
+    # No Axon, no :start event: the names of the trials ("trial 4") are the same in both.
+    train = fn config, run ->
+      Enum.reduce_while(0..9, nil, fn epoch, _ ->
+        Tycho.emit(%{"loss" => config.level}, %{type: :epoch, run: run, epoch: epoch})
+        if Tycho.Control.check(run) == :stop, do: {:halt, nil}, else: {:cont, nil}
+      end)
+    end
+
+    space = %{level: {:float, 0.0, 1.0}}
+    first = Search.run(space, train, trials: 10, sampler: :latin, prune: :median)
+    pruned = for t <- first.trials, t.status == :pruned, do: t
+    assert pruned != [] and Enum.all?(pruned, &(&1.epochs < 10))
+
+    second = Search.run(space, train, trials: 10, sampler: :latin, seed: 1)
+    assert Enum.all?(second.trials, &(&1.status == :completed and &1.epochs == 10))
+  end
+
   test "run: the median rule stops the trials that are worse than the others" do
     # Each trial reports a loss that stays at its level, and checks for a stop request
     # each epoch, as Tycho.Axon does.
@@ -147,7 +165,6 @@ defmodule Tycho.SearchTest do
       Search.run(
         %{level: {:float, 0.0, 1.0}},
         fn config, run ->
-          Tycho.Control.reset(run)
           Tycho.emit(%{}, %{type: :start, run: run, epochs: 20})
 
           Enum.reduce_while(0..19, nil, fn epoch, _ ->

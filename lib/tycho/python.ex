@@ -169,7 +169,6 @@ defmodule Tycho.Python do
   defp event(state, object) do
     case decode(object) do
       {_t, measurements, %{type: type, run: run} = meta} when is_map(measurements) ->
-        if type == :start, do: Tycho.Control.reset(run)
         # The handlers have decided on it (Tycho.Diagnosis: the end of an epoch, a
         # loss spike).
         Tycho.emit(measurements, meta)

@@ -22,10 +22,20 @@ defmodule Tycho do
 
   def event, do: @event
 
-  @doc "Emits a training event."
+  @doc """
+  Emits a training event. A `:start` event also clears what `Tycho.Control` was asked of
+  the run before it started: a training stopped by a button trains again when its cell is
+  evaluated again.
+  """
   def emit(measurements, metadata) when is_map(measurements) and is_map(metadata) do
-    :telemetry.execute(@event, measurements, metadata)
+    if Map.get(metadata, :type) == :start, do: Tycho.Control.reset(Map.get(metadata, :run))
+    relay(measurements, metadata)
   end
+
+  @doc false
+  # An event of a recording, or of a training elsewhere: a run of that name which trains
+  # here keeps what was asked of it.
+  def relay(measurements, metadata), do: :telemetry.execute(@event, measurements, metadata)
 
   @doc """
   Everything the analyses of a recorded run found, most serious first: see

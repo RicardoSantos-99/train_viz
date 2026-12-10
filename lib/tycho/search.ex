@@ -57,8 +57,9 @@ defmodule Tycho.Search do
     * `:prune`: `:median` stops a trial whose best value so far is worse than the
       median of the other trials at the same epoch (the median stopping rule), after
       `:prune_warmup` (default 0.25) of its epochs and once 4 trials got that far. It
-      stops through `Tycho.Control`, so the training must use
-      `Tycho.Axon.attach/2`. Default `false`;
+      stops through `Tycho.Control`, which `Tycho.Axon.attach/2` honors; a hand-written
+      training calls `Tycho.Control.check(run)` after each epoch event, and says how many
+      epochs it has in its `:start` event, for `:prune_warmup`. Default `false`;
     * `:id`: a name for this search, in its events (default: a reference).
 
   ## Result
@@ -156,6 +157,9 @@ defmodule Tycho.Search do
   defp run_name(id, i), do: "#{id} #{i}"
 
   defp trial({run, %{trial: i, config: config}}, fun, state, id) do
+    # The names repeat from a search to the next: a trial stopped in the last one would
+    # stop this one, if the training does not say it starts.
+    Tycho.Control.reset(run)
     Tycho.emit(%{}, %{type: :trial_start, search: id, run: run, trial: i, config: config})
 
     {returned, error} =

@@ -37,6 +37,11 @@
 * `Tycho.Landscape` and `Tycho.Sharpness` take their `samples:` evenly spaced, as everything
   else does: they used the first rows.
 * Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
+* Fixed: a training stopped by `Tycho.Control` (a button, the pruning of `Tycho.Search`) and
+  written by hand stopped again at its first check when run again, and the trials of a new
+  search with it, as their names repeat. A `:start` event now clears what was asked before
+  it, and so do `Tycho.Search` and `Tycho.Seeds` before each training. The docs said that
+  `prune:` needs `Tycho.Axon.attach/2`: `Tycho.Control.check/1` is enough.
 
 ## 0.1.1 (2026-12-09)
 

@@ -4,7 +4,10 @@ defmodule Tycho.Control do
   `Tycho.Kino.Progress`.
 
   `Tycho.Axon.attach/2` checks it on every iteration. A hand-written loop (a genetic
-  algorithm, a perceptron) calls `check/1` itself:
+  algorithm, a perceptron) calls `check/1` itself, and emits a `:start` event first, which
+  clears a Stop asked of the previous training of that name:
+
+      Tycho.emit(%{}, %{type: :start, run: "evolution"})
 
       Enum.reduce_while(1..1000, population, fn g, pop ->
         if Tycho.Control.check("evolution") == :stop do
@@ -125,7 +128,7 @@ defmodule Tycho.Control do
   def status(run), do: :persistent_term.get(key(run), :run)
 
   @doc """
-  Clears any request (done when a run starts).
+  Clears any request (done when a run starts: by its `:start` event, see `Tycho.emit/2`).
 
       iex> Tycho.Control.request("doc_run", :pause)
       iex> Tycho.Control.status("doc_run")

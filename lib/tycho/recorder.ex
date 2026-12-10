@@ -147,7 +147,7 @@ defmodule Tycho.Recorder do
     |> Enum.reduce({0, nil}, fn {t, measurements, meta}, {n, previous} ->
       pause(speed, previous, t, max_gap)
       meta = if match?({:ok, _}, as), do: Map.put(meta, :run, elem(as, 1)), else: meta
-      Tycho.emit(measurements, meta)
+      Tycho.relay(measurements, meta)
       {n + 1, t}
     end)
     |> elem(0)

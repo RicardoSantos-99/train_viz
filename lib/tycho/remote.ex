@@ -396,7 +396,7 @@ defmodule Tycho.Remote do
       original = Map.get(meta, :run)
       meta = meta |> Map.put(:remote, state.label)
       meta = if state.as, do: Map.put(meta, :run, state.as), else: meta
-      Tycho.emit(measurements, meta)
+      Tycho.relay(measurements, meta)
       %{state | events: state.events + 1, seen: MapSet.put(state.seen, original)}
     end)
   end

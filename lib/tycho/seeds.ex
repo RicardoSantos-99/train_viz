@@ -271,6 +271,10 @@ defmodule Tycho.Seeds do
   end
 
   defp one(job, fun, state, pick, id) do
+    # The names repeat from a comparison to the next: one stopped in the last would stop
+    # this one, if the training does not say it starts.
+    Tycho.Control.reset(job.run)
+
     Tycho.emit(%{}, %{
       type: :seed_start,
       seeds: id,

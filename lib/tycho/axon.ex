@@ -232,7 +232,6 @@ if Code.ensure_loaded?(Axon) do
         |> Axon.Loop.handle_event(:started, fn state ->
           Process.put({__MODULE__, :running}, %{counter: counter, run: run, about: about})
           if record, do: start_recording(record, run, about.hyperparams)
-          Tycho.Control.reset(run)
           Process.delete({__MODULE__, counter, :best})
           Process.delete({__MODULE__, counter, :forks})
           # The same loop can be run again: start counting from zero, or from where a

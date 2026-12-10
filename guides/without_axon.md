@@ -20,7 +20,8 @@ Measurements are a map of numbers; the metadata says what happened:
 Add `run:` to every event to keep trainings apart. A hand-written loop can honor the
 **Pause** and **Stop** buttons of `Tycho.Kino.Progress` by calling
 `Tycho.Control.check/1` once per step: it waits while paused and returns `:stop`
-when asked to stop.
+when asked to stop. The `:start` event clears what was asked of the previous training of
+that name, so a stopped one can be run again.
 
 ## A network without Axon
 
