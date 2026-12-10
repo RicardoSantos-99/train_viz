@@ -202,6 +202,10 @@ Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_opti
   test, divergences and time per run. The widget draws the curves as a mean with a
   band, the final values as distributions and each seed's gain; a seed clicked is
   picked out everywhere. `Tycho.Seeds.from_runs/2` compares recorded runs.
+* `Tycho.Versus` and `Tycho.Kino.Versus`: two models on the same examples. Which one
+  errs less, by how much and how sure that is, with the rows that go together counted as
+  one (`group:`), and where each beats the other: "new does better than old, by 0.036 to
+  0.186 of regret; old does better where phase ≥ 0.756".
 
 ### What if I had changed it at epoch 30?
 
@@ -528,8 +532,8 @@ change:
 
 **Experimental**, marked as such in their documentation, may still change in a 0.x
 version: what if (`Tycho.WhatIf`), forks, the flight recorder, the Python package and
-`Tycho.Python`, remote trainings, hyperparameter search, seeds, landscapes and
-sharpness, optimizer races, genetic algorithms, attention and attribution, t-SNE and
+`Tycho.Python`, remote trainings, hyperparameter search, seeds, two models compared,
+landscapes and sharpness, optimizer races, genetic algorithms, attention and attribution, t-SNE and
 UMAP, and linked selections. The building blocks behind the widgets
 (`Tycho.Topology`, `Tycho.Architecture`, `Tycho.Conv`, `Tycho.Embeddings`...) keep the
 shape their widgets need.

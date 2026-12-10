@@ -24,6 +24,11 @@
   -> ... end` measures it in `find/4`, `track/4` and the widget, live. `metric:` names it.
 * **`confirm: 0.5`** keeps part of the rows aside and measures there each slice found: the
   finding says both errors and whether it held. The rows of a `group:` stay on one side.
+* **Two models on the same examples**: `Tycho.Versus` compares their errors one by one. It
+  says which one errs less, by how much and how sure that is (`group:` counts the rows that
+  go together as one), and searches where each beats the other, which two averages hide.
+  `models/4` takes the models, `compare/2` errors you already have, and `Tycho.Kino.Versus`
+  draws the result.
 * **Dead neurons**: `Tycho.Health` and `Tycho.Kino.Health` say it from a quarter of a ReLU
   layer (`some_dead`, a note), not only from half (`dead`, a warning), and `dead: 0.3` moves
   the limit.

@@ -109,9 +109,55 @@ afterwards without training again:
 Runs of two groups with the same seed are paired; without seeds in common, the two
 distributions are compared.
 
+## Two models, example by example
+
+Seeds answer which *recipe* is better. Which of two *models* is (the one in production and
+the one that would replace it) is asked of the examples, and both can answer the same ones:
+
+```elixir
+v =
+  Tycho.Versus.models(
+    [old: {model, old_params}, new: {model, new_params}],
+    x_test, y_test,
+    group: {"game", game_ids},
+    features: names
+  )
+
+IO.puts(v.text)
+Tycho.Kino.Versus.new(v)
+```
+
+"new does better than old. Its regret is 0.111 lower (95% interval: 0.0362 to 0.186): 2.08
+against 2.19, on 2400 examples (game: 60). By game, it is ahead in 39 and behind in 21. old
+does better where phase ≥ 0.756. Regret 2.19 for old against 2.69 for new, 0.494 lower (95%
+interval: 0.406 to 0.581), on 601 examples (game: 60 of 60)."
+
+![The difference between two models over all the examples, by group and in each slice found](images/versus.png)
+
+The errors are compared one by one, so what is hard for both cancels out, and a difference
+far smaller than the spread of the errors shows. The last sentence above is what two averages
+hide: the new one is better, and worse in one game phase out of four. Groups come from `by:`,
+and slices are searched as in [For whom does it fail?](for_whom_does_it_fail.md), but for
+where the *difference* departs from its average, either way. `confirm: 0.5` measures them on
+rows the search did not see.
+
+**Say which rows go together** (`group:`): the positions of a game, the visits of a patient.
+In simulations of two models equally good, with 60 games of 40 alike positions, someone won 53
+times in 100 without it, and 5 with it. At least six groups must differ for anything to be
+clear.
+
+With errors you already have (one per example, the larger the worse), no model is needed:
+
+```elixir
+Tycho.Versus.compare([old: regrets_a, new: regrets_b], group: {"game", game_ids})
+```
+
+What is true of two models is not of their recipes: trained again with another seed, either
+could win. For that, seeds.
+
 ## The limits
 
-The verdict holds for these runs: this data, model, budget and these hyperparameters.
+The verdict of the seeds holds for these runs: this data, model, budget and these hyperparameters.
 The seeds cover what the function lets them cover (weights and batches, not the split
 between training and validation). An optimizer tuned against one left at its default
 measures the tuning. And the interval narrows only with the square root of the number of

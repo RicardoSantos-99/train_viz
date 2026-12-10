@@ -198,6 +198,13 @@ defmodule Tycho.BrowserTest do
       race: K.Race.new(:himmelblau, [sgd: 0.01, adam: 0.1], steps: 40),
       search: K.Search.new(id: id.(:search)),
       seeds: K.Seeds.new(id: id.(:seeds)),
+      versus:
+        [
+          a: List.duplicate(1.0, 30),
+          b: for(i <- 0..29, do: if(i < 20, do: 0.2 + i / 100, else: 1.5))
+        ]
+        |> Tycho.Versus.compare(by: [{"half", for(i <- 0..29, do: div(i, 15))}])
+        |> K.Versus.new(),
       generations: K.Generations.new(id: id.(:generations), range: {0, 1})
     ]
 
