@@ -93,6 +93,60 @@ defmodule Tycho.PermutationTest do
     assert_in_delta Permutation.z(units), plain, 0.1
   end
 
+  # The chance of k more +1s than -1s in m of n rows, of which p are +1 and q are -1, is a
+  # sum of counts of ways. Few rows that weigh are the hard case: there a normal is far off.
+  test "every row a unit, few of them not 0: what counting every way gives" do
+    log_fact = fn n -> Enum.reduce(1..n//1, 0.0, &(:math.log(&1) + &2)) end
+    ways = fn n, k -> log_fact.(n) - log_fact.(k) - log_fact.(n - k) end
+
+    for {n, p, q, m, k} <- [
+          {800, 14, 0, 51, 5},
+          {800, 14, 12, 51, 5},
+          {800, 13, 14, 206, 8},
+          {800, 760, 0, 120, 120},
+          {800, 100, 90, 80, 22},
+          {300, 6, 0, 30, 4},
+          {3000, 600, 0, 300, 90}
+        ] do
+      exact =
+        for a <- 0..min(p, m),
+            b <- 0..min(q, m),
+            a - b >= k,
+            (m - a - b) in 0..(n - p - q),
+            do: :math.exp(ways.(p, a) + ways.(q, b) + ways.(n - p - q, m - a - b) - ways.(n, m))
+
+      mean = (p - q) / n
+      values = [{-1 - mean, q}, {0 - mean, n - p - q}, {1 - mean, p}]
+      z = Permutation.rows_z(k - m * mean, m, {n, values}, 1.0)
+      assert_in_delta z, z_of(Enum.sum(exact)), 0.1
+
+      # The same, told row by row: the slice has the last k rows and the first zeros.
+      rows = Enum.flat_map(values, fn {v, c} -> List.duplicate(v, c) end)
+
+      units =
+        for {v, i} <- Enum.with_index(rows) do
+          if i >= n - k or i in q..(q + m - k - 1)//1, do: {v, v, 1.0}, else: {0.0, v, 0.0}
+        end
+
+      assert_in_delta Permutation.z(units, 1.0), z, 1.0e-6
+    end
+  end
+
+  test "many different values are put together, and the far ones kept" do
+    :rand.seed(:exsss, {1, 2, 3})
+    errors = centered(for _ <- 1..20_000, do: :math.exp(:rand.normal()))
+    inside = errors |> Enum.sort(:desc) |> Enum.take_every(9) |> Enum.take(1900)
+    {n, values} = all = Permutation.values(errors)
+
+    assert n == 20_000 and Enum.sum(Enum.map(values, &elem(&1, 1))) == n
+    assert length(values) <= 2000
+    assert_in_delta Enum.sum(Enum.map(values, fn {v, c} -> v * c end)), 0, 1.0e-6
+
+    sum = Enum.sum(inside)
+    each = {n, Enum.map(errors, &{&1, 1})}
+    assert_in_delta Permutation.rows_z(sum, 1900, all), Permutation.rows_z(sum, 1900, each), 0.01
+  end
+
   test "one bad unit proves nothing, however many rows it has" do
     # 20 units, one with all the error, whole in the slice with another one.
     units = [{95.0, 95.0, 1.0}, {-5.0, -5.0, 1.0} | List.duplicate({0.0, -5.0, 0.0}, 18)]

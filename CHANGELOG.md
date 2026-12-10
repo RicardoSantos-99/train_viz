@@ -37,6 +37,10 @@
 * `Tycho.Landscape` and `Tycho.Sharpness` take their `samples:` evenly spaced, as everything
   else does: they used the first rows.
 * Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
+* Fixed: without `group:`, `Tycho.Slices` told slices from chance as if the errors were
+  normal. When few rows are wrong, or a few are wrong by far more than the rest, chance alone
+  passed: up to 25% of the searches found a slice in errors that depended on nothing, where
+  the docs promise 5%. The test now takes the errors as they are, and stays under it.
 * Fixed: the linear probe of `Tycho.Embeddings.linear/2` (the line under
   `Tycho.Kino.Embeddings`) was judged on the rows it was fitted on, so a wide layer of noise
   looked separable: 62% right with 10 classes drawn at random. Each row is now judged by the

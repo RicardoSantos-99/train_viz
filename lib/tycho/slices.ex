@@ -52,8 +52,9 @@ defmodule Tycho.Slices do
   most half of them, its error is at least 1.25 times the average (when some errors are
   negative, above it by a quarter of their mean size), it stands above
   the average by more than chance would put the worst of all the slices tried (a
-  Bonferroni bound at 5%: about 4.3 standard errors for 7000 slices, never under 3), and,
-  for a pair, when it is clearly worse than each of its two conditions alone. They are
+  Bonferroni bound at 5%: about 4.3 standard errors for 7000 slices, never under 3, in the
+  tail of the errors as they are: a few rows far worse than the rest, or the only ones wrong,
+  fall together by chance more often than standard errors tell), and, for a pair, when it is clearly worse than each of its two conditions alone. They are
   ranked by the errors they account for beyond the average (size × excess), and each is
   judged again without the examples of the slices listed before it: one that is bad only
   through their examples is left out. It is a pointer to where to look, not a proof: on a
@@ -797,16 +798,13 @@ defmodule Tycho.Slices do
     mu = Enum.sum(list) / max(1, n)
     typical = Enum.sum(Enum.map(list, &abs/1)) / max(1, n)
     sigma = :math.sqrt(max(0.0, Enum.sum(for e <- list, do: (e - mu) ** 2) / max(1, n)))
-    scale = %{n: n, mu: mu, typical: typical, sigma: sigma, units: units}
+    # Sums of whole numbers (right and wrong, most of all) go one by one.
+    step = if Enum.all?(list, &(&1 == trunc(&1))), do: 1.0, else: 0.0
+    scale = %{n: n, mu: mu, typical: typical, sigma: sigma, units: units, step: step}
 
-    if units do
-      totals = rows |> Enum.zip(list) |> unit_sums(mu, units)
-      # A count of errors goes one by one.
-      step = if setup[:rate?], do: 1.0, else: 0.0
-      Map.merge(scale, %{totals: totals, step: step})
-    else
-      scale
-    end
+    if units,
+      do: Map.put(scale, :totals, rows |> Enum.zip(list) |> unit_sums(mu, units)),
+      else: Map.put(scale, :values, Permutation.values(Enum.map(list, &(&1 - mu))))
   end
 
   # How far the mean of `c` errors stands above the average of all, in standard
@@ -814,7 +812,11 @@ defmodule Tycho.Slices do
   defp z(c, mean, _rows, %{units: nil} = scale) do
     %{n: n, mu: mu, sigma: sigma} = scale
     se = sigma / :math.sqrt(c) * :math.sqrt(max(0.0, (n - c) / max(1, n - 1)))
-    if se > 0, do: (mean - mu) / se, else: 0.0
+    z = if se > 0, do: (mean - mu) / se, else: 0.0
+
+    # A normal is a poor judge of the far tail when few rows make up most of the error (few
+    # are wrong, or wrong by much more than the rest): what may stand out gets the exact test.
+    if z > 2, do: Permutation.rows_z(c * (mean - mu), c, scale.values, scale.step), else: z
   end
 
   # With units, what each one has in the slice is tested (Tycho.Permutation).
@@ -831,19 +833,28 @@ defmodule Tycho.Slices do
   # The bound a slice must pass: the z that chance reaches in one search out of twenty
   # when it tries this many slices (Bonferroni), and never under 3. With confirm: the rows
   # kept to check tell chance apart, and asking for more here only loses real slices.
-  defp bound(%{confirm: nil} = setup) do
-    vars = setup.candidates |> Enum.frequencies_by(& &1.var) |> Map.values()
-    m = length(setup.candidates)
-    tried = m + div(m * m - Enum.sum(for(f <- vars, do: f * f)), 2)
-    max(3.0, Permutation.normal_quantile(-:math.log(0.05 / max(1, tried))))
-  end
+  defp bound(%{confirm: nil} = setup),
+    do: max(3.0, Permutation.normal_quantile(-:math.log(0.05 / tried(setup))))
 
   defp bound(_setup), do: 3.0
 
-  # With this few units, not even a slice of the worst half of them passes the bound.
-  defp too_few_units?(%{units: nil}), do: false
+  @doc false
+  # How many slices the search can try: each condition, and each pair on different
+  # features; twice, when what is below the average is searched too (`sides: 2`, as
+  # Tycho.Versus does).
+  def tried(setup) do
+    vars = setup.candidates |> Enum.frequencies_by(& &1.var) |> Map.values()
+    m = length(setup.candidates)
+    sides(setup) * max(1, m + div(m * m - Enum.sum(for(f <- vars, do: f * f)), 2))
+  end
 
-  defp too_few_units?(setup),
+  defp sides(setup), do: Map.get(setup, :sides, 1)
+
+  # With this few units, not even a slice of the worst half of them passes the bound.
+  @doc false
+  def too_few_units?(%{units: nil}), do: false
+
+  def too_few_units?(setup),
     do:
       setup.candidates != [] and
         (Permutation.one_deal(setup.search.units) < bound(setup) or
@@ -1000,7 +1011,8 @@ defmodule Tycho.Slices do
         end
 
       told = told(there, scale, setup, original)
-      Map.put(s, :confirm, Map.put(told, :held, there.z >= confirm_bound(length(found))))
+      bound = confirm_bound(length(found) * sides(setup))
+      Map.put(s, :confirm, Map.put(told, :held, there.z >= bound))
     end
   end
 
@@ -1304,9 +1316,12 @@ defmodule Tycho.Slices do
 
   defp units_text(_, _, _), do: ""
 
+  @doc false
   # Nobody said which rows go together, and the errors look as if some did.
-  defp alike_text(%{alike: r, n: n}, setup) when is_float(r) do
-    if r >= 0.1 and r * :math.sqrt(n) >= 5,
+  def alike?(%{alike: r, n: n}), do: is_float(r) and r >= 0.1 and r * :math.sqrt(n) >= 5
+
+  defp alike_text(%{alike: r} = last, setup) do
+    if alike?(last),
       do:
         " Errors next to each other in the data are alike (correlation " <>
           "#{:erlang.float_to_binary(r, decimals: 2)}): if those rows go together (a game, a " <>
@@ -1314,8 +1329,6 @@ defmodule Tycho.Slices do
           if(setup.confirm, do: ", on the rows kept to check too.", else: "."),
       else: ""
   end
-
-  defp alike_text(_, _), do: ""
 
   defp even_finding(last, setup) do
     searched =
@@ -1419,7 +1432,8 @@ defmodule Tycho.Slices do
     summary(errors, setup!(x, {:errors, errors}, opts, "Tycho.Slices"))
   end
 
-  defp given_errors!(errors, n) do
+  @doc false
+  def given_errors!(errors, n) do
     errors = if is_struct(errors, Nx.Tensor), do: Nx.to_flat_list(errors), else: errors
 
     unless is_list(errors) and length(errors) == n,

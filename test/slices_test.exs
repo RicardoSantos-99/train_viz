@@ -51,6 +51,37 @@ defmodule Tycho.SlicesTest do
     assert [_] = r.groupings
   end
 
+  test "few errors, or a few far larger than the rest, are not a slice by chance alone" do
+    # Told by a normal, one search out of five found something here.
+    for {name, error} <- [
+          rare: fn -> if :rand.uniform() < 0.02, do: 1, else: 0 end,
+          far: fn -> :math.exp(1.2 * :rand.normal()) end
+        ] do
+      found =
+        Enum.count(1..150, fn seed ->
+          :rand.seed(:exsss, {seed, 3, 4})
+          rows = for _ <- 1..500, do: [:rand.uniform(), :rand.normal(), Enum.random(0..3)]
+          errors = for _ <- rows, do: error.()
+          Slices.from_errors(errors, Nx.tensor(rows)).found != []
+        end)
+
+      assert found <= 12, "#{name}: something found in #{found} of 150 searches"
+    end
+
+    # And few errors that do go together are still found.
+    :rand.seed(:exsss, {5, 3, 4})
+    rows = for _ <- 1..2000, do: [:rand.uniform(), :rand.normal(), Enum.random(0..3)]
+
+    errors =
+      for [a, _, _] <- rows,
+          do: if(:rand.uniform() < if(a < 0.25, do: 0.08, else: 0.005), do: 1, else: 0)
+
+    assert [%{text: "a < 0.2" <> _, lift: lift}] =
+             Slices.from_errors(errors, Nx.tensor(rows), features: ~w(a b c)).found
+
+    assert lift > 2
+  end
+
   test "groups given: features by quartile, by value or by cuts, labels, functions" do
     x = Nx.tensor(for i <- 0..99, do: [i * 1.0, rem(i, 2) * 1.0])
     y = Nx.tensor(for i <- 0..99, do: rem(i, 3))

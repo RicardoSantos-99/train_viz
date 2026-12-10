@@ -45,6 +45,48 @@ defmodule Tycho.Permutation do
     end
   end
 
+  @doc """
+  The same when each row is a unit of its own: the z of `count` of them adding up to `sum`
+  (their errors less the average of all). `values` is what `values/1` makes of the errors of
+  all the rows, less their average.
+
+  The mean of a slice is close to a normal only when many of its rows weigh in: where 1 row
+  in 50 is wrong, 5 wrong in a slice of 51 are 4.1 standard errors above the average, but
+  chance does that one time in 450 (a z of 2.85).
+  """
+  def rows_z(sum, count, {n, values}, step \\ 0.0) do
+    x = sum - step / 2
+    if x <= 0 or count >= n, do: 0.0, else: upper(x, count, {:rows, values, count / n})
+  end
+
+  @rows 2000
+
+  @doc """
+  The values of the rows and how many have each. Beyond some thousands they are put together
+  with their neighbors, the far ones kept as they are: those are what the tail is made of.
+  """
+  def values(list) do
+    n = length(list)
+    distinct = list |> Enum.frequencies() |> Enum.sort()
+    k = length(distinct)
+
+    if k <= @rows do
+      {n, distinct}
+    else
+      far = div(@rows, 4)
+      {low, rest} = Enum.split(distinct, far)
+      {middle, high} = Enum.split(rest, k - 2 * far)
+
+      near =
+        for chunk <- Enum.chunk_every(middle, ceil(length(middle) / (2 * far))) do
+          count = chunk |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+          {(chunk |> Enum.map(fn {v, c} -> v * c end) |> Enum.sum()) / count, count}
+        end
+
+      {n, low ++ near ++ high}
+    end
+  end
+
   # Each unit's share, and the values dealt with the log of how often each is. Beyond a
   # dozen of them they are rounded to a dozen of equal count: the sum must be made of the
   # same values that are dealt, or it may be one that no deal reaches.
@@ -77,7 +119,7 @@ defmodule Tycho.Permutation do
   defp upper(x, q, model) do
     at0 = cumulants(0.0, 0.0, model)
     # Every unit with the same share: there is nothing to deal, only the signs are drawn.
-    dealt? = at0.ss > 1.0e-9 * length(elem(model, 0))
+    dealt? = at0.ss > 1.0e-9 * at0.n
     variance = if dealt?, do: at0.tt - at0.ts * at0.ts / at0.ss, else: at0.tt
 
     if variance <= 1.0e-12 * x * x do
@@ -161,8 +203,34 @@ defmodule Tycho.Permutation do
   # The joint cumulant function of the sum and of the shares' sum, when each unit draws a
   # share on its own, and its derivatives: per unit the log of the mean of
   # exp((t total + s) share), and log(cosh(t size)) for a term of either sign.
+  defp cumulants(t, s, {:rows, values, share}) do
+    # A share of 0 or 1 only, and many rows with the same value.
+    {out, inside} = {1 - share, :math.log(share)}
+
+    {n, k, kt, ks, tt, ts, ss} =
+      Enum.reduce(values, {0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}, fn {v, c},
+                                                                {n, k, kt, ks, tt, ts, ss} ->
+        slope = t * v + s + inside
+        # The log of (1 - share) + share exp(t v + s), and the share of the second part.
+        {log, p} =
+          if slope > 0 do
+            rest = out * :math.exp(max(-slope, -700.0))
+            {slope + :math.log(1 + rest), 1 / (1 + rest)}
+          else
+            e = :math.exp(max(slope, -700.0))
+            {:math.log(out + e), e / (out + e)}
+          end
+
+        var = c * p * (1 - p)
+
+        {n + c, k + c * log, kt + c * p * v, ks + c * p, tt + var * v * v, ts + var * v, ss + var}
+      end)
+
+    %{n: n, k: k, t: kt, s: ks, tt: tt, ts: ts, ss: ss}
+  end
+
   defp cumulants(t, s, {totals, values, sizes}) do
-    zero = %{k: 0.0, t: 0.0, s: 0.0, tt: 0.0, ts: 0.0, ss: 0.0}
+    zero = %{n: length(totals), k: 0.0, t: 0.0, s: 0.0, tt: 0.0, ts: 0.0, ss: 0.0}
 
     dealt =
       Enum.reduce(totals, zero, fn total, acc ->
@@ -180,6 +248,7 @@ defmodule Tycho.Permutation do
         var = max(0.0, pvv / p - mean * mean)
 
         %{
+          n: acc.n,
           k: acc.k + top + :math.log(p),
           t: acc.t + total * mean,
           s: acc.s + mean,
