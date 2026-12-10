@@ -152,8 +152,52 @@ With errors you already have (one per example, the larger the worse), no model i
 Tycho.Versus.compare([old: regrets_a, new: regrets_b], group: {"game", game_ids})
 ```
 
-What is true of two models is not of their recipes: trained again with another seed, either
-could win. For that, seeds.
+## Two recipes, example by example
+
+What is true of two models is not true of their recipes: trained again with another seed,
+either could win. And it is not a matter of more examples, which only make surer a difference
+that the seed made. One recipe, trained with 40 seeds, against itself, in all the pairs:
+
+| someone "does better" | 1000 examples | 10000 examples |
+|---|---|---|
+| by the error rate | 4% | 20% |
+| by the loss | 24% | 74% |
+
+So `Tycho.Versus` says that it speaks of those two models. To compare the recipes, give it
+several runs of each, and it counts the luck of the seeds too (then, in the same experiment,
+1 to 4%):
+
+```elixir
+train = fn recipe, seed -> {model, trained_params(recipe, seed)} end
+
+v =
+  Tycho.Versus.models(
+    [old: for(s <- 1..5, do: train.(:old, s)), new: for(s <- 1..5, do: train.(:new, s))],
+    x_test, y_test,
+    paired: true,
+    features: names
+  )
+```
+
+"old does better in these runs, but another seed could change it. The loss of new is 0.00299
+higher: 0.539 against 0.536, on 4000 examples, the mean of 3 runs of each. The examples alone
+do not explain it (95% interval for these runs: 9.67e-04 to 0.00501), but the seeds may."
+That was the same recipe on both sides.
+
+![Two recipes over eight seeds: the difference, the interval with the seeds and each seed as a dot](images/versus_seeds.png)
+
+* `paired: true` when run 1 of both used the same seed, run 2 of both the same seed, and so
+  on: the luck they share cancels out. Without it, the two sets of runs are compared as they
+  are. Runs sorted by their result are never pairs.
+* Three runs of each are the least that can say anything. Between two recipes that do
+  differ (by 3% of the loss, on 1000 examples), it was found 4 times in 10 with three runs
+  of each, 7 with five and 9 with ten. The finding says about how many it would take.
+* **Where** is told at two strengths: "new does better where..." holds for the recipe; "In
+  these runs, new does better where..." holds for the runs given, with in how many of the
+  seeds. Between equal recipes the second is common (6 to 9 times in 10 with the loss), so it is a
+  place to look at, not a result.
+* The model in production can stay as it is: `[old: {model, params}, new: [run_1, run_2,
+  run_3]]` asks whether the new recipe does better than that one model.
 
 ## The limits
 

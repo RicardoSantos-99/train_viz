@@ -17,8 +17,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         chance. First over all the examples, then over the groups of `:by`, then over the
         slices found; a dot in the color of a model says that it is clearly the better one
         there, a hollow gray one that it cannot be told. Next to it, the error of each.
-      * **How many each wins**: on how many examples, and of how many groups (`:group`), each
-        one errs less.
+      * With **several runs of each**, a small dot per run under the line (per seed, with
+        `paired: true`), so a difference that one seed made and the others did not is seen as
+        such. The bar counts the luck of the seeds; the band inside it is what it would be for
+        these very runs.
+      * **How many each wins**: on how many examples, of how many groups (`:group`) and in how
+        many seeds each one errs less.
       * **The examples they differ on by most**, for each, with the row of `x`.
     """
 
@@ -50,7 +54,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         errors: r.errors,
         diff: r.diff,
         interval: r.interval,
-        better: r.better
+        better: r.better,
+        runs: r.runs
       }
 
       by =
@@ -74,6 +79,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         rate: r.rate,
         n: r.n,
         group: r.group,
+        runs: r.runs && Map.take(r.runs, [:paired, :counts, :wins]),
         better: r.better,
         findings: r.findings,
         sections:
@@ -88,6 +94,25 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       x
       |> Map.take([:count, :units, :errors, :diff, :better])
       |> Map.merge(%{label: label, interval: x.interval && Tuple.to_list(x.interval)})
+      |> Map.merge(runs(x.runs))
+    end
+
+    defp runs(nil), do: %{}
+
+    # Each run as a difference, with whose it is: of a pair, its own; of one side, the run
+    # against the mean of the other side.
+    defp runs(%{errors: [a, b]} = runs) do
+      dots =
+        if runs.diffs do
+          for d <- runs.diffs, do: [d, nil]
+        else
+          [mean_a, mean_b] = for e <- [a, b], do: Enum.sum(e) / length(e)
+
+          for(e <- a, length(a) > 1, do: [mean_b - e, 0]) ++
+            for(e <- b, length(b) > 1, do: [e - mean_a, 1])
+        end
+
+      %{dots: dots, these: runs.interval && Tuple.to_list(runs.interval), ahead: runs.wins}
     end
   end
 end

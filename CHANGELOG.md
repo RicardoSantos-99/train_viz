@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+* **`Tycho.Versus` counts the luck of the seed**: several runs of each, `[old: [run_1, run_2,
+  run_3], new: [...]]` in `models/4` and `compare/2`, compare two ways of training and not two
+  trained models. The margin is over the examples and over the runs, `paired: true` says that
+  they share their seeds, and the result tells apart what holds for the training from what
+  holds for these runs only ("new does better in these runs, but another seed could change
+  it"), also in the groups and the slices, with about how many runs it would take. A model as
+  it is can be compared with the runs of a training. `Tycho.Kino.Versus` draws each run.
+* With one model of each, `Tycho.Versus` now says that the result is about those two models
+  and not about how they were trained, in its text, in its docs and in the widget. The same
+  training repeated with another seed was "better" in up to 74% of the pairs, the more
+  examples the more often, and only the end of a guide warned of it.
+* `Tycho.Versus` is faster: 20 thousand examples took 1.5 s and take 0.2.
+* Fixed: the first and last labels of the axis of `Tycho.Kino.Versus` could be cut.
+
 ## 0.2.0 (2026-12-10)
 
 Nothing was removed, and recordings made by 0.1 still open. A few numbers can look different

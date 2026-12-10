@@ -54,6 +54,21 @@ defmodule Tycho.VersusTest do
       assert %{level: "good", title: "new does better than old"} = hd(v.findings)
       assert v.text =~ "new does better than old. Its mean error is 1.56 lower"
 
+      # And no more than that: of these two, whatever trained them.
+      assert %{id: "two_models", title: title} = Enum.at(v.findings, 1)
+      assert title == "That is about these two models, not about how they were trained"
+      assert v.text =~ "Trained again with another seed, either could win." and v.runs == nil
+
+      # Ahead on the mean and not on the count: so it says.
+      few =
+        Versus.compare(
+          a: List.duplicate(1, 80),
+          b: for(i <- 1..80, do: if(i > 50, do: 0, else: 1.1))
+        )
+
+      assert few.better == "b" and few.wins.rows == [50, 0, 30]
+      assert few.text =~ "It errs less on fewer examples (30 against 50), but by more."
+
       # The other way around, the same, mirrored.
       w = Versus.compare(new: b, old: a)
       assert w.diff == -v.diff and w.better == "new" and w.interval == {-high, -low}
@@ -140,6 +155,8 @@ defmodule Tycho.VersusTest do
       assert %{id: "unclear", detail: detail, hint: hint} = hd(v.findings)
       assert detail =~ "Chance alone could do it: the 95% interval goes from"
       assert hint =~ "more data" or hint =~ "as much data to show, counted by game"
+      # Nothing was said of either: nothing to keep from being read too far.
+      refute finding(v, "two_models")
 
       v = Versus.compare([old: g.old, new: g.old], x: g.x)
       assert v.better == nil and v.diff == 0 and v.found == []
@@ -244,6 +261,265 @@ defmodule Tycho.VersusTest do
     end
   end
 
+  # `count` runs of a training on `rows` examples: what is hard for all, what each seed does
+  # (`seed`: how far apart the runs are) and what each does example by example.
+  defp trainings(key, count, rows, opts) do
+    :rand.seed(:exsss, {key, 3, 8})
+    hard = for _ <- 1..rows, do: 3 + normal()
+    shared = for _ <- 1..count, do: normal()
+    spread = Keyword.get(opts, :seed, 0.1)
+    by_row = Keyword.get(opts, :by_row, 0.5)
+    alike = Keyword.get(opts, :alike, 0.0)
+
+    for gain <- [0.0, Keyword.get(opts, :gain, 0.0)] do
+      for s <- shared do
+        luck = spread * (alike * s + :math.sqrt(1 - alike ** 2) * normal())
+        for h <- hard, do: h - gain + luck + by_row * normal()
+      end
+    end
+  end
+
+  describe "several runs of each" do
+    test "the interval counts the rows and the seeds" do
+      [old, new] = trainings(1, 4, 50, gain: 0.3)
+      v = Versus.compare([old: old, new: new], paired: true)
+
+      # By hand: the mean difference of each seed, and of each row over the seeds.
+      each = Enum.zip_with(old, new, fn a, b -> Enum.zip_with(b, a, &(&1 - &2)) end)
+      avg = &(Enum.sum(&1) / length(&1))
+      var = fn l -> Enum.sum(for(e <- l, do: (e - avg.(l)) ** 2)) / (length(l) - 1) end
+      seeds = Enum.map(each, avg)
+      rows = Enum.zip_with(each, avg)
+      mean = avg.(seeds)
+
+      # What each seed does example by example, which both means hold.
+      cells =
+        for {run, m} <- Enum.zip(each, seeds), do: var.(Enum.zip_with(run, rows, &(&1 - &2 - m)))
+
+      both = Enum.sum(for(_ <- [1], c <- cells, do: c)) / 50 / (4 * 3)
+      t = &Seeds.t_quantile(0.975, &1)
+
+      half =
+        :math.sqrt(t.(49) ** 2 * max(0.0, var.(rows) / 50 - both) + t.(3) ** 2 * var.(seeds) / 4)
+
+      alone = t.(49) * :math.sqrt(var.(rows) / 50)
+
+      assert_in_delta v.diff, mean, 1.0e-9
+      {low, high} = v.interval
+      assert_in_delta high - low, 2 * max(half, alone), 1.0e-9
+      assert %{paired: true, counts: [4, 4], diffs: diffs, interval: {a, b}} = v.runs
+      for {d, s} <- Enum.zip(diffs, seeds), do: assert_in_delta(d, s, 1.0e-9)
+      assert_in_delta b - a, 2 * alone, 1.0e-9
+      assert Enum.sum(v.runs.wins) == 4
+      assert [[_, _, _, _], [_, _, _, _]] = v.runs.errors
+
+      # The rows as if only one model of each had been compared: the mean of its runs.
+      one = Versus.compare(old: Enum.zip_with(old, avg), new: Enum.zip_with(new, avg))
+      assert_in_delta one.diff, v.diff, 1.0e-9
+      assert one.runs == nil and one.wins == v.wins
+    end
+
+    test "what two models prove of themselves, their trainings may not" do
+      {two, three, paired} =
+        Enum.reduce(1..200, {0, 0, 0}, fn key, {two, three, paired} ->
+          [a, b] = trainings(key, 3, 400, seed: 0.15, by_row: 0.4)
+          one = Versus.compare(a: hd(a), b: hd(b)).better
+          many = Versus.compare(a: a, b: b)
+          seeds = Versus.compare([a: a, b: b], paired: true)
+          if many.better, do: assert(many.runs.better == many.better)
+          count = fn n, better -> n + if(better, do: 1, else: 0) end
+          {count.(two, one), count.(three, many.better), count.(paired, seeds.better)}
+        end)
+
+      # The same training on both sides: 5% of 200 is 10, with a standard deviation of 3.
+      assert two > 120
+      assert three <= 20
+      assert paired <= 20
+    end
+
+    test "a real difference is still found, and a shared seed helps" do
+      found = fn opts ->
+        Enum.count(1..60, fn key ->
+          [a, b] = trainings(key, 5, 300, seed: 0.3, alike: 0.95, gain: 0.25)
+          Versus.compare([a: a, b: b], opts).better == "b"
+        end)
+      end
+
+      assert found.(paired: true) > 45
+      assert found.([]) < 30
+    end
+
+    test "sure of these runs and not of others: so it says, and how many would do" do
+      # One seed of three goes the other way, as in the case this came from.
+      [old, _] = trainings(5, 3, 500, seed: 0.0, by_row: 0.05)
+      new = for {run, d} <- Enum.zip(old, [-0.12, -0.06, 0.04]), do: Enum.map(run, &(&1 + d))
+      v = Versus.compare([old: old, new: new], paired: true, metric: "regret")
+
+      assert v.better == nil and v.runs.better == "new" and v.runs.wins == [1, 0, 2]
+
+      assert %{id: "seeds", level: "info", title: title, detail: detail, hint: hint} =
+               hd(v.findings)
+
+      assert title == "new does better in these runs, but another seed could change it"
+      assert detail =~ "on 500 examples, the mean of 3 runs of each"
+      assert detail =~ "Seed by seed, new is ahead in 2 of 3: the regret of new goes from 0.12"
+
+      assert detail =~
+               "to 0.04 higher. Counting the luck of the seeds, the 95% interval goes from"
+
+      assert hint =~ ~r/it takes about \d+ runs of each to show/
+      refute finding(v, "two_models")
+
+      # As many as it says are enough, if the seeds go on like that.
+      [_, n] = Regex.run(~r/about (\d+) runs/, hint)
+      more = fn runs -> runs |> Stream.cycle() |> Enum.take(String.to_integer(n)) end
+      assert Versus.compare([old: more.(old), new: more.(new)], paired: true).better == "new"
+    end
+
+    test "two runs are too few, one is none" do
+      [old, new] = trainings(2, 2, 200, seed: 0.0, gain: 1.0)
+      v = Versus.compare(old: old, new: new)
+      assert {_, high} = v.interval
+      assert high < 0 and v.better == nil and v.runs.better == "new"
+      assert hd(v.findings).detail =~ "Two runs are too few to tell a way of training"
+      assert hd(v.findings).hint =~ "about 3 runs of each"
+
+      for {runs, message} <- [{[hd(old)], ~r/^new: one run says nothing about the luck/}],
+          do: assert_raise(ArgumentError, message, fn -> Versus.compare(old: old, new: runs) end)
+
+      assert_raise ArgumentError, ~r/^new: there are no runs/, fn ->
+        Versus.models([old: {1, 2}, new: []], Nx.iota({4, 2}), Nx.iota({4}))
+      end
+    end
+
+    test "one model as it is, against the runs of a training" do
+      [[old | _], new] = trainings(4, 5, 300, gain: 0.5)
+      v = Versus.compare(old: old, new: new)
+      assert v.better == "new" and v.runs.counts == [false, 5] and v.runs.diffs == nil
+      assert [[_], [_, _, _, _, _]] = v.runs.errors
+      assert Enum.sum(v.runs.wins) == 5
+      assert v.text =~ "with old as it is and new the mean of 5 runs. The runs of new go from"
+      refute finding(v, "two_models")
+
+      # Sure of these runs only: in whose runs, and how many of them it takes.
+      [[old | _], far] = trainings(8, 3, 300, seed: 0.0, by_row: 0.05)
+      far = for {run, d} <- Enum.zip(far, [0.2, 0.0, 0.1]), do: Enum.map(run, &(&1 + d))
+      v = Versus.compare(new: far, old: old)
+      assert v.runs.better == "old" and v.better == nil
+      assert hd(v.findings).title =~ "old does better than these runs of new, but another seed"
+      assert hd(v.findings).hint =~ ~r/about \d+ runs of new to show/
+
+      [a, b] = trainings(4, 5, 300, gain: 0.5)
+      v = Versus.compare(old: a, new: Enum.take(b, 3))
+      assert v.runs.counts == [5, 3] and Enum.sum(v.runs.wins) == 15
+      assert v.text =~ "the mean of 5 runs of old and 3 of new. The runs of old go from"
+    end
+
+    test "where: of these runs, unless the seeds prove it too" do
+      # Each `new` is bad in its own half: true of each run, not of the training.
+      [old, new] = trainings(6, 4, 800, seed: 0.02, by_row: 0.2)
+      x = Nx.tensor(for i <- 0..799, do: [rem(i, 2), rem(div(i, 2), 2)])
+
+      bent = fn runs, pushes ->
+        for {run, push} <- Enum.zip(runs, pushes) do
+          for {e, i} <- Enum.with_index(run), do: e + if(rem(i, 2) == 0, do: push, else: -push)
+        end
+      end
+
+      o = [x: x, features: ~w(side other), by: [{:feature, "side"}], paired: true]
+      luck = Versus.compare([old: old, new: bent.(new, [0.9, -0.3, 0.5, -0.1])], o)
+      assert luck.runs.better == nil
+
+      assert [%{groups: [%{better: nil, runs: %{better: "old", wins: [2, 0, 2]}}, other]}] =
+               luck.groupings
+
+      assert other.better == nil and other.runs.better == "new"
+
+      assert %{level: "info", title: "In these runs, old does better where side = 0", detail: d} =
+               finding(luck, "these_group_first")
+
+      assert d =~ "There, old is ahead in 2 of 4 seeds."
+      refute finding(luck, "group_first")
+      assert luck.found != [] and Enum.all?(luck.found, &(&1.better == nil))
+      # Told once: the slices found are those groups.
+      refute Enum.any?(luck.findings, &String.contains?(&1.id, "slice"))
+
+      real = Versus.compare([old: old, new: bent.(new, [0.5, 0.52, 0.48, 0.5])], o)
+      assert [%{groups: [%{better: "old"}, %{better: "new"}]}] = real.groupings
+      assert finding(real, "group_first").title == "old does better where side = 0"
+      assert finding(real, "group_first").detail =~ "There, old is ahead in all 4 seeds."
+      refute finding(real, "these_group_first")
+    end
+
+    test "rows kept aside do not check a seed" do
+      # The luck of these runs is in both halves of the rows.
+      [old, new] = trainings(6, 3, 1200, seed: 0.02, by_row: 0.2)
+      x = Nx.tensor(for i <- 0..1199, do: [rem(i, 2), rem(div(i, 2), 3)])
+
+      new =
+        for {run, push} <- Enum.zip(new, [0.9, 0.1, 0.3]),
+            do: for({e, i} <- Enum.with_index(run), do: e + if(rem(i, 2) == 1, do: push, else: 0))
+
+      v = Versus.compare([old: old, new: new], x: x, features: ~w(side other), confirm: 0.5)
+      slice = Enum.find(v.found, &(&1.text == "side"))
+      assert %{held: true, better: nil, runs: %{better: "old"}} = slice.confirm
+      assert slice.better == nil
+
+      assert %{title: "In these runs, old is further ahead where side", detail: detail} =
+               finding(v, "these_slice_wins_first")
+
+      assert detail =~ "There, old is ahead in all 9 pairs of runs. That is on the rows kept"
+    end
+
+    test "the rows of a game count as one here too" do
+      ids = for i <- 0..599, do: div(i, 20)
+
+      won =
+        Enum.count(1..150, fn key ->
+          [a, b] = trainings(key, 3, 600, seed: 0.05, by_row: 0.1)
+          # What each training does in a game, the same in all its runs.
+          :rand.seed(:exsss, {key, 1, 1})
+          game = for _ <- 0..29, do: 0.4 * normal()
+          b = for run <- b, do: Enum.zip_with(run, ids, &(&1 + Enum.at(game, &2)))
+          Versus.compare([a: a, b: b], group: ids).better != nil
+        end)
+
+      assert won <= 15
+    end
+
+    test "mistakes are told" do
+      raises = fn message, fun -> assert_raise ArgumentError, message, fun end
+      a = [[1, 2], [2, 3]]
+
+      raises.(~r/needs as many runs of each, got: 2 of a and 3 of b/, fn ->
+        Versus.compare([a: a, b: a ++ [[0, 1]]], paired: true)
+      end)
+
+      raises.(~r/needs as many runs/, fn ->
+        Versus.compare([a: [1, 2], b: [2, 1]], paired: true)
+      end)
+
+      raises.(~r/paired: must be true or false, got: 3/, fn ->
+        Versus.compare([a: a, b: a], paired: 3)
+      end)
+
+      raises.(~r/one number per row of x \(2\), got: 1/, fn ->
+        Versus.compare(a: a, b: [[1, 2], [1]])
+      end)
+
+      raises.(~r/one number per row of x \(2\), got: 2/, fn -> Versus.compare(a: [1, 2], b: 2) end)
+
+      raises.(~r/b, run 2: expected \{model, params\}, got: 7/, fn ->
+        Versus.models([a: {1, 2}, b: [{1, 2}, 7]], Nx.iota({4, 2}), Nx.iota({4}))
+      end)
+
+      # Tensors, of one column too, and the same runs on both sides.
+      t = for r <- a, do: r |> Nx.tensor() |> Nx.new_axis(1)
+      assert %{better: nil, diff: diff, findings: [%{id: "same"}]} = Versus.compare(a: t, b: a)
+      assert diff == 0
+    end
+  end
+
   describe "models/4" do
     setup do
       :rand.seed(:exsss, {2, 2, 2})
@@ -283,6 +559,27 @@ defmodule Tycho.VersusTest do
       assert only_old + even + only_new == 1200
       assert_in_delta (only_old - only_new) / 1200, v.diff, 1.0e-9
       assert length(v.examples["new"]) == min(20, only_new)
+    end
+
+    test "several runs of each, the same as comparing their errors", c do
+      old = for w <- [0.25, 0.3, 0.35], do: {c.model, c.params.(w)}
+      new = for w <- [0.8, 0.9, 0.85], do: {c.model, c.params.(w)}
+      v = Versus.models([old: old, new: new], c.x, c.y, paired: true, features: ~w(a b))
+      assert v.better == "new" and v.rate and v.runs.counts == [3, 3] and v.runs.wins == [0, 0, 3]
+
+      errors =
+        for side <- [old, new] do
+          for {model, params} <- side do
+            probs = Axon.predict(model, Axon.ModelState.new(params), c.x)
+            Slices.errors(:classification, probs, Nx.to_flat_list(c.y))
+          end
+        end
+
+      [a, b] = errors
+      w = Versus.compare([old: a, new: b], x: c.x, features: ~w(a b), paired: true)
+      assert w.rate and w.metric == "error rate"
+      assert_in_delta w.diff, v.diff, 1.0e-9
+      assert w.interval == v.interval and w.runs == v.runs
     end
 
     test "two kinds of model, a function and an error of one's own", c do
@@ -363,6 +660,37 @@ defmodule Tycho.VersusTest do
       plain = connect(Tycho.Kino.Versus.new(Versus.compare(a: [1, 2], b: [1, 2])))
       assert [%{rows: [%{diff: zero}]}] = plain.sections
       assert zero == 0
+    end
+
+    test "draws each run, and the interval of these runs" do
+      [old, new] = trainings(5, 3, 60, gain: 0.3)
+
+      v =
+        Versus.compare([old: old, new: new],
+          paired: true,
+          by: [{"half", for(i <- 0..59, do: div(i, 30))}]
+        )
+
+      data = connect(Tycho.Kino.Versus.new(v))
+      assert data.runs == %{paired: true, counts: [3, 3], wins: v.runs.wins}
+      assert [%{rows: [all]}, %{rows: [half, _]}] = data.sections
+      assert all.dots == Enum.map(v.runs.diffs, &[&1, nil])
+      assert all.these == Tuple.to_list(v.runs.interval) and length(half.dots) == 3
+
+      # Apart: each run against the mean of the other side, with whose it is.
+      v = Versus.compare(old: old, new: new)
+      assert [%{rows: [all]}] = connect(Tycho.Kino.Versus.new(v)).sections
+      assert Enum.map(all.dots, &List.last/1) == [0, 0, 0, 1, 1, 1]
+      mean = all.dots |> Enum.drop(3) |> Enum.map(&hd/1) |> Enum.sum() |> Kernel./(3)
+      assert_in_delta mean, v.diff, 1.0e-9
+
+      # A model as it is has no dot of its own.
+      v = Versus.compare(old: hd(old), new: new)
+      assert [%{rows: [all]}] = connect(Tycho.Kino.Versus.new(v)).sections
+      assert Enum.map(all.dots, &List.last/1) == [1, 1, 1]
+
+      page = %{id: "v", title: "v", module: Tycho.Kino.Versus, payload: data}
+      assert Tycho.Report.page("v", nil, [page]) =~ "\"paired\":true"
     end
 
     test "only a result" do

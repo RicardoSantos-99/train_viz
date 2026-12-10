@@ -205,6 +205,20 @@ defmodule Tycho.BrowserTest do
         ]
         |> Tycho.Versus.compare(by: [{"half", for(i <- 0..29, do: div(i, 15))}])
         |> K.Versus.new(),
+      versus_seeds:
+        [
+          a: for(s <- 1..3, do: for(i <- 0..29, do: 1 + s / 10 + rem(i, 3) / 5)),
+          b: for(s <- 1..3, do: for(i <- 0..29, do: 1.3 - s / 10 + rem(i, 4) / 5))
+        ]
+        |> Tycho.Versus.compare(by: [{"half", for(i <- 0..29, do: div(i, 15))}], paired: true)
+        |> K.Versus.new(),
+      versus_runs:
+        [
+          a: for(i <- 0..29, do: rem(i, 2)),
+          b: for(s <- 2..9, do: for(i <- 0..29, do: div(rem(i, s), s - 1)))
+        ]
+        |> Tycho.Versus.compare()
+        |> K.Versus.new(),
       generations: K.Generations.new(id: id.(:generations), range: {0, 1})
     ]
 

@@ -205,7 +205,9 @@ Guides: [`guides/learning_rate_and_optimizers.md`](guides/learning_rate_and_opti
 * `Tycho.Versus` and `Tycho.Kino.Versus`: two models on the same examples. Which one
   errs less, by how much and how sure that is, with the rows that go together counted as
   one (`group:`), and where each beats the other: "new does better than old, by 0.036 to
-  0.186 of regret; old does better where phase ≥ 0.756".
+  0.186 of regret; old does better where phase ≥ 0.756". With several runs of each, one
+  per seed, it compares the two ways of training instead, and counts the luck of the seeds:
+  "new does better in these runs, but another seed could change it".
 
 ### What if I had changed it at epoch 30?
 

@@ -26,6 +26,8 @@ defmodule Tycho.Seeds do
   The function trains one configuration with one seed, under the run name it receives,
   as in `Tycho.Search.run/3`: the comparison listens to that run's epoch events (or
   takes the number the function returns). `Tycho.Kino.Seeds` draws it as it runs.
+  To see on which examples two of them differ, give their models to `Tycho.Versus`, all the
+  runs of each.
 
   ## Seeds that are shared
 
