@@ -38,7 +38,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(model, x, y, opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(by features classes task discover group min_size top output inverse samples run id)a,
+        ~w(by features classes task discover group confirm error metric min_size top
+           output inverse samples run id)a,
         "Tycho.Kino.Slices.new/4"
       )
 
@@ -109,9 +110,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
          n: s.n,
          task: s.task,
          metric: s.metric,
+         rate: s.rate?,
          searched: s.searched,
          conditions: length(s.candidates),
          group: Slices.group(s),
+         confirm: s.confirm && length(s.confirm.rows),
          groupings: Enum.map(s.groupings, &Map.take(&1, [:name, :labels, :counts, :units])),
          epochs: Enum.reverse(a.views),
          found: a.found,
@@ -138,7 +141,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     def handle_cast({:epoch, epoch, params, run}, ctx) do
       a = ctx.assigns
-      errors = Slices.errors(a.setup.task, a.predict.(params, a.x), a.setup.truth)
+      errors = params |> a.predict.(a.x) |> Slices.measure(a.setup)
       obs = errors |> Slices.observe(a.setup) |> Map.put(:epoch, epoch)
       view = view(obs)
 
@@ -173,6 +176,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           s
           |> Map.put(:history, Slices.history(s, a.setup, by_epoch))
           |> Map.update!(:rows, &Enum.take(&1, 50))
+          |> Map.update!(:confirm, &(&1 && Map.delete(&1, :rows)))
         end)
 
       findings =
@@ -211,6 +215,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       %{
         epoch: obs.epoch,
         error: obs.error,
+        # Some errors are negative: the bars go to both sides of 0.
+        signed: obs.error != nil and Slices.signed?(obs.error, obs.typical),
         groups:
           for {g, uncertainty} <- Enum.zip(obs.groups, obs.uncertainty) do
             g &&

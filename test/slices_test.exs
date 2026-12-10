@@ -162,6 +162,15 @@ defmodule Tycho.SlicesTest do
     tracker =
       Slices.track(model, x, y, by: [:class, {:feature, 0}], samples: 300, id: :slices_test)
 
+    # How little of the truth it says, as the error, and half of the rows kept to check.
+    doubt =
+      Slices.track(model, x, y,
+        error: fn probabilities, class -> 1 - Enum.at(probabilities, class) end,
+        metric: "doubt",
+        confirm: 0.5,
+        id: :slices_doubt
+      )
+
     model
     |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.1),
       log: 0,
@@ -179,6 +188,12 @@ defmodule Tycho.SlicesTest do
 
     result = Slices.result(tracker)
     Slices.stop(tracker)
+    doubted = Slices.result(doubt)
+    Slices.stop(doubt)
+
+    assert doubted.metric == "doubt" and doubted.last.error > 0 and doubted.last.error < 1
+    assert doubted.epochs == [0, 1, 2]
+    for s <- doubted.found, do: assert(is_boolean(s.confirm.held) and length(s.history) == 3)
     Tycho.stop(:slices_spy)
 
     assert result.epochs == [0, 1, 2] and result.last.n == 300
@@ -332,6 +347,206 @@ defmodule Tycho.SlicesTest do
     end
   end
 
+  describe "errors of your own" do
+    # What was lost against a reference that is sometimes beaten: 0.2 on average, and 1
+    # more where a > 0.5; half of them negative.
+    defp losses(seed) do
+      :rand.seed(:exsss, {seed, 5, 5})
+      x = for _ <- 1..2000, do: [:rand.uniform(), :rand.uniform()]
+      losses = for [a, _] <- x, do: 0.2 + if(a > 0.75, do: 1.0, else: 0.0) + 1.5 * :rand.normal()
+      {losses, Nx.tensor(x)}
+    end
+
+    test "are measured as they are, the negative ones too" do
+      {losses, x} = losses(1)
+      mean = Enum.sum(losses) / 2000
+      sizes = Enum.sum(Enum.map(losses, &abs/1)) / 2000
+
+      r =
+        Slices.from_errors(losses, x, metric: "regret", features: ~w(a b), by: [{:feature, "a"}])
+
+      assert_in_delta r.error, mean, 1.0e-6
+      assert r.task == nil and r.metric == "regret"
+
+      # Through find/4 they would lose their sign, and the mean would be that of the sizes.
+      inflated = Slices.find(losses, Nx.broadcast(0.0, {2000}), x, task: :regression)
+      assert_in_delta inflated.error, sizes, 1.0e-3
+      assert sizes > 2 * mean
+
+      assert [%{text: "a ≥ 0.7" <> _, lift: nil, error: error, confirm: nil}] = r.found
+      assert_in_delta error, 1.2, 0.15
+      assert [%{id: "served_worst", title: "Served worst by a: a ≥ 0.7" <> _}, found] = r.findings
+      assert found.id == "concentrated"
+      assert found.detail =~ ~r/regret 1\.\d+ against 0\.\d+ overall\./
+
+      # A tensor, with one column, is the same.
+      t = Nx.tensor(losses) |> Nx.new_axis(1)
+      assert [%{text: "a ≥ 0.7" <> _}] = Slices.from_errors(t, x, features: ~w(a b)).found
+    end
+
+    test "an average near 0 or below it does not make every slice stand out" do
+      for shift <- [-0.45, -3.0, 5.0], seed <- 1..5 do
+        {losses, x} = losses(seed)
+        found = Slices.from_errors(Enum.map(losses, &(&1 + shift)), x, features: ~w(a b)).found
+        # With errors around 5, 1 more is not a quarter worse.
+        if shift == 5.0,
+          do: assert(found == []),
+          else: assert([%{text: "a ≥ 0.7" <> _}] = found)
+      end
+
+      :rand.seed(:exsss, {3, 5, 5})
+      noise = for _ <- 1..2000, do: :rand.normal()
+      {_, x} = losses(1)
+      r = Slices.from_errors(noise, x)
+      assert r.found == []
+      assert [%{id: "even", detail: detail}] = r.findings
+      assert detail =~ "(mean error "
+    end
+
+    test "all 0 or 1: a rate" do
+      {x, y, predicted} = planted(1)
+      wrong = Enum.zip_with(predicted, Nx.to_list(y), &if(&1 == &2, do: 0, else: 1))
+      given = Slices.from_errors(wrong, x)
+      same = Slices.find(predicted, y, x, by: [])
+      assert given.metric == "error rate" and given.found == same.found
+      assert given.findings == same.findings
+    end
+
+    test "a function of the prediction and the truth" do
+      x = Nx.iota({400, 1}, type: :f32)
+      y = Nx.broadcast(0.0, {400})
+      # Too much in the first quarter, too little in the last.
+      predictions =
+        for i <- 0..399,
+            do:
+              (cond do
+                 i < 100 -> 2.0
+                 i >= 300 -> -2.0
+                 true -> 0.1
+               end)
+
+      find = &Slices.find(predictions, y, x, [task: :regression, features: ["i"], by: []] ++ &1)
+
+      assert [%{text: "i < " <> _}] = find.(error: fn p, t -> p - t end).found
+      assert [%{text: "i ≥ " <> _}] = find.(error: fn p, t -> t - p end).found
+      assert ["i < " <> _, "i ≥ " <> _ | _] = Enum.map(find.([]).found, & &1.text)
+      assert find.(error: fn p, t -> p - t end, metric: "too much").metric == "too much"
+
+      # A classifier's is given the probabilities and the class.
+      probs = Nx.tensor(for i <- 0..399, do: if(i < 100, do: [0.4, 0.6], else: [0.05, 0.95]))
+      log_loss = fn p, t -> -:math.log(Enum.at(p, t)) end
+
+      r =
+        Slices.find(probs, Nx.broadcast(1, {400}), x,
+          error: log_loss,
+          features: ["i"],
+          by: [:class]
+        )
+
+      assert r.metric == "mean error"
+      # None is wrong, and still these are worse.
+      assert_in_delta r.error, -(0.25 * :math.log(0.6) + 0.75 * :math.log(0.95)), 1.0e-4
+      assert [%{text: "i < 100", lift: lift}] = r.found
+      assert lift > 2
+    end
+
+    test "what cannot be an error is told" do
+      x = Nx.iota({40, 1}, type: :f32)
+      zeros = List.duplicate(0.0, 40)
+
+      for {fun, message} <- [
+            {fn -> Slices.from_errors([1, 2], x) end, ~r/one number per row of x \(40\), got: 2/},
+            {fn -> Slices.from_errors(Nx.broadcast(:nan, {40}), x) end,
+             ~r/finite numbers, got: :nan/},
+            {fn -> Slices.from_errors(zeros, x, by: [:class]) end,
+             ~r/by: :class needs the truth/},
+            {fn -> Slices.from_errors(zeros, x, task: :regression) end, ~r/unknown option :task/},
+            {fn -> Slices.find(zeros, zeros, x, error: :signed) end, ~r/Slices.from_errors/},
+            {fn -> Slices.find(zeros, zeros, x, error: fn _, _ -> true end) end,
+             ~r/return a number/},
+            {fn -> Slices.find(zeros, zeros, x, metric: 3) end, ~r/metric: expects the name/}
+          ] do
+        assert_raise ArgumentError, message, fun
+      end
+    end
+  end
+
+  describe "confirm:" do
+    test "what is real holds on the rows kept aside, whole groups of them" do
+      {predictions, y, x, games} = games(3, 100, true)
+
+      opts = [
+        task: :regression,
+        by: [],
+        features: ~w(a b c d e f),
+        group: {"game", games},
+        confirm: 0.5
+      ]
+
+      r = Slices.find(predictions, y, x, opts)
+
+      assert [%{confirm: %{held: true} = there} = s | _] = r.found
+      assert s.conditions |> Enum.map(&String.first/1) |> Enum.sort() == ["a", "b"]
+      assert there.error > 1.4 * there.overall and there.count == length(there.rows)
+
+      # No game on both sides.
+      of = List.to_tuple(games)
+      [seen, aside] = for rows <- [s.rows, there.rows], do: MapSet.new(rows, &elem(of, &1))
+      assert MapSet.disjoint?(seen, aside)
+      assert MapSet.size(seen) == s.units and MapSet.size(aside) == there.units
+
+      assert [%{id: "concentrated", detail: detail}] = r.findings
+      assert detail =~ "game: #{s.units} of 50"
+      assert detail =~ "Confirmed on the 2000 rows kept to check"
+      assert detail =~ "#{there.count} examples; game: #{there.units} of 50"
+
+      # Always the same split.
+      assert Slices.find(predictions, y, x, opts).found == r.found
+    end
+
+    test "what is not real does not" do
+      runs =
+        for seed <- 1..20 do
+          {predictions, y, x, games} = games(seed, 60)
+          Slices.find(predictions, y, x, task: :regression, by: [], group: games, confirm: 0.5)
+        end
+
+      assert Enum.count(runs, fn r -> Enum.any?(r.found, & &1.confirm.held) end) <= 1
+
+      assert %{findings: [finding]} =
+               Enum.find(
+                 runs,
+                 &(&1.found != [] and not Enum.any?(&1.found, fn s -> s.confirm.held end))
+               )
+
+      assert finding.id == "not_confirmed" and finding.level == "info"
+
+      assert finding.detail =~
+               ~r/But on the \d+ rows kept to check: .*no more than chance would do/
+    end
+
+    test "split row by row without group:, and wrong shares" do
+      {x, y, predicted} = planted(1)
+      r = Slices.find(predicted, y, x, confirm: 0.3)
+      assert [%{confirm: %{held: true} = there} = s | _] = r.found
+      assert there.units == nil and MapSet.disjoint?(MapSet.new(s.rows), MapSet.new(there.rows))
+      assert hd(r.findings).detail =~ "Confirmed on the 900 rows kept to check"
+
+      for share <- [0, 1, 1.5, :half, true],
+          do:
+            assert_raise(ArgumentError, ~r/confirm: expects the share of the rows/, fn ->
+              Slices.find(predicted, y, x, confirm: share)
+            end)
+
+      # One group with nearly everything: nothing is left to search.
+      giant = for i <- 0..2999, do: if(i < 2999, do: "a", else: "b")
+
+      assert_raise ArgumentError, ~r/leaves nothing to search: the rows of each game stay/, fn ->
+        Slices.find(predicted, y, x, confirm: 0.9999, group: {"game", giant})
+      end
+    end
+  end
+
   test "numbers in three significant digits" do
     assert Slices.num(2.4166) == "2.42"
     assert Slices.num(1234.5) == "1235"
@@ -363,8 +578,16 @@ defmodule Tycho.Kino.SlicesTest do
         id: :slices_widget
       )
 
+    # Too much said of "right" (negative: too little), half of the rows kept to check.
+    signed =
+      Tycho.Kino.Slices.new(model, x, y,
+        error: fn [_, right], truth -> right - truth end,
+        confirm: 0.5,
+        id: :slices_signed
+      )
+
     data = connect(widget)
-    assert data.group == %{name: "pair", count: 150}
+    assert data.group == %{name: "pair", count: 150} and data.rate and data.confirm == nil
     assert [%{units: [_, _]}, %{units: [_, _, _, _]}] = data.groupings
     assert data.n == 300 and data.metric == "error rate" and data.searched
     assert [%{name: "class", labels: ["left", "right"]}, %{name: "v"}] = data.groupings
@@ -394,6 +617,15 @@ defmodule Tycho.Kino.SlicesTest do
     assert [[_, _], [_, _]] = class
     assert length(v) == 4
 
+    data = connect(signed)
+    assert data.metric == "mean error" and data.confirm == 150 and not data.rate
+    assert [%{signed: true, groups: [[[left, _], [right, _]]]} | _] = data.epochs
+    assert left > 0 and right < 0
+
+    assert [%{confirm: %{held: true} = there} | _] = data.found
+    refute Map.has_key?(there, :rows)
+    assert [%{id: "concentrated"} | _] = Enum.filter(data.findings, &(&1.id != "served_worst"))
+
     assert_raise ArgumentError, ~r/unknown option/, fn ->
       Tycho.Kino.Slices.new(model, x, y, bins: 3)
     end
@@ -401,5 +633,6 @@ defmodule Tycho.Kino.SlicesTest do
     Tycho.emit(%{}, %{type: :start, run: "slw"})
     assert_broadcast_event(widget, "reset", %{}, 1000)
     Tycho.stop(:slices_widget)
+    Tycho.stop(:slices_signed)
   end
 end

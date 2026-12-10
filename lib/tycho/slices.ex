@@ -25,6 +25,13 @@ defmodule Tycho.Slices do
   regression, the mean absolute error. The task is guessed from `y` (class indices or
   one-hot rows: classification; other numbers: regression); `task:` says it.
 
+  Another error can be measured, the larger the worse: `error:` takes a function of a
+  prediction and its truth, followed during training too, and `metric:` its name. It may be
+  negative, and nothing is done to it: `fn p, t -> p - t end` finds where a regression says
+  too much, and `fn p, t -> t - p end` where it says too little. For a classifier the
+  prediction is the list of its probabilities: `fn p, t -> -:math.log(Enum.at(p, t)) end`.
+  With an error per row at hand there is `from_errors/3`.
+
   ## Groups given (`:by`)
 
     * `:class`: by the true class (classification; the default there);
@@ -39,16 +46,18 @@ defmodule Tycho.Slices do
 
   Without being told the groups, it searches where the errors concentrate: every
   feature cut at its quartiles (or taken by value, when it has few; a column of 0 and
-  1, such as a one-hot one, as its name or "not" its name), every group
-  given (but the target's ranges), and every pair of them on different features ("income < 2.5 and
+  1, such as a one-hot one, as its name or "not" its name), every group given (but the
+  target's ranges), and every pair of them on different features ("income < 2.5 and
   INLAND = 1"). A slice is kept when it holds at least `:min_size` examples and at
-  most half of them, its error is at least 1.25 times the average, it stands above
+  most half of them, its error is at least 1.25 times the average (when some errors are
+  negative, above it by a quarter of their mean size), it stands above
   the average by more than chance would put the worst of all the slices tried (a
-  Bonferroni bound at 5%: about 4.3 standard errors for 7000 slices, never under 3), and, for a pair, when it is clearly worse than each of its
-  two conditions alone. They are ranked by the errors they account for beyond the
-  average (size × excess), and each is judged again without the examples of the
-  slices listed before it: one that is bad only through their examples is left out. It is a pointer to where to look, not a proof: on a small set some of what it
-  finds is chance.
+  Bonferroni bound at 5%: about 4.3 standard errors for 7000 slices, never under 3), and,
+  for a pair, when it is clearly worse than each of its two conditions alone. They are
+  ranked by the errors they account for beyond the average (size × excess), and each is
+  judged again without the examples of the slices listed before it: one that is bad only
+  through their examples is left out. It is a pointer to where to look, not a proof: on a
+  small set some of what it finds is chance.
 
   Only for tabular data (a 2-D `x` with up to 200 columns): on images the given groups
   are measured, and nothing is searched.
@@ -76,19 +85,36 @@ defmodule Tycho.Slices do
   Without `:group`, when errors next to each other in the data are alike, the finding of a
   slice says that it may be that.
 
+  ## Confirming on other rows (`:confirm`)
+
+  What is picked for being the worst of thousands looks worse than it is. `confirm: 0.5`
+  keeps half of the rows aside: the search runs on the others, and each slice found is then
+  measured on those it has not seen. The finding says both errors and whether it held, and
+  each slice found has a `confirm` with the error there, not flattered by the choice.
+
+      Tycho.Slices.find(predictions, y, x, group: {"game", game_ids}, confirm: 0.5)
+
+  The rows of a group (`:group`) stay on the same side. **Say the groups if there are
+  any**: with the rows split one by one, the positions of a game fall on both sides and
+  confirm whatever chance found (in simulations, 95 false slices of 100, against 1 when split
+  by game). Searching on fewer rows also finds less: on a small set, `:group` alone is the
+  better use of them. The split is always the same one.
+
   ## Findings
 
     * a group that got worse while the average held or improved (`got_worse`);
     * groups served much worse than the average at the last epoch (`served_worst`);
-    * the slices found (`concentrated`);
+    * the slices found (`concentrated`), or that none held on the rows kept to check
+      (`not_confirmed`);
     * nothing that stands out (`even`).
 
   ## Options
 
   Of `track/4`, `find/4` and `Tycho.Kino.Slices.new/4`: `:by`, `:features` (the
   names of `x`'s columns), `:classes` (class names), `:task`, `:discover` (`false` to
-  search nothing), `:group` (the rows that go together), `:min_size` (default 2% of the
-  examples, at least 20), `:top` (how many slices found, default 5); for a regression, `:output` and `:inverse` as in
+  search nothing), `:group` (the rows that go together), `:confirm` (the share of the rows
+  kept to check what is found), `:error` and `:metric` (another error, and its name),
+  `:min_size` (default 2% of the examples searched, at least 20), `:top` (how many slices found, default 5); for a regression, `:output` and `:inverse` as in
   `Tycho.Regression`; and of `track/4` and the widget, `:samples` (rows followed,
   default 4000, evenly spaced), `:run` and `:id`.
   """
@@ -100,7 +126,8 @@ defmodule Tycho.Slices do
 
   alias Tycho.Permutation
 
-  @setup_options ~w(by features classes task discover group min_size top output inverse)a
+  @setup_options ~w(by features classes task discover group confirm error metric min_size top output
+                    inverse)a
   @max_columns 200
   @distinct 8
 
@@ -109,19 +136,14 @@ defmodule Tycho.Slices do
   @doc false
   # x, y and the options, checked: the task, the truth per row, the groups, the
   # conditions searched. `indices` are the rows of the original data (for labels given
-  # per row).
+  # per row). `y` is {:errors, list} when the errors are given, with no truth.
   def setup!(x, y, opts, who, indices \\ nil) do
     x = Tycho.Args.tensor!(x, "x")
-    y = Tycho.Args.tensor!(y, "y")
-    Tycho.Args.same_rows!(x, y)
     n = Nx.axis_size(x, 0)
-    task = task!(y, Keyword.get(opts, :task, :auto))
-
-    truth =
-      case task do
-        :classification -> Tycho.Examples.labels!(y, who)
-        :regression -> Tycho.Regression.targets!(y, opts)
-      end
+    {task, truth} = truth!(y, x, opts, who)
+    error = error!(opts[:error])
+    # A count of examples that are wrong, shown as a percentage, or an amount?
+    rate? = rate?(task, y, error)
 
     flat = Nx.reshape(x, {n, :auto})
     columns = Nx.axis_size(flat, 1)
@@ -138,11 +160,12 @@ defmodule Tycho.Slices do
       n: n
     }
 
-    by = Keyword.get(opts, :by, if(task == :classification, do: [:class], else: [:target]))
+    by = Keyword.get(opts, :by, default_by(task))
     units = units!(opts[:group], ctx)
+    {search, confirm} = parts!(opts[:confirm], units, n)
     groupings = Enum.map(List.wrap(by), &(&1 |> grouping!(ctx) |> count_units(units)))
 
-    min_size = min_size!(opts[:min_size], n)
+    min_size = min_size!(opts[:min_size], length(search.rows))
     top = Keyword.get(opts, :top, 5)
 
     unless is_integer(top) and top >= 0,
@@ -153,16 +176,20 @@ defmodule Tycho.Slices do
 
     candidates =
       if searchable,
-        do: candidates(groupings, ctx, min_size),
+        do: candidates(groupings, ctx, min_size, search.rows),
         else: []
 
     %{
       task: task,
-      metric: metric(task),
+      metric: metric!(opts[:metric], task, rate?, error),
+      error: error,
+      rate?: rate?,
       n: n,
       truth: truth,
       groupings: groupings,
       units: units,
+      search: search,
+      confirm: confirm,
       candidates: candidates,
       searched: searchable,
       min_size: min_size,
@@ -171,8 +198,95 @@ defmodule Tycho.Slices do
     }
   end
 
-  defp metric(:classification), do: "error rate"
-  defp metric(:regression), do: "mean absolute error"
+  defp truth!({:errors, _}, _x, _opts, _who), do: {nil, nil}
+
+  defp truth!(y, x, opts, who) do
+    y = Tycho.Args.tensor!(y, "y")
+    Tycho.Args.same_rows!(x, y)
+
+    case task!(y, Keyword.get(opts, :task, :auto)) do
+      :classification -> {:classification, Tycho.Examples.labels!(y, who)}
+      :regression -> {:regression, Tycho.Regression.targets!(y, opts)}
+    end
+  end
+
+  defp error!(nil), do: nil
+  defp error!(fun) when is_function(fun, 2), do: fun
+
+  defp error!(other),
+    do:
+      raise(
+        ArgumentError,
+        "error: expects a function of a prediction and its truth, the larger the worse " <>
+          "(fn p, t -> p - t end), got: #{inspect(other)}. For errors you already have, one " <>
+          "per row: Tycho.Slices.from_errors/3"
+      )
+
+  defp rate?(_task, {:errors, errors}, _), do: Enum.all?(errors, &(&1 in [0.0, 1.0]))
+  defp rate?(task, _y, error), do: task == :classification and error == nil
+
+  defp metric!(nil, _task, true, _error), do: "error rate"
+  defp metric!(nil, :regression, _, nil), do: "mean absolute error"
+  defp metric!(nil, _, _, _), do: "mean error"
+  defp metric!(name, _, _, _) when is_binary(name) or is_atom(name), do: to_string(name)
+
+  defp metric!(other, _, _, _),
+    do: raise(ArgumentError, "metric: expects the name of the error, got: #{inspect(other)}")
+
+  defp default_by(:classification), do: [:class]
+  defp default_by(:regression), do: [:target]
+  defp default_by(nil), do: []
+
+  # With confirm:, the rows searched and the rows kept to check what is found, each a
+  # %{rows, units} (units: how many groups of rows they come from). The rows that go
+  # together stay on one side, or what is checked would already have been seen. Always
+  # the same split for the same rows, so that every epoch is searched on the same ones.
+  defp parts!(nil, units, n),
+    do: {%{rows: Enum.to_list(0..(n - 1)//1), units: units && units.count}, nil}
+
+  defp parts!(share, units, n) when is_number(share) and share > 0 and share < 1 do
+    rows = Enum.to_list(0..(n - 1)//1)
+    of = if units, do: &elem(units.of, &1), else: & &1
+    together = rows |> Enum.group_by(of) |> Enum.sort() |> Enum.map(&elem(&1, 1))
+
+    {shuffled, _} =
+      Enum.map_reduce(together, :rand.seed_s(:exsss, {1, 2, 3}), fn rows, seed ->
+        {u, seed} = :rand.uniform_s(seed)
+        {{u, rows}, seed}
+      end)
+
+    {kept, searched, _} =
+      shuffled
+      |> Enum.sort()
+      |> Enum.reduce({[], [], 0}, fn {_, rows}, {kept, searched, count} ->
+        if count < share * n,
+          do: {[rows | kept], searched, count + length(rows)},
+          else: {kept, [rows | searched], count}
+      end)
+
+    if kept == [] or searched == [],
+      do:
+        raise(
+          ArgumentError,
+          "confirm: #{share} of #{n} rows leaves nothing to " <>
+            "#{if kept == [], do: "check", else: "search"}" <>
+            if(units, do: ": the rows of each #{units.name} stay together", else: "")
+        )
+
+    part = fn groups ->
+      %{rows: groups |> Enum.concat() |> Enum.sort(), units: units && length(groups)}
+    end
+
+    {part.(searched), part.(kept)}
+  end
+
+  defp parts!(other, _, _),
+    do:
+      raise(
+        ArgumentError,
+        "confirm: expects the share of the rows to keep aside (0.5 for half), got: " <>
+          inspect(other)
+      )
 
   defp task!(y, :auto) do
     case Nx.shape(y) do
@@ -222,6 +336,14 @@ defmodule Tycho.Slices do
   ## Groupings
 
   # %{name, labels, of: a tuple with each row's group (an index) or nil, counts}
+  defp grouping!(by, %{task: nil}) when by in [:class, :target],
+    do:
+      raise(
+        ArgumentError,
+        "by: #{inspect(by)} needs the truth, and errors were given: give the labels, " <>
+          "{\"#{by}\", labels}"
+      )
+
   defp grouping!(:class, %{task: :regression}),
     do: raise(ArgumentError, "by: :class needs a classification; this target is a number")
 
@@ -438,8 +560,11 @@ defmodule Tycho.Slices do
 
   ## Conditions searched
 
-  # Each condition: %{var, text, rows (row indices), member (a tuple of booleans)}.
-  defp candidates(groupings, ctx, min_size) do
+  # Each condition: %{var, text, rows (row indices, of those searched), member (a tuple of
+  # booleans, over all rows)}.
+  defp candidates(groupings, ctx, min_size, searched) do
+    all? = length(searched) == ctx.n
+    searched? = if all?, do: nil, else: member(searched, ctx.n)
     given_columns = for %{var: {:feature, c}} <- groupings, do: c
 
     # The target's own ranges are left out: the errors of a regression grow with the
@@ -456,10 +581,16 @@ defmodule Tycho.Slices do
           do: cond
 
     (from_groupings ++ from_features)
-    |> Enum.filter(fn {_, _, rows} -> length(rows) >= min_size and length(rows) < ctx.n end)
-    |> Enum.uniq_by(fn {_, _, rows} -> rows end)
     |> Enum.map(fn {var, text, rows} ->
-      %{var: var, text: text, rows: rows, member: member(rows, ctx.n)}
+      seen = if all?, do: rows, else: Enum.filter(rows, &elem(searched?, &1))
+      {var, text, rows, seen}
+    end)
+    |> Enum.filter(fn {_, _, _, seen} ->
+      length(seen) >= min_size and length(seen) < length(searched)
+    end)
+    |> Enum.uniq_by(fn {_, _, rows, _} -> rows end)
+    |> Enum.map(fn {var, text, rows, seen} ->
+      %{var: var, text: text, rows: seen, member: member(rows, ctx.n)}
     end)
   end
 
@@ -547,6 +678,25 @@ defmodule Tycho.Slices do
   end
 
   @doc false
+  # The error of each example as the setup measures it: errors/3, or the function given.
+  def measure(predictions, %{error: nil} = setup),
+    do: errors(setup.task, predictions, setup.truth)
+
+  def measure(%Nx.Tensor{} = probs, setup), do: probs |> Nx.to_list() |> measure(setup)
+
+  def measure(predictions, %{error: fun} = setup) do
+    Enum.zip_with(predictions, setup.truth, fn p, t ->
+      if p |> List.wrap() |> Enum.all?(&is_number/1), do: number!(fun.(p, t))
+    end)
+  end
+
+  defp number!(e) when is_number(e), do: e * 1.0
+  defp number!(e) when e in [:nan, :infinity, :neg_infinity], do: nil
+
+  defp number!(other),
+    do: raise(ArgumentError, "error: must return a number, got: #{inspect(other)}")
+
+  @doc false
   def predictor(model, :classification, _opts), do: Tycho.Predict.build(model)
   def predictor(model, :regression, opts), do: Tycho.Regression.predictor(model, opts)
 
@@ -554,7 +704,8 @@ defmodule Tycho.Slices do
 
   @doc """
   The error overall and in each group of each grouping, from the error of each example
-  (see `errors/3`) and the setup's groupings: `%{n, error, groups}`, `groups` one list
+  (see `errors/3`) and the setup's groupings: `%{n, error, typical, groups}`, `typical` the
+  mean of the errors' sizes (the same as `error`, unless some are negative), `groups` one list
   per grouping of `[count, mean error, standard deviation]` per group (`nil` for an
   empty group). `error` is `nil` when an error is.
 
@@ -567,15 +718,16 @@ defmodule Tycho.Slices do
   def observe(errors, %{groupings: groupings} = setup) do
     if Enum.any?(errors, &is_nil/1) do
       none = Enum.map(groupings, fn _ -> nil end)
-      %{n: length(errors), error: nil, groups: none, uncertainty: none, alike: nil}
+      %{n: length(errors), error: nil, typical: nil, groups: none, uncertainty: none, alike: nil}
     else
       errs = List.to_tuple(errors)
-      scale = scale(errs, setup)
+      scale = scale(errs, setup, 0..(tuple_size(errs) - 1)//1)
       stats = Enum.map(groupings, &group_stats(&1, errs))
 
       %{
         n: tuple_size(errs),
         error: scale.mu,
+        typical: scale.typical,
         groups: stats,
         uncertainty:
           for({g, s} <- Enum.zip(groupings, stats), do: group_uncertainty(g, s, errs, scale)),
@@ -632,20 +784,22 @@ defmodule Tycho.Slices do
 
   ## Telling a slice from chance
 
-  # What the mean of any slice is measured against: the mean and deviation of all the
-  # errors and, with units, what each one adds to the total.
-  defp scale(errs, %{task: task} = setup) do
+  # What the mean of any slice is measured against, over some rows: the mean and
+  # deviation of their errors, the mean of their sizes and, with units, what each one adds
+  # to the total.
+  defp scale(errs, setup, rows) do
     units = setup[:units]
-    n = tuple_size(errs)
-    list = Tuple.to_list(errs)
+    list = for i <- rows, do: elem(errs, i)
+    n = length(list)
     mu = Enum.sum(list) / max(1, n)
+    typical = Enum.sum(Enum.map(list, &abs/1)) / max(1, n)
     sigma = :math.sqrt(max(0.0, Enum.sum(for e <- list, do: (e - mu) ** 2) / max(1, n)))
-    scale = %{n: n, mu: mu, sigma: sigma, units: units}
+    scale = %{n: n, mu: mu, typical: typical, sigma: sigma, units: units}
 
     if units do
-      totals = list |> Enum.with_index(fn e, i -> {i, e} end) |> unit_sums(mu, units)
+      totals = rows |> Enum.zip(list) |> unit_sums(mu, units)
       # A count of errors goes one by one.
-      step = if task == :classification, do: 1.0, else: 0.0
+      step = if setup[:rate?], do: 1.0, else: 0.0
       Map.merge(scale, %{totals: totals, step: step})
     else
       scale
@@ -672,13 +826,16 @@ defmodule Tycho.Slices do
   end
 
   # The bound a slice must pass: the z that chance reaches in one search out of twenty
-  # when it tries this many slices (Bonferroni), and never under 3.
-  defp bound(setup) do
+  # when it tries this many slices (Bonferroni), and never under 3. With confirm: the rows
+  # kept to check tell chance apart, and asking for more here only loses real slices.
+  defp bound(%{confirm: nil} = setup) do
     vars = setup.candidates |> Enum.frequencies_by(& &1.var) |> Map.values()
     m = length(setup.candidates)
     tried = m + div(m * m - Enum.sum(for(f <- vars, do: f * f)), 2)
     max(3.0, Permutation.normal_quantile(-:math.log(0.05 / max(1, tried))))
   end
+
+  defp bound(_setup), do: 3.0
 
   # With this few units, not even a slice of the worst half of them passes the bound.
   defp too_few_units?(%{units: nil}), do: false
@@ -686,7 +843,9 @@ defmodule Tycho.Slices do
   defp too_few_units?(setup),
     do:
       setup.candidates != [] and
-        Permutation.one_deal(setup.units.count) < bound(setup)
+        (Permutation.one_deal(setup.search.units) < bound(setup) or
+           (setup.confirm != nil and
+              Permutation.one_deal(setup.confirm.units) < confirm_bound(1)))
 
   defp group_stats(g, errs) do
     k = length(g.labels)
@@ -715,8 +874,13 @@ defmodule Tycho.Slices do
   @doc """
   Searches where the errors concentrate (see "Slices found" in the moduledoc), from the
   error of each example and the setup: a list of `%{text, conditions, count, share,
-  error, overall, lift, z, units, rows}`, `rows` being the rows of the original data, and
-  `units`, with `group:`, how many of its groups those come from.
+  error, overall, lift, z, units, rows, confirm}`, `rows` being the rows of the original
+  data, and `units`, with `group:`, how many of its groups those come from. `lift` is the
+  error over the average (`nil` when some errors are negative).
+
+  With `confirm:` those are of the rows searched, and `confirm` has the same of the rows
+  kept to check: `%{count, units, error, overall, lift, z, rows, held}`, `held` telling
+  whether the slice stands above the average there too.
   """
   def discover(errors, setup) do
     if setup.candidates == [] or Enum.any?(errors, &is_nil/1) or errors == [],
@@ -725,7 +889,7 @@ defmodule Tycho.Slices do
   end
 
   defp search(errs, setup) do
-    scale = scale(errs, setup)
+    scale = scale(errs, setup, setup.search.rows)
     %{n: n, mu: mu} = scale
 
     if scale.sigma == 0.0 do
@@ -743,7 +907,7 @@ defmodule Tycho.Slices do
       # The slice with its z, or nil when it is not one to keep. The z comes last: with
       # units it costs more than the rest.
       judge = fn s ->
-        with true <- worth_telling?(s, mu, n, setup),
+        with true <- worth_telling?(s, scale, setup),
              z = z(s.count, s.error, fn -> Enum.map(s.rows, &{&1, elem(errs, &1)}) end, scale),
              true <- z >= bound do
           Map.put(s, :z, z)
@@ -762,36 +926,83 @@ defmodule Tycho.Slices do
             length(rows) >= setup.min_size,
             s = stats.(rows),
             s.error - mu >= 1.25 * (max(a.error, b.error) - mu),
-            do: Map.put(s, :conditions, [a.text, b.text])
+            do: Map.merge(s, %{conditions: [a.text, b.text], members: [a.member, b.member]})
 
-      singles = Enum.map(singles, &Map.put(&1, :conditions, [&1.text]))
+      singles = Enum.map(singles, &Map.merge(&1, %{conditions: [&1.text], members: [&1.member]}))
 
       (singles ++ pairs)
       |> Enum.map(judge)
       |> Enum.reject(&is_nil/1)
       |> Enum.sort_by(&(-&1.count * (&1.error - mu)))
       |> pick(setup.top, [], MapSet.new(), &(&1 |> stats.() |> judge.()))
+      |> confirm(errs, stats, setup)
       |> Enum.map(fn s ->
-        %{
+        s
+        |> told(scale, setup, original)
+        |> Map.merge(%{
           text: Enum.join(s.conditions, " and "),
           conditions: s.conditions,
-          count: s.count,
-          units: setup.units && s.rows |> Enum.uniq_by(&elem(setup.units.of, &1)) |> length(),
           share: s.count / n,
-          error: s.error,
-          overall: mu,
-          lift: if(mu > 0, do: s.error / mu),
-          z: s.z,
-          rows: Enum.map(s.rows, &elem(original, &1))
-        }
+          confirm: s.confirm
+        })
       end)
     end
   end
 
-  defp worth_telling?(s, mu, n, setup) do
-    s.count >= setup.min_size and s.count * 2 <= n and s.error >= 1.25 * mu and
-      (setup.task == :regression or s.error - mu >= 0.02)
+  defp told(s, scale, setup, original) do
+    %{
+      count: s.count,
+      units: setup.units && s.rows |> Enum.uniq_by(&elem(setup.units.of, &1)) |> length(),
+      error: s.error,
+      overall: scale.mu,
+      lift:
+        if(s.error && scale.mu > 0 && not signed?(scale.mu, scale.typical),
+          do: s.error / scale.mu
+        ),
+      z: s.z,
+      rows: Enum.map(s.rows, &elem(original, &1))
+    }
   end
+
+  @doc false
+  # Some errors are negative: their mean is smaller than the mean of their sizes.
+  def signed?(mean, typical), do: typical - mean > 1.0e-9 * typical
+
+  # Clearly worse than the average: by a quarter of the size the errors have (a quarter of
+  # the average, when none is negative).
+  defp worth_telling?(s, %{mu: mu, n: n, typical: typical}, setup) do
+    s.count >= setup.min_size and s.count * 2 <= n and s.error - mu >= 0.25 * typical and
+      (not setup.rate? or s.error - mu >= 0.02)
+  end
+
+  # Each slice found, measured on the rows the search did not see: one question per
+  # slice, instead of the thousands the search asked.
+  defp confirm(found, _errs, _stats, %{confirm: nil}),
+    do: Enum.map(found, &Map.put(&1, :confirm, nil))
+
+  defp confirm(found, errs, stats, setup) do
+    scale = scale(errs, setup, setup.confirm.rows)
+    original = List.to_tuple(setup.indices)
+
+    for s <- found do
+      there =
+        case Enum.filter(setup.confirm.rows, fn i -> Enum.all?(s.members, &elem(&1, i)) end) do
+          [] ->
+            %{count: 0, error: nil, rows: [], z: 0.0}
+
+          rows ->
+            here = stats.(rows)
+            z = z(here.count, here.error, fn -> Enum.map(rows, &{&1, elem(errs, &1)}) end, scale)
+            Map.put(here, :z, z)
+        end
+
+      told = told(there, scale, setup, original)
+      Map.put(s, :confirm, Map.put(told, :held, there.z >= confirm_bound(length(found))))
+    end
+  end
+
+  # Chance makes one of the slices found pass this in one search out of twenty.
+  defp confirm_bound(found), do: Permutation.normal_quantile(-:math.log(0.05 / found))
 
   # The best slices, each judged without the rows of those picked before it: a slice
   # that is bad only through the rows of a better one says nothing more.
@@ -890,8 +1101,10 @@ defmodule Tycho.Slices do
             g_last = mean(Enum.take(errors, -window)),
             rise = g_last - g_best,
             rise > 2 * se,
-            rise > threshold(setup, g_best),
+            rise > threshold(setup, g_best, last),
             rise > 2 * max(o_rise, 0.0),
+            # An error below 0 that comes closer to the average is no loss to tell.
+            g_last > o_last or not signed?(last.error, last.typical),
             do: %{
               label: Enum.at(g.labels, j),
               best: g_best,
@@ -944,8 +1157,10 @@ defmodule Tycho.Slices do
     |> Enum.min_by(&elem(&1, 0))
   end
 
-  defp threshold(%{task: :classification}, _best), do: 0.02
-  defp threshold(%{task: :regression}, best), do: 0.1 * best
+  defp threshold(%{rate?: true}, _best, _last), do: 0.02
+
+  defp threshold(_setup, best, last),
+    do: 0.1 * if(signed?(last.error, last.typical), do: last.typical, else: best)
 
   defp stat(obs, gi, j), do: obs.groups |> Enum.at(gi) |> then(&(&1 && Enum.at(&1, j)))
 
@@ -967,7 +1182,7 @@ defmodule Tycho.Slices do
   end
 
   defp worst_findings(last, setup) do
-    overall = last.error
+    %{error: overall, typical: typical} = last
 
     for {g, gi} <- Enum.with_index(setup.groupings),
         hits =
@@ -975,9 +1190,9 @@ defmodule Tycho.Slices do
             {label, j} <- Enum.with_index(g.labels),
             [count, e, _] = stat <- [stat(last, gi, j)],
             count >= 10,
-            overall > 0,
-            e >= 1.5 * overall,
-            setup.task == :regression or e - overall >= 0.02,
+            typical > 0,
+            e - overall >= 0.5 * typical,
+            not setup.rate? or e - overall >= 0.02,
             stands_out?(last, gi, j, g, stat),
             do: %{label: label, count: count, error: e, units: g.units && Enum.at(g.units, j)}
           ),
@@ -987,13 +1202,13 @@ defmodule Tycho.Slices do
 
       %{
         id: "served_worst",
-        level: if(h.error >= 2 * overall, do: "warning", else: "info"),
+        level: if(h.error - overall >= typical, do: "warning", else: "info"),
         title:
           "Served worst by #{g.name}: " <>
             (top |> Enum.take(3) |> Enum.map_join(", ", & &1.label)),
         detail:
           Enum.map_join(Enum.take(top, 3), "; ", fn h ->
-            "#{h.label}: #{value(setup, h.error)} (#{h.count} examples#{units_text(h, setup)})"
+            "#{h.label}: #{value(setup, h.error)} (#{h.count} examples#{units_text(h, setup, setup.units)})"
           end) <>
             " against #{value(setup, overall)} overall" <>
             if(length(top) > 3, do: ", and #{length(top) - 3} more.", else: ".")
@@ -1003,45 +1218,101 @@ defmodule Tycho.Slices do
 
   defp found_findings([], _setup, _last), do: []
 
-  defp found_findings([s | rest], setup, last) do
-    more =
-      case rest do
-        [] -> ""
-        _ -> " #{length(rest)} more slice#{if length(rest) > 1, do: "s"} below."
-      end
+  defp found_findings(found, %{confirm: nil} = setup, last) do
+    [s | rest] = found
+    more = if rest == [], do: "", else: " #{slices(length(rest), "more ")} below."
 
-    [
-      %{
-        id: "concentrated",
-        level: if(s.lift && s.lift >= 2, do: "warning", else: "info"),
-        title: "The errors concentrate where #{s.text}",
-        detail:
-          "#{s.count} examples (#{pct(s.share)}#{units_text(s, setup)}): #{setup.metric} " <>
-            "#{value(setup, s.error)} against " <>
-            "#{value(setup, s.overall)} overall#{lift_text(s.lift)}." <> more <> alike_text(last),
-        hint:
-          "Look at these examples: too few of them in training, a feature the model cannot " <>
-            "use there, or labels noisier there."
-      }
-    ]
+    [concentrated(s, "#{where(s, setup)}." <> more <> alike_text(last, setup))]
   end
 
-  defp units_text(%{units: units}, %{units: %{name: name, count: count}}),
-    do: "; #{name}: #{units} of #{count}"
+  defp found_findings(found, setup, last) do
+    aside = "the #{length(setup.confirm.rows)} rows kept to check"
 
-  defp units_text(_, _), do: ""
+    case Enum.split_with(found, & &1.confirm.held) do
+      {[], [s | _]} ->
+        [
+          %{
+            id: "not_confirmed",
+            level: "info",
+            title: "The slices found did not hold on the rows kept to check",
+            detail:
+              "The errors seemed to concentrate where #{s.text}: #{where(s, setup)}. But on " <>
+                "#{aside}: #{there(s, setup)}, no more than chance would do.",
+            hint: "Not a finding. If it still seems likely, look again with more examples."
+          }
+        ]
+
+      {[s | rest], failed} ->
+        more = if rest == [], do: "", else: " #{slices(length(rest), "more ")} confirmed below."
+
+        not_held =
+          if failed == [], do: "", else: " #{slices(length(failed), "")} found did not hold."
+
+        [
+          concentrated(
+            s,
+            "#{where(s, setup)}. Confirmed on #{aside}: #{there(s, setup)}." <>
+              more <> not_held <> alike_text(last, setup)
+          )
+        ]
+    end
+  end
+
+  # How much worse is judged where the slice was not chosen for it.
+  defp concentrated(s, detail) do
+    at = s.confirm || s
+
+    %{
+      id: "concentrated",
+      level: if(at.lift && at.lift >= 2, do: "warning", else: "info"),
+      title: "The errors concentrate where #{s.text}",
+      detail: detail,
+      hint:
+        "Look at these examples: too few of them in training, a feature the model cannot " <>
+          "use there, or labels noisier there."
+    }
+  end
+
+  defp slices(1, more), do: "1 #{more}slice"
+  defp slices(n, more), do: "#{n} #{more}slices"
+
+  defp where(s, setup),
+    do:
+      "#{s.count} examples (#{pct(s.share)}#{units_text(s, setup, setup.search)}): " <>
+        against(s, setup)
+
+  defp there(%{confirm: %{count: 0}}, _setup), do: "no example of it"
+
+  defp there(%{confirm: c}, setup) do
+    lift = if c.lift, do: "#{:erlang.float_to_binary(c.lift, decimals: 1)}×; ", else: ""
+
+    "#{value(setup, c.error)} against #{value(setup, c.overall)} " <>
+      "(#{lift}#{c.count} examples#{units_text(c, setup, setup.confirm)})"
+  end
+
+  defp against(s, setup),
+    do:
+      "#{setup.metric} #{value(setup, s.error)} against #{value(setup, s.overall)} " <>
+        "overall#{above_text(s)}"
+
+  # `part`: the rows `s` is of, with how many units they come from.
+  defp units_text(%{units: units}, %{units: %{name: name}}, part),
+    do: "; #{name}: #{units} of #{part[:count] || part[:units]}"
+
+  defp units_text(_, _, _), do: ""
 
   # Nobody said which rows go together, and the errors look as if some did.
-  defp alike_text(%{alike: r, n: n}) when is_float(r) do
+  defp alike_text(%{alike: r, n: n}, setup) when is_float(r) do
     if r >= 0.1 and r * :math.sqrt(n) >= 5,
       do:
         " Errors next to each other in the data are alike (correlation " <>
           "#{:erlang.float_to_binary(r, decimals: 2)}): if those rows go together (a game, a " <>
-          "patient), say it with group:, or this may be chance.",
+          "patient), say it with group:, or this may be chance" <>
+          if(setup.confirm, do: ", on the rows kept to check too.", else: "."),
       else: ""
   end
 
-  defp alike_text(_), do: ""
+  defp alike_text(_, _), do: ""
 
   defp even_finding(last, setup) do
     searched =
@@ -1067,11 +1338,11 @@ defmodule Tycho.Slices do
     }
   end
 
-  defp lift_text(nil), do: ""
-  defp lift_text(l), do: " (#{:erlang.float_to_binary(l, decimals: 1)}×)"
+  defp above_text(%{lift: nil}), do: ""
+  defp above_text(%{lift: l}), do: " (#{:erlang.float_to_binary(l, decimals: 1)}×)"
 
-  defp value(%{task: :classification}, v), do: pct(v)
-  defp value(%{task: :regression}, v), do: num(v)
+  defp value(%{rate?: true}, v), do: pct(v)
+  defp value(_setup, v), do: num(v)
 
   defp pct(v), do: "#{:erlang.float_to_binary(v * 100.0, decimals: 1)}%"
 
@@ -1119,7 +1390,50 @@ defmodule Tycho.Slices do
   def find(predictions, y, x, opts \\ []) do
     Tycho.Args.options!(opts, @setup_options, "Tycho.Slices.find/4")
     setup = setup!(x, y, opts, "Tycho.Slices")
-    errors = errors(setup.task, prediction_values(predictions, setup, opts), setup.truth)
+    predictions |> prediction_values(setup, opts) |> measure(setup) |> summary(setup)
+  end
+
+  @doc """
+  Like `find/4`, from errors you already have: a list or a tensor with one per row of `x`,
+  the larger the worse. They can be negative (what was lost against a reference that is
+  sometimes beaten), and nothing is done to them: `find/4` on their absolute values would
+  inflate every mean.
+
+      Tycho.Slices.from_errors(regrets, x, metric: "regret", features: names)
+
+  `:metric` names them in the text ("mean error" by default). When all are 0 or 1 they are
+  shown as a rate. The options are those of `find/4`, less those about the predictions;
+  there is no true value, so `:by` takes features and labels, not `:class` or `:target`.
+  """
+  def from_errors(errors, x, opts \\ []) do
+    Tycho.Args.options!(
+      opts,
+      @setup_options -- ~w(classes task error output inverse)a,
+      "Tycho.Slices.from_errors/3"
+    )
+
+    errors = given_errors!(errors, Nx.axis_size(Tycho.Args.tensor!(x, "x"), 0))
+    summary(errors, setup!(x, {:errors, errors}, opts, "Tycho.Slices"))
+  end
+
+  defp given_errors!(errors, n) do
+    errors = if is_struct(errors, Nx.Tensor), do: Nx.to_flat_list(errors), else: errors
+
+    unless is_list(errors) and length(errors) == n,
+      do:
+        raise(
+          ArgumentError,
+          "the errors must be one number per row of x (#{n}), got: " <>
+            if(is_list(errors), do: "#{length(errors)}", else: inspect(errors))
+        )
+
+    Enum.map(errors, fn
+      e when is_number(e) -> e * 1.0
+      e -> raise ArgumentError, "the errors must be finite numbers, got: #{inspect(e)}"
+    end)
+  end
+
+  defp summary(errors, setup) do
     obs = errors |> observe(setup) |> Map.put(:epoch, nil)
     found = discover(errors, setup)
     analysis = analyze([obs], setup, found)
@@ -1188,7 +1502,7 @@ defmodule Tycho.Slices do
             Agent.update(agent, fn _ -> [] end)
 
           %{type: :epoch, params: params} ->
-            errors = errors(setup.task, predict.(params, xs), setup.truth)
+            errors = params |> predict.(xs) |> measure(setup)
             obs = errors |> observe(setup) |> Map.put(:epoch, meta[:epoch])
             entry = {obs, errors, pack(errors)}
             # Only the last epoch keeps its errors as a list, for the search.

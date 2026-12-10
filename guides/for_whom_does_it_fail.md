@@ -102,6 +102,49 @@ slice can be told from chance, and the findings say it instead of "no group stan
 Without `:group`, when errors next to each other in the data are alike, a slice found comes
 with a warning that it may be this.
 
+## Does it hold on other examples?
+
+What is picked for being the worst of thousands of slices looks worse than it is. With
+`confirm:` the search runs on part of the rows, and each slice found is measured on the
+others:
+
+```elixir
+Tycho.Slices.find(probs, y_test, x_test,
+  features: names,
+  group: {"game", game_ids},
+  confirm: 0.5
+)
+```
+
+"177 examples (14.8%; game: 19 of 60): mean absolute error 1.29 against 0.86 overall
+(1.5×). Confirmed on the 1200 rows kept to check: 1.21 against 0.87 (1.4×; 160 examples;
+game: 17 of 60)": the second error is the one to believe, as the slice was not chosen for
+it. When none holds, the finding says that instead.
+
+The rows of a group stay on the same side, which is what makes it a check. Split row by
+row, the positions of a game fall on both sides and confirm whatever chance found: in the
+same simulations, 95 runs of 100 confirmed a slice that is not real, against 1 of 100 when
+split by game. And half of the rows find less than all of them: on a small set, `group:`
+alone is the better use of them.
+
+## Another error
+
+By default it is the share of wrong answers, or the absolute error of a regression. Any
+other works, the larger the worse:
+
+```elixir
+# errors you already have, one per row (they can be negative)
+Tycho.Slices.from_errors(regrets, x_test, metric: "regret", features: names)
+
+# from the prediction and the truth, also live
+Tycho.Kino.Slices.new(model, x_val, y_val, error: fn p, t -> p - t end, metric: "overestimate")
+```
+
+The first is for what a game, an auction or a policy loses against a reference: when the
+reference is sometimes beaten the error is negative, and its absolute value would count a
+win as a loss and inflate the average. The second looks only where a regression says too
+much; `fn p, t -> t - p end` where it says too little.
+
 ## After training
 
 ```elixir

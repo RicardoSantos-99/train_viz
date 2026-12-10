@@ -19,6 +19,11 @@
   one by one chance looks like a finding. With it each slice gets a permutation test over
   the groups, the uncertainty of the bars is over them, and the findings say how many they
   come from. Without it, a slice found among errors that look like that says so.
+* **Any error in `Tycho.Slices`**, the larger the worse, negative too:
+  `Tycho.Slices.from_errors/3` takes one per row, as it is, and `error: fn prediction, truth
+  -> ... end` measures it in `find/4`, `track/4` and the widget, live. `metric:` names it.
+* **`confirm: 0.5`** keeps part of the rows aside and measures there each slice found: the
+  finding says both errors and whether it held. The rows of a `group:` stay on one side.
 * Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
 
 ## 0.1.1 (2026-12-09)
