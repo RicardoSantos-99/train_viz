@@ -303,5 +303,6 @@ Enum.map(report.findings, &{&1.level, &1.title})
 
 Statistics, histograms, outliers and mean images come from a sample of the rows (a
 million values' worth, `samples:` to change it); NaN, duplicates, leakage and class
-counts from every row. Duplicates are exact copies, byte for byte: near-duplicates
-(the same photo resized) are not found.
+counts from every row. Duplicates are exact copies, byte for byte. Images almost the same
+(a photo resized, cropped, mirrored or taken twice) are looked for as well, as here with EXLA:
+MNIST has none that stands out, and the *Duplicates & leakage* tab shows the most alike.

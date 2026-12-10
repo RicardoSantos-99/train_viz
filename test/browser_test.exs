@@ -4,8 +4,8 @@ defmodule Tycho.BrowserTest do
   #   * "live": its first payload, then every event it sent afterwards, in order, as
   #     Livebook delivers them while a training goes on;
   #   * "last": its payload at the end, as when a notebook is opened again.
-  # The page records errors (thrown, rejected, console.error) and whether each widget
-  # drew something. Run with `mix test --include browser`; CI runs it.
+  # The page records errors (thrown, rejected, console.error), whether each widget drew
+  # something, and what each of its tabs says. Run with `mix test --include browser`; CI runs it.
   use ExUnit.Case, async: false
 
   import Kino.Test
@@ -234,7 +234,14 @@ defmodule Tycho.BrowserTest do
       many_slices: K.Slices.new(many_model, x, my, [min_size: 5] ++ of_many.(:many_slices))
     ]
 
+    # Images of which one is almost another.
+    {near_x, _} = Nx.Random.normal(Nx.Random.key(8), shape: {500, 4})
+    waves = for a <- 1..4, do: for(y <- 0..7, x <- 0..7, do: :math.cos(a * y / 3 + x / a))
+    near_x = near_x |> Nx.dot(Nx.tensor(waves)) |> Nx.reshape({500, 8, 8, 1})
+    near_test = Nx.concatenate([Nx.add(near_x[3..3], 0.5), Nx.multiply(near_x[8..8], 3)])
+
     others = [
+      data_near: K.Data.new(near_x, test: near_test, near: true),
       data_groups:
         K.Data.new(x, my,
           classes: many,
@@ -503,6 +510,11 @@ defmodule Tycho.BrowserTest do
     content = &result["widgets"]["#{&1}-last"]["content"]
     assert content.(:many_confusion) =~ "Most often confused"
     for kind <- [:many_confusion, :many_embeddings], do: assert(content.(kind) =~ "<b>zero</b>")
+    assert content.(:data_near) =~ "Test images almost the same as a training one"
+    tab = &result["widgets"]["#{&1}-last"]["tabs"][&2]
+    assert tab.(:data_near, "dups") =~ "2 test images (100.0%) are almost the same"
+    assert tab.(:data_near, "dups") =~ ~r/Almost the same image.*test 0 .*train 3/
+    assert tab.(:data_groups, "dups") =~ "with rows in the training set too"
     assert content.(:data_groups) =~ "The same person in train and test"
 
     # Fed event by event, a widget ends where the same widget opened at the end starts.

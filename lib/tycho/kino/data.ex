@@ -15,8 +15,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     correlation with it.
 
     Options: those of `Tycho.Data.check/3` (`:test`, `:features`, `:classes`,
-    `:image`, `:text`, `:test_text`, `:group`, `:test_group`, `:tokens`, `:samples`,
-    `:task`).
+    `:image`, `:text`, `:test_text`, `:group`, `:test_group`, `:near`, `:tokens`,
+    `:samples`, `:task`).
     """
 
     use Kino.JS
@@ -29,13 +29,16 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(x, y \\ nil, opts \\ []) do
       # Checked here, so a mistake shows in the cell rather than inside the widget.
       {x, y, opts} = Data.args!(x, y, opts)
-      Kino.JS.Live.new(__MODULE__, %{x: x, y: y, opts: opts})
+      process = Tycho.Fork.process()
+      Kino.JS.Live.new(__MODULE__, %{x: x, y: y, opts: opts, process: process})
     end
 
     @impl true
-    def init(%{x: x, y: y, opts: opts}, ctx) do
+    def init(%{x: x, y: y, opts: opts, process: process}, ctx) do
       {pid, ref} =
         spawn_monitor(fn ->
+          Tycho.Fork.settle(process)
+
           view =
             try do
               x |> Data.check(y, opts) |> view(x, y, opts)
@@ -85,6 +88,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           if(r.leakage, do: Enum.map(r.leakage.pairs, &Enum.at(&1, 1)), else: [])
 
       test_rows = if r.leakage, do: Enum.map(r.leakage.pairs, &hd/1), else: []
+      near = if r.near, do: Enum.take(r.near.pairs, 30) ++ r.near.alike, else: []
+      {seen, like} = {Enum.map(near, &hd/1), Enum.map(near, &Enum.at(&1, 1))}
+      train_rows = train_rows ++ like ++ if(x_test, do: [], else: seen)
+      test_rows = test_rows ++ if(x_test, do: seen, else: [])
 
       %{
         status: "done",
@@ -100,6 +107,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         pixels: r.pixels,
         duplicates: Map.update!(r.duplicates, :merged, &(&1 && Map.delete(&1, :texts))),
         leakage: r.leakage,
+        near: r.near && Map.update!(r.near, :pairs, &Enum.take(&1, 30)),
         groups: r.groups,
         outliers: r.outliers,
         tokens: r.tokens,

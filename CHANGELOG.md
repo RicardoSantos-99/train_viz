@@ -58,6 +58,12 @@
   `Tycho.Data.check/3` and `Tycho.Kino.Data` say whose each row is, and the check says how many
   test rows are of someone the model has already seen. On a public set of voices, a random
   split got 89.3% right and a split by person 81.0%.
+* **Images almost the same in train and test**: the data check finds the photos resized,
+  compressed again, cropped, mirrored or taken twice, which no comparison of bytes does, and
+  shows the pairs side by side. An image is compared with its own neighbors and not with a
+  threshold, which depends on the images. It also says when they come in groups, such as the
+  frames of a video, and how large. Without a test set, it looks for them among all the images.
+  It needs a backend such as EXLA; `near: true` or `false` decides it.
 * **A model with one answer is no longer "well calibrated"**: `Tycho.Calibration` says when
   every example gets the same answer, which classes are never the answer, and when the accuracy
   is no better than always saying the commonest. `classes:` in `track/4` and `measure/3` names

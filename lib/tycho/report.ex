@@ -324,7 +324,7 @@ defmodule Tycho.Report do
   # Loads the widgets' modules from the page itself: each file becomes a blob URL, with
   # its imports ("./ui.js") pointed at the blob URLs of those files, and each widget is
   # started as Kino starts it, with a context whose server is gone. On a test page, it
-  # then writes what it saw in #tv-result: errors, and whether each widget drew.
+  # then writes what it saw in #tv-result: errors, whether each widget drew, and its tabs.
   defp loader do
     ~S"""
     (async () => {
@@ -430,6 +430,20 @@ defmodule Tycho.Report do
           }).length;
           w.svgs = el.querySelectorAll("svg").length;
         }
+        // Then each tab of each widget: an error in one shows in no other way.
+        for (const el of document.querySelectorAll(".tv-widget")) {
+          const w = report.widgets[(current = el.dataset.key)];
+          w.tabs = {};
+          const button = tab => [...el.querySelectorAll("[data-tab]")].find(b => b.dataset.tab === tab);
+          for (const tab of [...el.querySelectorAll("[data-tab]")].map(b => b.dataset.tab)) {
+            try {
+              button(tab).click();
+              await frame();
+              w.tabs[tab] = el.innerText.replace(/\s+/g, " ").trim().slice(0, 6000);
+            } catch (e) { fail(`tab ${tab}`, e); }
+          }
+        }
+        current = null;
         const out = document.createElement("pre");
         out.id = "tv-result";
         out.textContent = JSON.stringify(report);

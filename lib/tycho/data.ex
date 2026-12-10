@@ -24,6 +24,10 @@ defmodule Tycho.Data do
       copies;
     * **leakage**: test rows identical to a training row, and, with `:group`, test rows of
       someone (a patient, a game, a document) who has rows in the training set too;
+    * **near copies** (images, with a backend such as EXLA): test images almost the same as a
+      training one, such as a photo resized, cropped or mirrored, or, without a test set,
+      images almost the same as another; and images that come in groups alike, such as the
+      frames of a video;
     * **drift**: features whose mean moves by more than half a standard deviation
       between train and test;
     * **outliers**: the rows furthest from the others (for tables, the largest |z| of
@@ -37,7 +41,11 @@ defmodule Tycho.Data do
       target), a long tail, and each feature's correlation with it (Pearson and
       Spearman): one near ±1 gives the target away.
 
-  Rows are compared byte for byte: a duplicate is an exact copy.
+  Rows are compared byte for byte: a duplicate is an exact copy. Near copies are found by
+  comparing each image with its own neighbors: it is one when its nearest is much closer than
+  the next ones allow, for images as varied as these. It takes at least 500 images, and it
+  misses large crops and turns, and an image with a dozen copies or more when most of the
+  others have none.
 
   Ids (the tokens of a text, the codes of items) are names and not measures: 9000 is not
   far from 12. A table of integers from 0 to beyond 255, all its columns on about the same
@@ -65,13 +73,16 @@ defmodule Tycho.Data do
       a function of a row need no `:test_group`;
     * `:tokens`: `true` when `x` holds ids (see above), `false` when it holds measures;
       guessed by default;
+    * `:near`: `true` looks for near copies of every image, also without a backend such as
+      EXLA, where it takes minutes; `false` does not look. By default, as many images as it
+      takes to compare 50 million pairs, with such a backend (a few seconds);
     * `:samples`: how many rows the statistics, histograms, outliers and mean images
       are computed on (evenly spaced through `x`), or `:all`. By default, as many as
       hold a million values (1275 MNIST digits), at least 500. Class counts, NaN,
       duplicates and leakage always cover every row.
   """
 
-  alias Tycho.{Embeddings, Text}
+  alias Tycho.{Embeddings, Near, Text}
 
   @bins 20
   @far 6.0
@@ -85,7 +96,7 @@ defmodule Tycho.Data do
 
     Tycho.Args.options!(
       opts,
-      ~w(test features classes image samples task tokens text test_text group test_group)a,
+      ~w(test features classes image samples task tokens text test_text group test_group near)a,
       "Tycho.Data.check/3"
     )
 
@@ -126,6 +137,9 @@ defmodule Tycho.Data do
 
     unless opts[:tokens] in [nil, true, false],
       do: raise(ArgumentError, "tokens: is true or false, got: #{inspect(opts[:tokens])}")
+
+    unless opts[:near] in [nil, true, false],
+      do: raise(ArgumentError, "near: is true or false, got: #{inspect(opts[:near])}")
 
     opts = Enum.reduce([text: x, test_text: test && elem(test, 0)], opts, &text!/2)
 
@@ -315,6 +329,7 @@ defmodule Tycho.Data do
         )
 
     rows = rows(raw)
+    test_rows = raw_test && rows(raw_test)
     sample_labels = labels && picked && Enum.map(picked, &Enum.at(labels, &1))
 
     report = %{
@@ -330,7 +345,11 @@ defmodule Tycho.Data do
       features: features(stats, test_stats, names, image),
       pixels: image && pixels(flat, stats),
       duplicates: duplicates(rows, labels, opts[:text]),
-      leakage: raw_test && leakage(rows, rows(raw_test), opts[:text], opts[:test_text]),
+      leakage: raw_test && leakage(rows, test_rows, opts[:text], opts[:test_text]),
+      near:
+        if(image && Enum.all?(stats.bad, &(&1 == 0)),
+          do: near({raw, rows, labels}, {raw_test, test_rows, test_labels}, image, opts[:near])
+        ),
       groups: sides(opts[:group]),
       drift: test_stats && if(tokens, do: [], else: drift(stats, test_stats, names, image)),
       outliers:
@@ -1030,6 +1049,44 @@ defmodule Tycho.Data do
 
   ## Drift between train and test
 
+  # Images almost the same as another, without those that are copies byte for byte: those are
+  # already told.
+  defp near({raw, rows, labels}, {raw_test, test_rows, test_labels}, image, ask) do
+    if r = Near.search(raw, raw_test, image, ask) do
+      rows = List.to_tuple(rows)
+      test_rows = if raw_test, do: List.to_tuple(test_rows), else: rows
+      labels = labels && List.to_tuple(labels)
+      test_labels = if raw_test, do: test_labels && List.to_tuple(test_labels), else: labels
+
+      copies = Enum.reject(r.pairs, fn {j, i, _} -> elem(test_rows, j) == elem(rows, i) end)
+
+      # Within one set, each pair is found from both sides.
+      once = fn pairs ->
+        pairs =
+          if raw_test, do: pairs, else: Enum.uniq_by(pairs, fn {j, i, _} -> Enum.sort([j, i]) end)
+
+        Enum.map(pairs, &Tuple.to_list/1)
+      end
+
+      pairs = once.(copies)
+
+      disagree =
+        if labels && test_labels,
+          do: Enum.count(pairs, fn [j, i, _] -> elem(test_labels, j) != elem(labels, i) end),
+          else: 0
+
+      %{
+        rows: length(copies),
+        searched: r.searched,
+        of: r.of,
+        pairs: Enum.take(pairs, 50),
+        disagree: disagree,
+        alike: once.(r.alike),
+        group: r.group
+      }
+    end
+  end
+
   defp drift(stats, test, names, image) do
     if image do
       []
@@ -1135,6 +1192,7 @@ defmodule Tycho.Data do
     [
       &leakage_findings/1,
       &group_findings/1,
+      &near_findings/1,
       &target_leak_findings/1,
       &bad_findings/1,
       &conflict_findings/1,
@@ -1219,6 +1277,85 @@ defmodule Tycho.Data do
   defp group_findings(_), do: []
 
   # As many columns as rows: a plane through all the points, whatever their labels.
+  @test_is_seen "The test score counts them as new. "
+
+  defp near_findings(%{near: %{group: k}, test_rows: t}) when k != nil and t != nil do
+    [
+      finding(
+        "near_groups",
+        "critical",
+        "Most test images have many training images almost the same",
+        "For half of them, at least #{k} training #{images(k)} far closer than the next one: the " <>
+          "frames of a video, a burst of photos, or images altered before the split.",
+        @test_is_seen <>
+          "Split by video (scene, person, original image), and say it with group:. To augment, " <>
+          "split first."
+      )
+    ]
+  end
+
+  defp near_findings(%{near: %{group: k}, groups: nil}) when k != nil do
+    [
+      finding(
+        "near_groups",
+        "warning",
+        "The images come in groups almost the same",
+        "Half of them have at least #{k} others far closer than the next one: the frames of a " <>
+          "video, a burst of photos, or altered images of the same one.",
+        "Keep each group on one side when you split, or the test score is about images the " <>
+          "model has seen. Say which go together with group:."
+      )
+    ]
+  end
+
+  defp near_findings(%{near: %{rows: k, searched: n} = near, test_rows: t}) when k > 0 do
+    of = "#{k} of the #{n} #{if t, do: "test "}images"
+    of = if n < near.of, do: of <> " looked at (of #{near.of})", else: of
+
+    labels =
+      case near.disagree do
+        0 -> ""
+        1 -> " One pair has two different labels."
+        d -> " #{d} pairs have two different labels."
+      end
+
+    changed =
+      "resized, compressed again, cropped, mirrored, or the same thing photographed twice."
+
+    [
+      if t do
+        finding(
+          "near_copies",
+          cond do
+            k / n >= 0.05 -> "critical"
+            k / n >= 0.01 -> "warning"
+            true -> "info"
+          end,
+          "Test images almost the same as a training one",
+          "#{of} (#{pct(k, n)}) have a training image far closer than chance brings two " <>
+            "images of this set: #{changed}#{labels}",
+          @test_is_seen <>
+            "Look at the pairs, and keep both images of each on one side. If they are of the " <>
+            "same person or thing, split by it (group:): its other images may look less alike."
+        )
+      else
+        finding(
+          "near_copies",
+          "info",
+          "Images almost the same as another",
+          "#{of} (#{pct(k, n)}) have another far closer than chance brings two images of this " <>
+            "set: #{changed}#{labels}",
+          "Look at the pairs, and keep both images of each on the same side when you split."
+        )
+      end
+    ]
+  end
+
+  defp near_findings(_), do: []
+
+  defp images(1), do: "image"
+  defp images(_), do: "images"
+
   defp wide_findings(%{image: nil, tokens: false, rows: n, features: features})
        when length(features) >= n do
     [

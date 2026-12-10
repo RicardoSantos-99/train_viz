@@ -451,6 +451,37 @@ defmodule Tycho.DataTargetTest do
     end
   end
 
+  test "images almost the same in train and test, apart from exact copies" do
+    {mix, _} = Nx.Random.normal(Nx.Random.key(21), shape: {503, 8})
+
+    wave = fn a, b ->
+      for(y <- 0..7, x <- 0..7, do: :math.cos(a * y / 3) * :math.cos(b * x / 3))
+    end
+
+    waves = Nx.tensor(for a <- 0..2, b <- 0..2, a + b > 0, do: wave.(a, b))
+    all = mix |> Nx.dot(waves) |> Nx.multiply(0.1) |> Nx.reshape({503, 8, 8})
+    x = all[0..499]
+    y = Nx.remainder(Nx.iota({500}), 2)
+
+    # One copy, one brighter with another label, and two that are no one's.
+    test = Nx.concatenate([x[4..4], x[5..5] |> Nx.multiply(0.9) |> Nx.add(0.1), all[500..501]])
+    r = Data.check(x, y, test: {test, Nx.tensor([0, 0, 1, 1])}, near: true)
+
+    assert r.leakage.pairs == [[0, 4]]
+    assert %{rows: 1, searched: 4, of: 4, pairs: [[1, 5, _]], disagree: 1, group: nil} = r.near
+    f = Enum.find(r.findings, &(&1.id == "near_copies"))
+    assert f.level == "critical" and f.title == "Test images almost the same as a training one"
+    assert f.detail =~ "1 of the 4 test images (25.0%)"
+    assert f.detail =~ "One pair has two different labels"
+
+    # By default only with a backend for it, and never with a NaN, or in a table.
+    assert Data.check(x, y, test: test).near == nil
+    assert Data.check(Nx.reshape(x, {500, 64}), y, near: true).near == nil
+    bad = Nx.indexed_put(x, Nx.tensor([[0, 0, 0]]), Nx.tensor([:nan], type: :f32))
+    assert Data.check(bad, y, near: true).near == nil
+    assert_raise ArgumentError, ~r/near: is true or false/, fn -> Data.check(x, y, near: :all) end
+  end
+
   test "a table with more columns than rows, and columns too small for f32" do
     {x, _} = Nx.Random.normal(Nx.Random.key(3), shape: {30, 40})
     x = Nx.multiply(x, Nx.tensor([1.0e-20, 1.0e-12] ++ List.duplicate(1.0, 38)))

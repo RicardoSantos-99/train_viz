@@ -171,12 +171,14 @@ defmodule Tycho.Fork do
   # What a training's process has that its branches need in theirs.
   def process, do: %{backend: Nx.default_backend(), defn: Nx.Defn.default_options()}
 
-  defp settle(%{process: %{backend: backend, defn: defn}}) do
+  @doc false
+  def settle(%{backend: backend, defn: defn}) do
     Nx.default_backend(backend)
     Nx.Defn.default_options(defn)
   end
 
-  defp settle(_snapshot), do: :ok
+  def settle(%{process: process}), do: settle(process)
+  def settle(_snapshot), do: :ok
 
   @doc """
   Branches with `variants` (a list of keyword lists or maps): at the end of the current

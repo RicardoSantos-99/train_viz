@@ -34,6 +34,8 @@ do about it. The tabs below hold the details:
 |---|---|---|
 | The same person (game, machine...) in train and test | the model can learn to recognize who it is instead of what is asked | split by person: [below](#the-same-person-on-both-sides) |
 | Test rows also in training | the test score overstates how the model does on new data | remove them from one side |
+| Test images almost the same as a training one | a photo resized, cropped or taken twice is not new to the model | keep each pair on one side: [below](#almost-the-same-image) |
+| Images that come in groups | the frames of a video, or copies altered before the split: the test set has been seen | split by video, and augment after the split |
 | A feature that gives the class away | it may be measured after the fact, and not be there when predicting | ask when it is known; drop it, or take a rule on it as the score to beat |
 | Other shares of the classes in the test set | the probabilities and the threshold learned are off there, and the two accuracies cannot be compared | look at the recall of each class; check the split |
 | NaN or infinite values | one NaN in a batch makes the loss NaN | fill (mean, flag column) or drop |
@@ -53,8 +55,8 @@ script, or in a test that should fail when the data goes bad.
 Statistics, histograms, outliers and mean images come from a sample of the rows
 (`samples:`, a million values by default, about 1300 MNIST digits); NaN, duplicates,
 leakage and class counts always cover every row. On the binary backend all of MNIST,
-train and test, takes about two seconds. Duplicates are exact copies, byte for byte:
-near-duplicates (the same photo, resized) are not found.
+train and test, takes about two seconds. Duplicates are exact copies, byte for byte; images
+also have [near copies](#almost-the-same-image).
 
 Whole numbers are read as classes up to 20 different ones, and as a numeric target beyond
 that. With names (`classes:`) or `task: :classification` they are classes however many.
@@ -98,6 +100,49 @@ test_people = MapSet.new(test_people)
 
 x_test = Nx.take(x, Nx.tensor(Enum.map(test_rows, &elem(&1, 1))))
 ```
+
+## Almost the same image
+
+A photo compressed again, resized, cropped, mirrored or taken twice is a copy that no
+comparison of bytes finds. With a backend such as EXLA, the check looks for them too: test
+images almost the same as a training one, and, before there is a test set, images almost the
+same as another. The *Duplicates & leakage* tab shows the pairs side by side.
+
+How alike is too alike depends on the images. Among the photos of skin of DermaMNIST, two
+different moles can correlate at 0.99, and two photos of the same one at 0.92, so no single
+threshold tells them apart. Each image is compared with its own neighbors instead: it
+is a copy when the nearest is much closer than the next ones allow. In the validation set
+that comes with those photos, it finds that of 1003 images
+
+> 23 (2.3%) have a training image far closer than chance brings two images of this set.
+
+All of them are, to the eye, the same spot photographed twice. Below them the tab shows the
+twelve next most alike, which it does not vouch for, and where there are more.
+
+What to expect, from copies altered on purpose and mixed with the images of three sets (photos
+of skin, X-rays, handwritten digits, all of 28 by 28):
+
+| Altered by | Found |
+|---|---|
+| contrast, noise, mirrored, moved by 2 pixels | 99 to 100% |
+| brightness | 90 to 100% |
+| cropped by 10% | 83 to 100% |
+| compressed to JPEG at quality 30 | 57 to 98% |
+| reduced to 14 by 14 and enlarged again | 0 to 77% |
+| cropped by 20%, turned by 10 degrees | 0 to 7% |
+
+None of the 10 thousand test digits of MNIST, which has no copies, was taken for one.
+
+When nearly every image has many copies, as the frames of a video do, close neighbors are the
+rule and none stands out. That shows in the distances as a whole, and the check says it, with
+the size of the groups: *Most test images have many training images almost the same*. Split by
+video, and say which rows go together with `group:`. The same happens to a set that was
+augmented before the split.
+
+It takes at least 500 images, and compares 50 million pairs at most, in a few seconds: on a
+larger set it looks at some of the test images, and says how many. `near: true` looks at all of
+them, also without such a backend, where it takes minutes or hours; `near: false` does not
+look.
 
 ## A feature that knows too much
 
