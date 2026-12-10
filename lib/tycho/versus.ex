@@ -898,7 +898,7 @@ defmodule Tycho.Versus do
 
       times > 1 ->
         "If the difference is real, it takes about #{times(times)} as much data to show#{games(r)}" <>
-          if(r.runs, do: ": more runs alone would not do.", else: ".")
+          if(r.runs, do: ", with more runs of each: the runs alone would not do.", else: ".")
 
       r.runs ->
         more_runs_text(r, overall, rows)
@@ -1039,8 +1039,9 @@ defmodule Tycho.Versus do
             level: "info",
             title: "The difference is about the same everywhere",
             detail:
-              "None of the #{r.conditions} conditions searched, alone or in pairs, departs from " <>
-                "it by more than chance."
+              "None of the #{r.conditions} conditions searched" <>
+                if(search.pairs, do: ", alone or in pairs,", else: "#{Slices.alone(search)}") <>
+                " departs from it by more than chance."
           }
         ]
     end
@@ -1197,9 +1198,13 @@ defmodule Tycho.Versus do
   defp amount(%{rate: true} = r, v), do: percent(r, abs(v)) <> " points"
   defp amount(_, v), do: Slices.num(abs(v * 1.0))
 
-  # As many decimals as the examples give.
-  defp percent(r, v),
-    do: :erlang.float_to_binary(v * 100.0, decimals: if(r.n >= 1000, do: 2, else: 1))
+  # As many decimals as the examples give, or as a small number needs not to read as 0.
+  defp percent(r, v) do
+    decimals = if r.n >= 1000, do: 2, else: 1
+    small? = v != 0 and abs(v * 100) < 0.5 * 10 ** -decimals
+
+    :erlang.float_to_binary(v * 100.0, decimals: if(small?, do: decimals + 1, else: decimals))
+  end
 
   # An interval that leaves out 0, as sizes, the smaller first.
   defp range(r, {low, high}) do

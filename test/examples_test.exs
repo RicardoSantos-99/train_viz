@@ -183,6 +183,34 @@ defmodule Tycho.ExamplesTest do
 
     Tycho.Examples.stop(tracker)
   end
+
+  test "a class the model has not learned is not a class full of wrong labels" do
+    # Class 1 (6 examples) always gets class 0, with confidence; so does one of class 0's
+    # examples get class 1.
+    labels = List.duplicate(0, 20) ++ List.duplicate(1, 6)
+    own = fn i -> if i == 0, do: 0.1, else: if(i < 20, do: 0.9, else: 0.1) end
+
+    probs =
+      for {l, i} <- Enum.with_index(labels),
+          p = own.(i),
+          do: if(l == 0, do: [p, 1 - p], else: [1 - p, p])
+
+    seen =
+      for e <- 0..5, do: probs |> Nx.tensor() |> Examples.observe(labels) |> Map.put(:epoch, e)
+
+    r = Examples.analyze(seen, labels, Enum.to_list(0..25))
+    assert r.unlearned == [1]
+    assert Examples.indices(r, :mislabeled) == [0]
+    assert r.counts.never_learned == 6 and r.counts.easy == 19
+
+    # Most of them right: the one that is not is suspicious again.
+    labels = List.duplicate(0, 20) ++ [1, 0, 0, 0, 0, 0]
+
+    seen =
+      for e <- 0..5, do: probs |> Nx.tensor() |> Examples.observe(labels) |> Map.put(:epoch, e)
+
+    assert Examples.analyze(seen, labels, Enum.to_list(0..25)).unlearned == []
+  end
 end
 
 defmodule Tycho.Kino.ExamplesTest do

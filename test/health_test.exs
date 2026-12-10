@@ -98,6 +98,20 @@ defmodule Tycho.HealthTest do
     s = Health.new() |> epochs(rows)
     assert [%{id: "overfitting", since: "epoch 4", detail: detail}] = Health.alerts(s)
     assert detail =~ "best at epoch 1"
+    assert hd(Health.alerts(s)).hint =~ "look at the validation accuracy first"
+
+    # The loss climbs with the answers still improving: stopping would throw them away.
+    with_accuracy = fn values ->
+      for({{e, m}, a} <- Enum.zip(rows, values), do: {e, Map.put(m, "validation_accuracy", a)})
+      |> then(&epochs(Health.new(), &1))
+      |> Health.alerts()
+      |> hd()
+    end
+
+    better = with_accuracy.([0.6, 0.7, 0.74, 0.77, 0.78])
+    assert better.detail =~ "was 70.0% at epoch 1 and is 78.0% now"
+    assert better.hint =~ "do not stop there"
+    assert with_accuracy.([0.6, 0.7, 0.7, 0.69, 0.68]).hint =~ "Stop earlier"
   end
 
   test "gradients, weights and dead neurons" do

@@ -70,14 +70,17 @@ defmodule Tycho.Embeddings do
 
     candidates =
       Enum.reject(nodes, fn n ->
-        n.op == :input or n.op in @same or
+        # A container only gathers the inputs of the layer after it, as Axon.add does.
+        n.op in [:input, :container] or n.op in @same or
           match?([%{op: op}] when op in @activations, children[n.id])
       end)
 
     template = Nx.template(put_elem(Nx.shape(x), 0, 1), Nx.type(x))
     shapes = model |> container(candidates) |> Axon.get_output_shape(template)
 
+    # A layer of one's own may give several tensors at once.
     for n <- candidates,
+        is_struct(shapes[n.name], Nx.Tensor),
         do: %{
           name: n.name,
           units: units(shapes[n.name]),
@@ -134,17 +137,21 @@ defmodule Tycho.Embeddings do
 
   @doc """
   How points are colored: `{:classes, [index]}` for one-hot or integer labels (up to 20
-  distinct), `{:values, [number]}` otherwise.
+  distinct, or any number with `classes?`: someone who names the classes says that there
+  are classes), `{:values, [number]}` otherwise.
   """
-  def labels(%Nx.Tensor{shape: {_, k}} = y) when k > 1,
+  def labels(y, classes? \\ false)
+
+  def labels(%Nx.Tensor{shape: {_, k}} = y, _classes?) when k > 1,
     do: {:classes, y |> Nx.argmax(axis: 1) |> Nx.to_list()}
 
-  def labels(%Nx.Tensor{} = y) do
+  def labels(%Nx.Tensor{} = y, classes?) do
     values = y |> Nx.flatten() |> Nx.to_list()
 
-    if Enum.all?(values, &(&1 == round(&1))) and length(Enum.uniq(values)) <= 20,
-      do: {:classes, Enum.map(values, &round/1)},
-      else: {:values, Enum.map(values, &(&1 * 1.0))}
+    if Enum.all?(values, &(is_number(&1) and &1 == round(&1))) and
+         (classes? or length(Enum.uniq(values)) <= 20),
+       do: {:classes, Enum.map(values, &round/1)},
+       else: {:values, Enum.map(values, &if(is_number(&1), do: &1 * 1.0, else: &1))}
   end
 
   @doc """

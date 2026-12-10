@@ -79,6 +79,39 @@ defmodule Tycho.EmbeddingsTest do
     assert Enum.map(layers, & &1.output) == [false, false, false, true]
   end
 
+  test "a residual network, and one with parameters and layers of its own" do
+    input = Axon.input("x", shape: {nil, 2})
+    a = Axon.dense(input, 6, activation: :tanh)
+    b = Axon.dense(a, 6)
+    residual = a |> Axon.add(b) |> Axon.dense(3, activation: :softmax)
+    x = Nx.iota({10, 2}, type: :f32) |> Nx.divide(10)
+    layers = Embeddings.layers(residual, x)
+
+    assert Enum.map(layers, &{&1.name, &1.units}) ==
+             [{"input", 2}, {"tanh_0", 6}, {"dense_1", 6}, {"add_0", 6}, {"softmax_0", 3}]
+
+    acts = Embeddings.activations(residual, Enum.map(layers, & &1.name)).(state(residual), x)
+    assert Nx.shape(acts["add_0"]) == {10, 6}
+
+    # Positions that are learned, and a layer that gives two tensors: that one has no
+    # output to project.
+    both =
+      Axon.layer(fn e, p, _ -> Nx.add(e, p) end, [a, Axon.param("shift", {6})], name: "shifted")
+      |> then(&Axon.layer(fn t, _ -> {t, Nx.negate(t)} end, [&1], name: "two"))
+      |> then(&Axon.layer(fn {t, u}, _ -> Nx.concatenate([t, u], axis: 1) end, [&1], name: "one"))
+
+    assert both |> Axon.dense(2) |> Embeddings.layers(x) |> Enum.map(& &1.name) ==
+             ["input", "tanh_0", "shifted", "one", "dense_1"]
+  end
+
+  test "labels: named classes are classes, however many" do
+    y = Nx.remainder(Nx.iota({100}), 50)
+    assert {:values, _} = Embeddings.labels(y)
+    assert {:classes, classes} = Embeddings.labels(y, true)
+    assert Enum.max(classes) == 49
+    assert {:values, _} = Embeddings.labels(Nx.divide(y, 3), true)
+  end
+
   test "single-unit layers are left out" do
     model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(5, activation: :relu) |> Axon.dense(1)
     names = model |> Embeddings.layers(Nx.iota({4, 3}, type: :f32)) |> Enum.map(& &1.name)

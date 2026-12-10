@@ -54,6 +54,25 @@
   `track/4` takes `features:`.
 * The terminal prints what calibration, regression and slices found with its numbers, and not
   only its title and what to try.
+* **The same person (patient, game, machine) in train and test**: `group:` and `test_group:` in
+  `Tycho.Data.check/3` and `Tycho.Kino.Data` say whose each row is, and the check says how many
+  test rows are of someone the model has already seen. On a public set of voices, a random
+  split got 89.3% right and a split by person 81.0%.
+* **A model with one answer is no longer "well calibrated"**: `Tycho.Calibration` says when
+  every example gets the same answer, which classes are never the answer, and when the accuracy
+  is no better than always saying the commonest. `classes:` in `track/4` and `measure/3` names
+  them, and `answers` has the count of each.
+* **Stopping early is not always the advice**: with an accuracy among the metrics, the
+  overfitting alert of `Tycho.Kino.Health` says what it was at the epoch of the best loss and
+  what it is now, and the same for the confidence that outgrows correctness. On questions of 50
+  types, stopping where the loss was best, as both advised, cost 6 points of accuracy.
+* **Slices in wide tables** (over 200 columns), which were never searched: one condition at a
+  time, when the columns have names or with `discover: true`. The findings say what was searched
+  and what was not, also in `Tycho.Versus`.
+* **Many classes**: past 12, the confusion matrix has small cells, names on the side and the
+  list of the pairs most often confused. `Tycho.Kino.Embeddings` tells the ninth class from the
+  first by the shape of its points, and a click on a class in the legend shows it alone.
+* The data check warns of a table with more columns than rows.
 
 **Changed: fewer false alarms**
 
@@ -70,6 +89,16 @@
 * A target is capped when its last value holds 3 times the rows of the ones next to it: a
   count has many rows at 1 and nothing was cut. A flag that is rarely on is no longer an
   extreme value.
+* Classes with names (`classes:`), or with `task: :classification`, are classes however many:
+  past 20 they were read as a numeric target, or not at all.
+* "Probably mislabeled" is not said of a class the model prefers another to in most examples:
+  it has not learned the class. Of 1000 photos of skin, two thirds of them moles, 174 were
+  called so, and not one was a mole. `unlearned` in the result of `Tycho.Examples` has these classes, and the widget
+  opens on the first tab with any example.
+* A class did not "get worse" when, before, it was the answer to nearly everything, nor by the
+  few examples it takes to go from 97% to 100% wrong.
+* "Temperature 1.1 would fix most of it" is said when the ECE would at least halve, "part of it"
+  from a fifth less, and nothing when it would change nothing.
 * `Tycho.Kino.Attribution` starts from the mean of the rows for tables (`baseline: :mean`),
   and not from zeros, an example that cannot exist when the features are in their own units.
   Images still start from black.
@@ -88,6 +117,14 @@
   gradient: it takes them out one at a time, and says why when asked for a gradient.
 * An option given twice was refused as unknown.
 * `Tycho.Kino.Embeddings` cut the points beyond the edge of the plot.
+* `Tycho.Kino.Embeddings` and `Tycho.Kino.Conv` raised on any network with a layer that takes two
+  others, such as `Axon.add`: residual networks and transformers.
+* The ninth and tenth classes or series had no color in the legend and the color of another one
+  in the plot, in eight widgets.
+* The recipe to standardize inside the model, in a guide, lost the columns with very small
+  values: their squares do not fit in f32. The data check says when a table has them.
+* `Tycho.Versus` wrote "0.0" for a small difference, and when it said how much more data would
+  show a difference it left out that it takes more runs of each as well.
 * The hint of `Tycho.Performance` suggested EXLA to who was using it.
 * The error of a target that is not finite after `inverse:` says that this is why.
 * The first and last labels of the axis of `Tycho.Kino.Versus` could be cut.

@@ -64,6 +64,11 @@ slice found is followed back to the first epoch.
 It is a pointer to where to look, not a proof. Columns named with `:features` make it
 readable.
 
+A wide table gives hundreds of thousands of pairs, where chance has room for anything. Beyond
+200 columns the conditions are tried one at a time, not in pairs, and only when the columns
+have names (`features:`) or with `discover: true`: an unnamed one among so many is usually a
+pixel, and "column 412 < 0.3" says nothing. The finding says what was searched.
+
 A column of ids (the words of a text) has no ranges to speak of: say what each row says (see
 *Texts*), or only the groups given with `by:` are combined.
 
@@ -114,17 +119,28 @@ model and both have theirs: the slices come as "age < 30" instead of "age < -0.6
 do the groups, the examples and the attributions.
 
 ```elixir
-# from the training rows; on the binary backend, as they become part of the model
+# from the training rows, in f64: the squares of very small or very large values do not fit
+# in f32
+x64 = Nx.as_type(x, :f64)
+mean = Nx.mean(x64, axes: [0])
+sd = Nx.standard_deviation(x64, axes: [0])
+
+# a column that never changes is left as it is
+sd = Nx.select(Nx.less_equal(sd, Nx.multiply(Nx.abs(mean), 1.0e-7)), 1.0, sd)
+
+# back to f32, and on the binary backend, as they become part of the model
 [mean, sd] =
-  for t <- [Nx.mean(x, axes: [0]), Nx.standard_deviation(x, axes: [0])],
-      do: Nx.backend_copy(t, Nx.BinaryBackend)
+  for t <- [mean, sd], do: t |> Nx.as_type(:f32) |> Nx.backend_copy(Nx.BinaryBackend)
 
 Axon.input("x", shape: {nil, 12})
-|> Axon.nx(&Nx.divide(Nx.subtract(&1, mean), Nx.max(sd, 1.0e-6)))
+|> Axon.nx(&Nx.divide(Nx.subtract(&1, mean), sd))
 |> Axon.dense(64, activation: :relu)
 ```
 
-Without the copy, a tensor of EXLA inside a compiled function raises.
+Without the copy, a tensor of EXLA inside a compiled function raises. And beware of a floor
+such as `Nx.max(sd, 1.0e-6)`, common to avoid a division by zero: in a table of 753 measures
+of voices, 35 have a smaller standard deviation than that, and the network got nothing from
+them.
 
 ## Rows that go together
 

@@ -34,7 +34,9 @@ defmodule Tycho.Examples do
       either predicts another class with confidence (at least `:confident`, default 0.5:
       a majority; with two classes every wrong prediction is) or got it right only by
       memorizing it after a long time wrong. On spirals with 10% of the labels flipped,
-      eight or nine in ten of the examples it flags were flipped;
+      eight or nine in ten of the examples it flags were flipped. Not said of a class
+      with a negative AUM in most examples (of at least 5): the labels are hardly all wrong,
+      the model has not learned the class, usually a rare one;
     * `:never_learned`: never right in any epoch;
     * `:forgotten`: right at some epoch, wrong at the end;
     * `:unstable`: right at the end, but forgotten at least once on the way;
@@ -124,7 +126,8 @@ defmodule Tycho.Examples do
   @doc """
   The analysis of a list of observations (oldest first, each `observe/2`'s result with
   an `:epoch`), for the examples with these labels and original indices. Returns
-  `%{epochs, examples, counts}`; each example is
+  `%{epochs, examples, counts, unlearned}`; `unlearned` has the classes the model has not
+  learned (it prefers another class for most of their examples), and each example is
 
       %{index, label, category, aum, forgets, learned_at, first_right, right,
         predicted, confidence, mean, variability, correctness, p, history}
@@ -162,8 +165,26 @@ defmodule Tycho.Examples do
         example(index, label, epochs, p, margin, predicted, confidence, confident, easy_by)
       end)
 
+    unlearned = unlearned(examples)
+
+    examples =
+      for e <- examples do
+        if e.category == :mislabeled and e.label in unlearned,
+          do: %{e | category: fate(e, easy_by)},
+          else: e
+      end
+
     counts = Map.new(@categories, fn c -> {c, Enum.count(examples, &(&1.category == c))} end)
-    %{epochs: epochs, examples: examples, counts: counts}
+    %{epochs: epochs, examples: examples, counts: counts, unlearned: unlearned}
+  end
+
+  # A class the model prefers another to for most of its examples: the labels are hardly all
+  # wrong, so it has not learned the class.
+  defp unlearned(examples) do
+    for {label, own} <- Enum.group_by(examples, & &1.label),
+        length(own) >= 5,
+        2 * Enum.count(own, &(&1.aum < 0)) > length(own),
+        do: label
   end
 
   defp transpose([], n), do: List.duplicate([], n)
@@ -191,34 +212,12 @@ defmodule Tycho.Examples do
     mean_p = mean(p)
     final_confidence = List.last(confidence)
 
-    category =
-      cond do
-        n == 0 ->
-          :learned
+    suspect? = n > 0 and aum < 0 and (last_right or final_confidence >= confident)
 
-        aum < 0 and (last_right or final_confidence >= confident) ->
-          :mislabeled
-
-        first_right == nil ->
-          :never_learned
-
-        not last_right ->
-          :forgotten
-
-        forgets > 0 ->
-          :unstable
-
-        learned_at <= easy_by ->
-          :easy
-
-        true ->
-          :learned
-      end
-
-    %{
+    example = %{
       index: index,
       label: label,
-      category: category,
+      category: :mislabeled,
       aum: aum,
       forgets: forgets,
       learned_at: learned_at,
@@ -232,7 +231,16 @@ defmodule Tycho.Examples do
       p: p,
       history: predicted
     }
+
+    if suspect?, do: example, else: %{example | category: fate(example, easy_by)}
   end
+
+  defp fate(%{history: []}, _easy_by), do: :learned
+  defp fate(%{first_right: nil}, _easy_by), do: :never_learned
+  defp fate(%{right: false}, _easy_by), do: :forgotten
+  defp fate(%{forgets: k}, _easy_by) when k > 0, do: :unstable
+  defp fate(%{learned_at: at}, easy_by) when at <= easy_by, do: :easy
+  defp fate(_, _easy_by), do: :learned
 
   defp mean([]), do: 0.0
   defp mean(values), do: Enum.sum(values) / length(values)

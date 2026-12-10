@@ -26,6 +26,23 @@ the epoch of the best validation value and how many epochs it has not improved: 
 the training curve keeps falling and that number keeps growing, the network is
 memorizing.
 
+## The loss climbs, and the accuracy too
+
+The validation loss and the validation accuracy can disagree. The loss also counts how sure
+each answer was, so a few mistakes made with more and more confidence raise it while the model
+gets more answers right. On questions of 50 types (TREC), a small transformer had its best
+loss after 3 epochs. Stopped there, it was wrong 26.4% of the time, and left to train for 12,
+20.3% (5 trainings of each; the difference is beyond what another seed would change).
+
+So look at both. With an accuracy among the metrics, the overfitting alert of
+`Tycho.Kino.Health` says what it was at the epoch of the best loss and what it is now, and
+whether stopping would give answers up:
+
+* if what matters is the answer, keep the epoch of the best accuracy;
+* if it is the probability, keep the one of the best loss, or keep the answers and fix the
+  confidence after: [temperature scaling](can_its_confidence_be_trusted.md#temperature-scaling)
+  changes no answer.
+
 ## Which way is better
 
 For the usual names Tycho knows whether lower or higher is better: lower for a loss, an
@@ -73,7 +90,8 @@ Tycho.Kino.Confusion.new(model, x_val, y_val, classes: ["cat", "dog", "bird"])
 
 Every epoch, over `x_val`: rows are the true class, columns what the network said,
 with precision, recall and F1 per class. Click a cell to see its examples, the most
-confident errors first; when the inputs are images, as a gallery of pictures. Give it
+confident errors first; when the inputs are images, as a gallery of pictures. With more than
+12 classes the cells are small, and the pairs most often confused are listed beside them. Give it
 the validation set: on the training set it only tells how well the network memorized.
 
 Notebook: [`overfitting.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/overfitting.livemd) (a network memorizing noisy data, dropout and a smaller

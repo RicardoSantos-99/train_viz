@@ -183,6 +183,82 @@ defmodule Tycho.CalibrationTest do
       Calibration.track(model, x, y, bin: 3)
     end
   end
+
+  # Probabilities that give `given` (a class per row) with a confidence of `p`.
+  defp saying(given, k, p) do
+    for(c <- given, do: for(j <- 0..(k - 1), do: if(j == c, do: p, else: (1 - p) / (k - 1))))
+    |> Nx.tensor()
+  end
+
+  test "findings: a model that says the same of everyone is not well calibrated" do
+    labels = List.duplicate(0, 67) ++ List.duplicate(1, 20) ++ List.duplicate(2, 13)
+    names = ["mole", "melanoma", "other"]
+    same = saying(List.duplicate(0, 100), 3, 0.67)
+
+    o = Calibration.observe(same, labels, classes: names)
+    assert o.ece < 0.01
+
+    assert hd(o.answers) == %{class: "mole", examples: 67, given: 100}
+    assert [%{id: "one_answer", level: "warning"} = f] = o.findings
+    assert f.title == "The same answer to every example: mole"
+    assert f.detail =~ "All 100 got it, and 67 are of it: the accuracy (67.0%)"
+    refute f.hint =~ "threshold"
+
+    # Two classes, from a sigmoid: another threshold may be all it takes.
+    labels = List.duplicate(0, 90) ++ List.duplicate(1, 10)
+    assert [f] = Calibration.observe(Nx.broadcast(0.1, {100, 1}), labels).findings
+    assert f.title =~ "class 0" and f.hint =~ "threshold"
+
+    # All the examples of one class: nothing to tell apart.
+    ids = &Enum.map(&1.findings, fn f -> f.id end)
+    refute "one_answer" in ids.(Calibration.observe(same, List.duplicate(0, 100)))
+  end
+
+  test "findings: classes it never answers, and an accuracy no better than the commonest" do
+    labels = List.duplicate(0, 60) ++ List.duplicate(1, 25) ++ List.duplicate(2, 15)
+    given = List.duplicate(0, 64) ++ List.duplicate(1, 21) ++ List.duplicate(0, 15)
+    find = fn obs, id -> Enum.find(obs.findings, &(&1.id == id)) end
+
+    f = saying(given, 3, 0.8) |> Calibration.observe(labels) |> find.("never_answered")
+    assert f.title == "Never its answer: class 2"
+    assert f.detail =~ "15 examples (15.0%) are of this class"
+    assert f.detail =~ "81.0%, and always saying class 0 would be right 60.0% of the time"
+
+    # Fewer than 10 examples of it are no surprise.
+    few = List.duplicate(0, 60) ++ List.duplicate(1, 34) ++ List.duplicate(2, 6)
+    obs = Calibration.observe(saying(given, 3, 0.8), few)
+    refute find.(obs, "never_answered") || find.(obs, "no_better")
+
+    given = List.duplicate(1, 10) ++ List.duplicate(0, 85) ++ List.duplicate(2, 5)
+    f = saying(given, 3, 0.8) |> Calibration.observe(labels) |> find.("no_better")
+    assert f.title == "Right no more often than always saying class 0"
+  end
+
+  test "findings: the temperature says what it changes, and nothing when it changes nothing" do
+    say = fn t ->
+      last = %{ece: 0.1, gap: 0.1, confidence: 0.9, accuracy: 0.8, temperature: t}
+      Enum.find(Calibration.findings([], last), &(&1.id == "temperature"))
+    end
+
+    t = %{t: 1.9, ece: 0.1, ece_scaled: 0.03, nll: 0.5, nll_scaled: 0.4}
+    assert say.(t).title == "Temperature 1.9 would fix most of it"
+    assert say.(%{t | ece_scaled: 0.07}).title =~ "part of it"
+    cost = say.(%{t | ece_scaled: 0.101})
+    assert cost.title =~ "would make its mistakes cost less"
+    assert cost.detail =~ "It does not calibrate it"
+    assert say.(%{t | ece_scaled: 0.101, nll_scaled: 0.499}) == nil
+  end
+
+  test "findings: stopping early is no advice when the accuracy kept rising" do
+    m = fn e, acc, nll -> %{epoch: e, accuracy: acc, nll: nll, nll_scaled: 0.9} end
+    last = %{ece: 0.1, gap: 0.1, confidence: 0.95, accuracy: 0.8, temperature: nil}
+    say = &Enum.find(Calibration.findings(&1, last), fn f -> f.id == "confidence_outgrew" end)
+
+    won = say.([m.(0, 0.6, 1.4), m.(1, 0.72, 1.2), m.(2, 0.79, 1.5)])
+    assert won.detail =~ "stopping there would give up the accuracy won since"
+    held = say.([m.(0, 0.6, 1.4), m.(1, 0.79, 1.2), m.(2, 0.79, 1.5)])
+    assert held.detail =~ "Stopping there, or temperature scaling"
+  end
 end
 
 defmodule Tycho.Kino.CalibrationTest do

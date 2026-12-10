@@ -64,6 +64,7 @@ defmodule Tycho.Health do
       first: [],
       spikes: 0,
       epochs: [],
+      accuracy: %{},
       grad_first: %{},
       previous: %{},
       still: %{},
@@ -212,6 +213,12 @@ defmodule Tycho.Health do
         do: %{state | epochs: state.epochs ++ [{e, num(train), num(val)}]},
         else: state
 
+    state =
+      case m["validation_accuracy"] do
+        a when is_number(a) -> put_in(state.accuracy[e], a)
+        _ -> state
+      end
+
     # A training that reports no steps; one that does has said at which it was.
     state =
       if train != nil and not finite?(train) and not is_map_key(state.alerts, "nan"),
@@ -271,8 +278,9 @@ defmodule Tycho.Health do
             "warning",
             where,
             "Overfitting",
-            "Validation loss was best at epoch #{be} (#{fmt(bv)}) and is #{fmt(v)} now (+#{round((v / bv - 1) * 100)}%), while the training loss kept falling (#{fmt(bt)} → #{fmt(t)}).",
-            "Stop earlier (Axon.Loop.early_stop(\"validation_loss\")), get more data, add dropout or weight decay, or use a smaller model."
+            "Validation loss was best at epoch #{be} (#{fmt(bv)}) and is #{fmt(v)} now (+#{round((v / bv - 1) * 100)}%), while the training loss kept falling (#{fmt(bt)} → #{fmt(t)})." <>
+              accuracy_text(state.accuracy[be], state.accuracy[e], be),
+            overfitting_advice(state.accuracy[be], state.accuracy[e])
           )
         else
           resolve(state, "overfitting")
@@ -282,6 +290,31 @@ defmodule Tycho.Health do
         state
     end
   end
+
+  # The loss of a classifier can climb with its answers still improving: it is sure of its
+  # mistakes, and the cross-entropy charges for that. Stopping at the lowest loss would
+  # then throw away answers.
+  defp overfitting_advice(before, now) do
+    stop =
+      "Stop earlier (Axon.Loop.early_stop(\"validation_loss\")), get more data, add dropout or weight decay, or use a smaller model."
+
+    cond do
+      not is_number(before) or not is_number(now) ->
+        stop <>
+          " For a classifier, look at the validation accuracy first: it can still be improving."
+
+      now > before + 0.005 ->
+        "If the answers are what matters, do not stop there: the probabilities got worse, not the answers. Temperature scaling fixes those (Tycho.Kino.Calibration). If the probabilities matter, stop earlier (Axon.Loop.early_stop(\"validation_loss\")), or add dropout or weight decay."
+
+      true ->
+        stop
+    end
+  end
+
+  defp accuracy_text(before, now, epoch) when is_number(before) and is_number(now),
+    do: " The validation accuracy was #{pct(before)} at epoch #{epoch} and is #{pct(now)} now."
+
+  defp accuracy_text(_, _, _), do: ""
 
   defp gradients(state, nil, _), do: state
 
@@ -556,6 +589,8 @@ defmodule Tycho.Health do
     sd = :math.sqrt(Enum.reduce(list, 0.0, &(&2 + (&1 - mean) ** 2)) / n)
     {mean, sd}
   end
+
+  defp pct(v), do: "#{Float.round(v * 100.0, 1)}%"
 
   defp fmt(v) when is_float(v) and abs(v) >= 1000,
     do: :erlang.float_to_binary(v, [{:scientific, 2}])

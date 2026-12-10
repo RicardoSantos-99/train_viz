@@ -22,7 +22,8 @@ defmodule Tycho.Data do
     * **duplicates**: identical rows in the training set, and those whose labels
       disagree; with `:text`, different texts that became the same ids are told apart from
       copies;
-    * **leakage**: test rows identical to a training row;
+    * **leakage**: test rows identical to a training row, and, with `:group`, test rows of
+      someone (a patient, a game, a document) who has rows in the training set too;
     * **drift**: features whose mean moves by more than half a standard deviation
       between train and test;
     * **outliers**: the rows furthest from the others (for tables, the largest |z| of
@@ -48,15 +49,20 @@ defmodule Tycho.Data do
 
     * `:test`: `{x_test, y_test}` or `x_test`, for the leakage, drift and test balance;
     * `:features`: names for the features of tabular data;
-    * `:classes`: names for the classes;
+    * `:classes`: names for the classes (with them, `y` is read as classes however many
+      there are);
     * `:task`: `:classification` or `:regression`, when the guess from `y` is wrong (a
       target with few integer values, such as a rating from 1 to 5, looks like
-      classes);
+      classes; more than 20 classes without names look like numbers);
     * `:image`: the layout of images (see `Tycho.Image`), `false` for tables;
       guessed from the shape by default;
     * `:text` and `:test_text`: what each row of `x` and of the test set says (a list with a
       string or a list of tokens per row), shown by `Tycho.Kino.Data` in place of the ids, and compared: two
       texts with the same ids are only copies when they say the same;
+    * `:group` and `:test_group`: which rows go together (the same patient, game, document):
+      a label per row of `x` and of the test set, as a list or a tensor, or
+      `{"person", labels}` to name them. `{:feature, f}` (a column, by its name or index) or
+      a function of a row need no `:test_group`;
     * `:tokens`: `true` when `x` holds ids (see above), `false` when it holds measures;
       guessed by default;
     * `:samples`: how many rows the statistics, histograms, outliers and mean images
@@ -79,7 +85,7 @@ defmodule Tycho.Data do
 
     Tycho.Args.options!(
       opts,
-      [:test, :features, :classes, :image, :samples, :task, :tokens, :text, :test_text],
+      ~w(test features classes image samples task tokens text test_text group test_group)a,
       "Tycho.Data.check/3"
     )
 
@@ -125,6 +131,8 @@ defmodule Tycho.Data do
 
     opts =
       opts
+      |> Keyword.put(:group, group!(opts[:group], opts, x, test && elem(test, 0)))
+      |> Keyword.delete(:test_group)
       |> Keyword.put(:test, test)
       |> Keyword.put(:task, task)
       |> Keyword.put(:features, opts[:features])
@@ -153,6 +161,116 @@ defmodule Tycho.Data do
     end
   end
 
+  # `group:` as `%{name, train, test}`, a label per row of each side.
+  defp group!(nil, opts, _x, _test) do
+    if opts[:test_group] != nil,
+      do: raise(ArgumentError, "test_group: says it of the test rows; group: of those of x")
+  end
+
+  defp group!({name, spec}, opts, x, test) when name != :feature,
+    do: %{group!(spec, opts, x, test) | name: to_string(name)}
+
+  defp group!(spec, opts, x, test) do
+    by_row? = is_function(spec, 1) or match?({:feature, _}, spec)
+
+    test_spec =
+      case opts[:test_group] do
+        nil when by_row? -> spec
+        {name, given} when name != :feature -> given
+        given -> given
+      end
+
+    cond do
+      test == nil and opts[:test_group] != nil ->
+        raise ArgumentError, "test_group: there is no test set (test:)"
+
+      test != nil and test_spec == nil ->
+        raise ArgumentError,
+              "group: the test rows need their labels too (test_group:), " <>
+                "to see who is on both sides"
+
+      true ->
+        name = if match?({:feature, _}, spec), do: feature_name(elem(spec, 1), opts)
+
+        %{
+          name: name || "group",
+          train: group_labels!(spec, x, opts, "group"),
+          test: test && group_labels!(test_spec, test, opts, "test_group")
+        }
+    end
+  end
+
+  defp feature_name(f, opts) when is_integer(f),
+    do: to_string((opts[:features] && Enum.at(opts[:features], f)) || "feature #{f}")
+
+  defp feature_name(f, _opts), do: to_string(f)
+
+  defp group_labels!({:feature, f}, x, opts, key) do
+    flat = Nx.reshape(x, {Nx.axis_size(x, 0), :auto})
+    names = Enum.map(opts[:features] || [], &to_string/1)
+    c = if is_integer(f), do: f, else: Enum.find_index(names, &(&1 == to_string(f)))
+
+    unless c != nil and c >= 0 and c < Nx.axis_size(flat, 1),
+      do: raise(ArgumentError, "#{key}: x has no feature #{inspect(f)}")
+
+    Nx.to_flat_list(flat[[.., c]])
+  end
+
+  defp group_labels!(fun, x, _opts, _key) when is_function(fun, 1),
+    do: x |> Nx.to_list() |> Enum.map(fun)
+
+  defp group_labels!(%Nx.Tensor{} = t, x, opts, key),
+    do: group_labels!(Nx.to_flat_list(t), x, opts, key)
+
+  defp group_labels!(labels, x, _opts, key) when is_list(labels) do
+    n = Nx.axis_size(x, 0)
+
+    if length(labels) != n,
+      do:
+        raise(
+          ArgumentError,
+          "#{key}: has #{length(labels)} labels, but there are #{n} rows"
+        )
+
+    labels
+  end
+
+  defp group_labels!(other, _x, _opts, key),
+    do:
+      raise(
+        ArgumentError,
+        "#{key}: expects a label per row (a list or a tensor), a function of a row, " <>
+          "{name, either} or {:feature, f}, got: #{inspect(other)}"
+      )
+
+  # Who has rows on both sides. A row without a label is on its own.
+  defp sides(nil), do: nil
+
+  defp sides(%{name: name, train: train, test: test}) do
+    count = fn labels ->
+      labels |> Enum.reject(&is_nil/1) |> Enum.uniq() |> length() |> Kernel.+(alone(labels))
+    end
+
+    here = train |> Enum.reject(&is_nil/1) |> MapSet.new()
+    shared = if test, do: Enum.filter(test, &MapSet.member?(here, &1)), else: []
+    distinct = Enum.uniq(shared)
+
+    %{
+      name: name,
+      train: count.(train),
+      test: test && count.(test),
+      shared: test && length(distinct),
+      shared_rows: test && length(shared),
+      examples: distinct |> Enum.take(5) |> Enum.map(&label_text/1)
+    }
+  end
+
+  defp alone(labels), do: Enum.count(labels, &is_nil/1)
+
+  defp label_text(l) when is_binary(l), do: l
+  defp label_text(l) when is_atom(l) or is_number(l), do: to_string(l)
+  defp label_text(l), do: inspect(l)
+
   @doc "The report for `x` (and `y`); see the moduledoc."
   def check(x, y \\ nil, opts \\ []) do
     # The widget has checked them already.
@@ -178,8 +296,9 @@ defmodule Tycho.Data do
     if raw_test && Nx.axis_size(raw_test, 1) != width,
       do: raise(ArgumentError, "x and the test set have rows of different sizes")
 
-    {labels, targets} = labels_or_targets(y, opts[:task])
-    {test_labels, test_targets} = labels_or_targets(y_test, opts[:task])
+    named? = opts[:classes] != nil
+    {labels, targets} = labels_or_targets(y, opts[:task], named?)
+    {test_labels, test_targets} = labels_or_targets(y_test, opts[:task], named?)
     names = feature_names(opts[:features], width, image)
 
     # Statistics come from a sample of the rows; counts of NaN, duplicates and leakage
@@ -212,6 +331,7 @@ defmodule Tycho.Data do
       pixels: image && pixels(flat, stats),
       duplicates: duplicates(rows, labels, opts[:text]),
       leakage: raw_test && leakage(rows, rows(raw_test), opts[:text], opts[:test_text]),
+      groups: sides(opts[:group]),
       drift: test_stats && if(tokens, do: [], else: drift(stats, test_stats, names, image)),
       outliers:
         if(tokens, do: [], else: outliers(flat, stats, sample_labels || labels, image, picked)),
@@ -251,15 +371,6 @@ defmodule Tycho.Data do
 
   ## Labels and classes
 
-  defp labels(nil), do: nil
-
-  defp labels(y) do
-    case Embeddings.labels(y) do
-      {:classes, labels} -> labels
-      _ -> nil
-    end
-  end
-
   defp classes(nil, _, _), do: nil
 
   defp classes(labels, test_labels, names) do
@@ -279,15 +390,16 @@ defmodule Tycho.Data do
     end
   end
 
-  defp labels_or_targets(nil, _task), do: {nil, nil}
+  defp labels_or_targets(nil, _task, _named?), do: {nil, nil}
 
-  defp labels_or_targets(y, :regression), do: {nil, target_values(y)}
+  defp labels_or_targets(y, :regression, _named?), do: {nil, target_values(y)}
 
-  defp labels_or_targets(y, task) do
-    case {Embeddings.labels(y), task} do
-      {{:classes, labels}, _} -> {labels, nil}
-      {_, :classification} -> {labels(y), nil}
-      {{:values, _}, :auto} -> {nil, target_values(y)}
+  # Named classes are classes, however many.
+  defp labels_or_targets(y, task, named?) do
+    case Embeddings.labels(y, named? or task == :classification) do
+      {:classes, labels} -> {labels, nil}
+      _ when task == :classification -> {nil, nil}
+      _ -> {nil, target_values(y)}
     end
   end
 
@@ -1022,6 +1134,7 @@ defmodule Tycho.Data do
   defp findings(r) do
     [
       &leakage_findings/1,
+      &group_findings/1,
       &target_leak_findings/1,
       &bad_findings/1,
       &conflict_findings/1,
@@ -1033,6 +1146,7 @@ defmodule Tycho.Data do
       &far_findings/1,
       &scale_findings/1,
       &constant_findings/1,
+      &wide_findings/1,
       &pixel_findings/1,
       &target_capped_findings/1,
       &target_outlier_findings/1,
@@ -1067,6 +1181,61 @@ defmodule Tycho.Data do
   end
 
   defp leakage_findings(_), do: []
+
+  defp group_findings(%{groups: %{shared: k} = g, test_rows: t}) when is_integer(k) and k > 0 do
+    [
+      finding(
+        "group_leakage",
+        cond do
+          g.shared_rows / t >= 0.05 -> "critical"
+          g.shared_rows / t >= 0.01 -> "warning"
+          true -> "info"
+        end,
+        "The same #{g.name} in train and test",
+        "#{g.shared_rows} of the #{t} test rows (#{pct(g.shared_rows, t)}) are of a #{g.name} " <>
+          "with rows in the training set too: #{k} of the #{g.test} in the test set " <>
+          "(#{Enum.join(g.examples, ", ")}#{if k > length(g.examples), do: "..."}).",
+        "A model can recognize the #{g.name} instead of learning what the label depends on, " <>
+          "and the test score then overstates how it does on a new one. Split by " <>
+          "#{g.name}: all the rows of one on the same side. It is only right as it is when " <>
+          "the model will be used on the ones it was trained on."
+      )
+    ]
+  end
+
+  defp group_findings(%{groups: %{shared: nil, train: units} = g, rows: n}) when units < n do
+    [
+      finding(
+        "grouped",
+        "info",
+        "The rows are not independent",
+        "#{n} rows of #{units} different ones (#{g.name}).",
+        "Keep all the rows of one on the same side of every split, and give group: to " <>
+          "Tycho.Slices and Tycho.Versus, which then count them and not the rows."
+      )
+    ]
+  end
+
+  defp group_findings(_), do: []
+
+  # As many columns as rows: a plane through all the points, whatever their labels.
+  defp wide_findings(%{image: nil, tokens: false, rows: n, features: features})
+       when length(features) >= n do
+    [
+      finding(
+        "wide",
+        "info",
+        "As many columns as rows, or more",
+        "#{length(features)} columns for #{n} rows: even a linear model can fit any labels " <>
+          "here, random ones included, so a perfect training score says nothing.",
+        "Judge it only on rows it has not seen, start from a small model with strong " <>
+          "regularization (weight decay, dropout, stopping early), and compare over several " <>
+          "seeds: here they move the score a lot."
+      )
+    ]
+  end
+
+  defp wide_findings(_), do: []
 
   defp bad_findings(%{image: nil, features: features}) do
     bad = Enum.filter(features, &(&1.bad > 0))
@@ -1322,7 +1491,13 @@ defmodule Tycho.Data do
               "warning",
               "Features on very different scales",
               "#{big.name} has a standard deviation of #{fmt(big.std)}, #{small.name} of #{fmt(small.std)}.",
-              "Gradient descent struggles with that: standardize each feature (subtract the mean, divide by the standard deviation)."
+              "Gradient descent struggles with that: standardize each feature (subtract the mean, divide by the standard deviation)." <>
+                if(small.std < 1.0e-6,
+                  do:
+                    " Compute them in f64, and without a floor such as max(sd, 1.0e-6): " <>
+                      "#{count(Enum.count(stds, &(&1 < 1.0e-6)), "feature")} would become 0.",
+                  else: ""
+                )
             )
           ]
         else

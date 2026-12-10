@@ -719,4 +719,21 @@ defmodule Tycho.VersusTest do
       end
     end
   end
+
+  test "a small number does not read as 0" do
+    # 1 in 400 wrong against 1.5 in 400: rates with an end of the interval near 0.
+    a = for i <- 0..399, do: if(i < 60, do: 1, else: 0)
+    b = for i <- 0..399, do: if(i < 49 or i in 60..61, do: 1, else: 0)
+    v = Versus.compare([a: a, b: b], metric: "error rate")
+    {low, high} = v.interval
+    text = Enum.map_join(v.findings, " ", & &1.detail)
+    assert low < 0 and high < 0
+    refute text =~ " 0.0 "
+
+    wide = for _ <- 1..200, do: for(_ <- 1..205, do: :rand.uniform())
+    names = for c <- 1..205, do: "c#{c}"
+    e = for i <- 0..199, do: rem(i, 7) / 7
+    v = Versus.compare([a: e, b: Enum.map(e, &(1 - &1))], x: Nx.tensor(wide), features: names)
+    assert finding(v, "even").detail =~ "(one at a time: with over 200 columns, not in pairs)"
+  end
 end

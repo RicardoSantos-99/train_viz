@@ -27,9 +27,11 @@ defmodule Tycho.Permutation do
   bad by chance (0 when it is no worse than the average). `units` has a tuple per unit:
   the sum of the errors of its rows in the slice, less the average of all, the same over
   all its rows, and the share of its rows in the slice. `step`: the distance between two
-  values the sum can take (1 for a count of errors, 0 for any number).
+  values the sum can take (1 for a count of errors, 0 for any number). Below `exact` the z
+  of the normal approximation is given as it is, at a tenth of the cost: it decides
+  nothing there.
   """
-  def z(units, step \\ 0.0) do
+  def z(units, step \\ 0.0, exact \\ 0.0) do
     {shares, values} = shares(units)
     totals = Enum.map(units, &elem(&1, 1))
     within = Enum.map(units, fn {inside, total, share} -> inside - share * total end)
@@ -41,7 +43,7 @@ defmodule Tycho.Permutation do
     else
       largest = totals |> Enum.map(&abs/1) |> Enum.max()
       sizes = for w <- within, abs(w) > 1.0e-9 * largest, do: abs(w)
-      upper(x, Enum.sum(shares), {totals, values, sizes})
+      upper(x, Enum.sum(shares), {totals, values, sizes}, exact)
     end
   end
 
@@ -56,7 +58,7 @@ defmodule Tycho.Permutation do
   """
   def rows_z(sum, count, {n, values}, step \\ 0.0) do
     x = sum - step / 2
-    if x <= 0 or count >= n, do: 0.0, else: upper(x, count, {:rows, values, count / n})
+    if x <= 0 or count >= n, do: 0.0, else: upper(x, count, {:rows, values, count / n}, 0.0)
   end
 
   @rows 2000
@@ -116,25 +118,30 @@ defmodule Tycho.Permutation do
   end
 
   # The probability of a sum of x or more, given the sum q of the shares.
-  defp upper(x, q, model) do
+  defp upper(x, q, model, exact) do
     at0 = cumulants(0.0, 0.0, model)
     # Every unit with the same share: there is nothing to deal, only the signs are drawn.
     dealt? = at0.ss > 1.0e-9 * at0.n
     variance = if dealt?, do: at0.tt - at0.ts * at0.ts / at0.ss, else: at0.tt
 
-    if variance <= 1.0e-12 * x * x do
-      0.0
-    else
-      goal = fn c, t, s -> t * x + s * q - c.k end
+    cond do
+      variance <= 1.0e-12 * x * x ->
+        0.0
 
-      {t, gain, c} =
-        climb(%{t: 0.0, s: 0.0, c: at0, gain: 0.0}, x, q, dealt?, at0, model, goal, 0)
+      x < exact * :math.sqrt(variance) ->
+        x / :math.sqrt(variance)
 
-      w = :math.sqrt(max(0.0, 2 * gain))
+      true ->
+        goal = fn c, t, s -> t * x + s * q - c.k end
 
-      if w < 0.01 or t <= 0,
-        do: x / :math.sqrt(variance),
-        else: max(root(w, t, c, dealt?, at0), edge(gain, dealt?, at0))
+        {t, gain, c} =
+          climb(%{t: 0.0, s: 0.0, c: at0, gain: 0.0}, x, q, dealt?, at0, model, goal, 0)
+
+        w = :math.sqrt(max(0.0, 2 * gain))
+
+        if w < 0.01 or t <= 0,
+          do: x / :math.sqrt(variance),
+          else: max(root(w, t, c, dealt?, at0), edge(gain, dealt?, at0))
     end
   end
 

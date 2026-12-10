@@ -369,4 +369,108 @@ defmodule Tycho.DataTargetTest do
 
     assert_raise ArgumentError, ~r/task must be/, fn -> Data.check(x, ratings, task: :ranking) end
   end
+
+  describe "who the rows are of" do
+    # 60 rows, 3 of each of 20 people; the test set has 10 rows of 5 of them and 5 new.
+    defp people do
+      {x, key} = Nx.Random.normal(Nx.Random.key(2), shape: {60, 4})
+      {xt, _} = Nx.Random.normal(key, shape: {15, 4})
+      {x, xt, for(i <- 0..59, do: "p#{div(i, 3)}"), for(i <- 0..14, do: "p#{15 + div(i, 2)}")}
+    end
+
+    test "the same person in train and test is the first thing it says" do
+      {x, xt, train, test} = people()
+      y = Nx.remainder(Nx.iota({60}), 2)
+      opts = [test: {xt, Nx.remainder(Nx.iota({15}), 2)}, group: {"person", train}]
+      r = Data.check(x, y, opts ++ [test_group: test])
+
+      assert %{name: "person", train: 20, test: 8, shared: 5, shared_rows: 10} = r.groups
+      assert [%{id: "group_leakage", level: "critical"} = f | _] = r.findings
+      assert f.title == "The same person in train and test"
+      assert f.detail =~ "10 of the 15 test rows (66.7%)"
+      assert f.detail =~ "5 of the 8 in the test set (p15, p16, p17, p18, p19)"
+
+      # Split by person there is nothing to say, and a row without a label is on its own.
+      for labels <- [List.duplicate("new", 15), List.duplicate(nil, 15)] do
+        r = Data.check(x, y, opts ++ [test_group: labels])
+        assert r.groups.shared == 0
+        refute "group_leakage" in Enum.map(r.findings, & &1.id)
+      end
+    end
+
+    test "labels come as a tensor, a column or a function of the row" do
+      {x, xt, _, _} = people()
+      ids = Nx.quotient(Nx.iota({60, 1}), 3)
+      x = Nx.concatenate([x, ids], axis: 1)
+      xt = Nx.concatenate([xt, Nx.broadcast(4, {15, 1})], axis: 1)
+      names = ~w(a b c d who)
+
+      for {group, extra, name} <- [
+            {Nx.flatten(ids), [test_group: Nx.broadcast(4, {15})], "group"},
+            {{:feature, "who"}, [], "who"},
+            {{:feature, 4}, [], "who"},
+            {&List.last/1, [], "group"},
+            {{"person", {:feature, 4}}, [], "person"}
+          ] do
+        r = Data.check(x, nil, [test: xt, features: names, group: group] ++ extra)
+        assert %{name: ^name, train: 20, shared: 1, shared_rows: 15} = r.groups
+      end
+    end
+
+    test "without a test set it says that the rows go together" do
+      {x, _, train, _} = people()
+      r = Data.check(x, nil, group: {"person", train})
+      f = Enum.find(r.findings, &(&1.id == "grouped"))
+      assert f.detail == "60 rows of 20 different ones (person)."
+
+      refute Enum.any?(
+               Data.check(x, nil, group: Enum.to_list(1..60)).findings,
+               &(&1.id == "grouped")
+             )
+    end
+
+    test "what does not fit is refused" do
+      {x, xt, train, test} = people()
+
+      refused = fn message, opts ->
+        assert_raise(ArgumentError, message, fn -> Data.check(x, nil, opts) end)
+      end
+
+      refused.(~r/the test rows need their labels too/, test: xt, group: train)
+      refused.(~r/there is no test set/, group: train, test_group: test)
+      refused.(~r/group: says it|group: of those of x/, test: xt, test_group: test)
+
+      refused.(~r/test_group: has 60 labels, but there are 15 rows/,
+        test: xt,
+        group: train,
+        test_group: train
+      )
+
+      refused.(~r/no feature "who"/, group: {:feature, "who"})
+      refused.(~r/expects a label per row/, group: :person)
+    end
+  end
+
+  test "a table with more columns than rows, and columns too small for f32" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(3), shape: {30, 40})
+    x = Nx.multiply(x, Nx.tensor([1.0e-20, 1.0e-12] ++ List.duplicate(1.0, 38)))
+    r = Data.check(x, Nx.remainder(Nx.iota({30}), 2))
+    assert Enum.find(r.findings, &(&1.id == "wide")).detail =~ "40 columns for 30 rows"
+    assert Enum.find(r.findings, &(&1.id == "scale")).hint =~ "2 features would become 0"
+
+    r = Data.check(x[[.., 5..9]], Nx.remainder(Nx.iota({30}), 2))
+    refute Enum.any?(r.findings, &(&1.id in ["wide", "scale"]))
+  end
+
+  test "named classes are classes, however many" do
+    x = Nx.iota({200, 2}, type: :f32)
+    y = Nx.remainder(Nx.iota({200}), 50)
+    assert Data.check(x, y).classes == nil
+
+    r = Data.check(x, y, classes: for(c <- 0..49, do: "c#{c}"), test: {x, y})
+    assert length(r.classes) == 50 and hd(r.classes).name == "c0" and r.target == nil
+    assert length(Data.check(x, y, task: :classification).classes) == 50
+    # Names for something that is not whole numbers change nothing.
+    assert Data.check(x, Nx.divide(y, 7), classes: ["a"]).target
+  end
 end

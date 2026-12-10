@@ -282,7 +282,7 @@ defmodule Tycho.SlicesTest do
     # It moves once and stays: one paid for the other.
     moved = for e <- 0..19, d = if(e < 12, do: 0.0, else: 0.12), do: {0.1 + d, 0.3 - d}
     assert [f] = follow.(moved)
-    assert f.title == "class 0 got worse while the average improved"
+    assert f.title == "class 0 got worse while the average held"
     assert f.detail =~ "Meanwhile class 1 (30.0% → 18.0%) improved."
     assert f.hint =~ "another threshold"
   end
@@ -697,6 +697,70 @@ defmodule Tycho.SlicesTest do
     assert Slices.num(3.0) == "3"
     assert Slices.num(7) == "7"
     assert Slices.num(2.5e7) =~ "e+07"
+  end
+
+  # The errors by class of a training: `rates` has a map of class to error rate per epoch.
+  defp by_class(counts, rates) do
+    y = Enum.flat_map(counts, fn {c, n} -> List.duplicate(c, n) end)
+    x = Nx.iota({length(y), 1}, type: :f32)
+    setup = Slices.setup!(x, Nx.tensor(y), [discover: false], "test")
+
+    for {rate, epoch} <- Enum.with_index(rates) do
+      counts
+      |> Enum.flat_map(fn {c, n} ->
+        for i <- 0..(n - 1), do: if(i < round(n * rate[c]), do: 1.0, else: 0.0)
+      end)
+      |> Slices.observe(setup)
+      |> Map.put(:epoch, epoch)
+    end
+    |> Slices.analyze(setup)
+    |> Map.fetch!(:findings)
+    |> Enum.map(& &1.id)
+  end
+
+  test "a class that was the answer to everything did not get worse by learning the others" do
+    start = List.duplicate(%{0 => 0.0, 1 => 1.0}, 3)
+    learned = List.duplicate(%{0 => 0.05, 1 => 0.4}, 5)
+    refute "got_worse" in by_class([{0, 300}, {1, 100}], start ++ learned)
+
+    # It had learned both, and then lost the first.
+    both = List.duplicate(%{0 => 0.01, 1 => 0.5}, 3)
+    assert "got_worse" in by_class([{0, 300}, {1, 100}], both ++ learned)
+  end
+
+  test "all wrong at the end is not a spread of 0: a class of few did not get worse by 1 or 2" do
+    rates = List.duplicate(%{0 => 0.1, 1 => 0.97}, 4) ++ List.duplicate(%{0 => 0.1, 1 => 1.0}, 4)
+    refute "got_worse" in by_class([{0, 400}, {1, 110}], rates)
+  end
+
+  test "a wide table is searched by one condition at a time, when its columns have names" do
+    {x, _} = Nx.Random.uniform(Nx.Random.key(8), shape: {300, 240})
+    errors = x[[.., 7]] |> Nx.to_flat_list() |> Enum.map(&if(&1 > 0.7, do: 1.0, else: 0.1))
+    names = for c <- 0..239, do: "m#{c}"
+
+    r = Slices.from_errors(errors, x, features: names)
+    assert [%{text: "m7" <> _}] = r.found
+    assert Enum.any?(r.findings, &(&1.id == "concentrated" and &1.title =~ "m7"))
+    assert [_ | _] = Slices.from_errors(errors, x, discover: true).found
+
+    even = for i <- 0..299, do: rem(i, 5) / 5
+    assert [%{id: "even", detail: detail}] = Slices.from_errors(even, x, features: names).findings
+    assert detail =~ "conditions searched (one at a time: with over 200 columns, not in pairs)"
+
+    # Without names nothing is searched, and it says so.
+    r = Slices.from_errors(errors, x)
+    assert r.found == []
+    assert [%{id: "even", detail: detail}] = r.findings
+    assert detail =~ "The 240 columns of x were not searched"
+    refute hd(Slices.from_errors(even, x[[.., 0..9]]).findings).detail =~ "not searched"
+  end
+
+  test "named classes are classes, however many" do
+    y = Nx.remainder(Nx.iota({240}), 60)
+    x = Nx.iota({240, 1}, type: :f32)
+    assert Slices.setup!(x, y, [], "test").task == :regression
+    names = for c <- 0..59, do: "c#{c}"
+    assert Slices.setup!(x, y, [classes: names], "test").task == :classification
   end
 end
 

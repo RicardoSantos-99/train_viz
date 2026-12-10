@@ -213,7 +213,35 @@ defmodule Tycho.BrowserTest do
         K.Attribution.new(text_model, tx, [text: uncut.(text), id: id.(:text_uncut)] ++ bare)
     ]
 
+    # Fourteen classes, one with a name of markup: more than the colors there are, and more
+    # than a matrix of large cells or a table of probabilities holds. And people who are in
+    # both sets.
+    many = ["<b>zero</b>"] ++ for(c <- 1..13, do: "kind #{c}")
+    my = for(i <- 0..119, do: rem(i, 14)) |> Nx.tensor()
+
+    many_model =
+      Axon.input("x", shape: {nil, 2})
+      |> Axon.dense(8, activation: :tanh)
+      |> Axon.dense(14, activation: :softmax)
+
+    of_many = &[classes: many, id: id.(&1), run: "many"]
+    who = for i <- 0..119, do: "p#{div(i, 4)}"
+
+    many_classes = [
+      many_confusion: K.Confusion.new(many_model, x, my, of_many.(:many_confusion)),
+      many_embeddings: K.Embeddings.new(many_model, x, my, of_many.(:many_embeddings)),
+      many_examples: K.Examples.new(many_model, x, my, of_many.(:many_examples)),
+      many_slices: K.Slices.new(many_model, x, my, [min_size: 5] ++ of_many.(:many_slices))
+    ]
+
     others = [
+      data_groups:
+        K.Data.new(x, my,
+          classes: many,
+          test: {x[0..29], my[0..29]},
+          group: {"person", who},
+          test_group: Enum.take(who, 30)
+        ),
       text_regression:
         K.Regression.new(
           text_reg,
@@ -293,7 +321,7 @@ defmodule Tycho.BrowserTest do
       generations: K.Generations.new(id: id.(:generations), range: {0, 1})
     ]
 
-    widgets = training ++ texts ++ others
+    widgets = training ++ texts ++ many_classes ++ others
     first = Map.new(widgets, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
     flush()
 
@@ -338,7 +366,11 @@ defmodule Tycho.BrowserTest do
       end)
     end
 
-    for {m, template, run} <- [{img_model, {1, 28, 28, 1}, "g"}, {res_model, {1, 6, 6, 1}, "res"}] do
+    for {m, template, run} <- [
+          {img_model, {1, 28, 28, 1}, "g"},
+          {res_model, {1, 6, 6, 1}, "res"},
+          {many_model, {1, 2}, "many"}
+        ] do
       {init_fn, _} = Axon.build(m, seed: 0)
       params = init_fn.(Nx.template(template, :f32), Axon.ModelState.empty()).data
       Tycho.emit(%{}, %{type: :start, run: run, epoch: 0, params: params})
@@ -454,7 +486,7 @@ defmodule Tycho.BrowserTest do
 
     # The widgets that follow a training did receive its events, and show them.
     for kind <-
-          (Keyword.keys(training ++ texts) -- [:samples]) ++
+          (Keyword.keys(training ++ texts ++ many_classes) -- [:samples]) ++
             [:regression, :text_regression, :seeds, :graph_image, :graph_map] do
       live = result["widgets"]["#{kind}-live"]
       assert live["events"] > 0, "#{kind} got no events"
@@ -467,6 +499,11 @@ defmodule Tycho.BrowserTest do
       content = result["widgets"]["#{kind}-last"]["content"]
       assert content =~ ~r/(good|awful|so|long|film)/, "#{kind} shows no sentence: #{content}"
     end
+
+    content = &result["widgets"]["#{&1}-last"]["content"]
+    assert content.(:many_confusion) =~ "Most often confused"
+    for kind <- [:many_confusion, :many_embeddings], do: assert(content.(kind) =~ "<b>zero</b>")
+    assert content.(:data_groups) =~ "The same person in train and test"
 
     # Fed event by event, a widget ends where the same widget opened at the end starts.
     differ =

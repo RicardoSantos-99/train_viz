@@ -32,6 +32,7 @@ do about it. The tabs below hold the details:
 
 | Finding | Why it matters | What to do |
 |---|---|---|
+| The same person (game, machine...) in train and test | the model can learn to recognize who it is instead of what is asked | split by person: [below](#the-same-person-on-both-sides) |
 | Test rows also in training | the test score overstates how the model does on new data | remove them from one side |
 | A feature that gives the class away | it may be measured after the fact, and not be there when predicting | ask when it is known; drop it, or take a rule on it as the score to beat |
 | Other shares of the classes in the test set | the probabilities and the threshold learned are off there, and the two accuracies cannot be compared | look at the recall of each class; check the split |
@@ -43,6 +44,7 @@ do about it. The tabs below hold the details:
 | Unbalanced classes | accuracy can look fine while rare classes are ignored | watch per-class recall; class weights or resampling |
 | Duplicated rows | copies weigh more in the loss | usually harmless; many of them mean a join or append went wrong |
 | Constant features | no information | drop them |
+| More columns than rows | a network can tell the training rows apart by chance alone | fewer columns, a strong weight decay, and a test set that is not touched |
 | Pixels not scaled | networks train better on inputs around 0 to 1 | divide by the maximum |
 
 `Tycho.Data.check/3` returns the same report as a map, without Kino: useful in a
@@ -53,6 +55,49 @@ Statistics, histograms, outliers and mean images come from a sample of the rows
 leakage and class counts always cover every row. On the binary backend all of MNIST,
 train and test, takes about two seconds. Duplicates are exact copies, byte for byte:
 near-duplicates (the same photo, resized) are not found.
+
+Whole numbers are read as classes up to 20 different ones, and as a numeric target beyond
+that. With names (`classes:`) or `task: :classification` they are classes however many.
+
+## The same person on both sides
+
+In a public dataset on Parkinson's disease, 252 people had their voice recorded, three times
+each. Split the 756 recordings at random, as one does with any table, and some 178 of the 189
+test rows are of people who are also in the training set. The network gets 89.3% of them right.
+Split by person, it gets 81.0% (8 trainings of each): the rest was knowing the voice, and not
+the disease. Both look like sound splits, with no row repeated. Only who made the recording
+tells them apart, so say it:
+
+```elixir
+Tycho.Kino.Data.new(x, y,
+  test: {x_test, y_test},
+  group: {"person", person},
+  test_group: test_person
+)
+```
+
+> **The same person in train and test.** 180 of the 189 test rows (95.2%) are of a person with
+> rows in the training set too: 138 of the 141 in the test set (10, 60, 69, 125, 110...).
+
+`group:` takes a label per row of `x` (a list or a tensor) and `test_group:` one per row of
+the test set. A column of `x`, `{:feature, "id"}`, or a function of the row answers for both.
+Without a test set it says how many different ones there are, which is how many independent
+examples a split has to deal out. The same `group:` goes in `Tycho.Slices` and
+`Tycho.Versus`, whose margins count people and not recordings.
+
+The split itself, by person:
+
+```elixir
+{test_people, _} = person |> Enum.uniq() |> Enum.shuffle() |> Enum.split(63)
+test_people = MapSet.new(test_people)
+
+{test_rows, train_rows} =
+  person
+  |> Enum.with_index()
+  |> Enum.split_with(fn {p, _} -> MapSet.member?(test_people, p) end)
+
+x_test = Nx.take(x, Nx.tensor(Enum.map(test_rows, &elem(&1, 1))))
+```
 
 ## A feature that knows too much
 

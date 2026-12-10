@@ -73,7 +73,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           id: id,
           x: xs,
           labels: labels,
-          opts: Keyword.take(opts, [:bins])
+          opts: Keyword.take(opts, [:bins, :classes])
         })
 
       relay = Tycho.Kino.Relay.start(widget)

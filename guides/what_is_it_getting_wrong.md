@@ -16,7 +16,9 @@ default), the widget records the probability the network gives to each example's
 and sorts the examples into categories:
 
   * **probably mislabeled**: the network keeps preferring another class (a negative
-    *area under the margin*, Pleiss et al., 2020), confidently;
+    *area under the margin*, Pleiss et al., 2020), confidently. When that happens to most
+    examples of a class, their labels are hardly all wrong: the model has not learned the
+    class, usually a rare one. They go to the next categories, and the widget names it;
   * **never learned**: never right, without being sure of another class: border cases,
     or a network too small for them;
   * **forgotten**: right at some epoch, wrong at the end;

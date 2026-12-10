@@ -43,6 +43,15 @@ defmodule Tycho.Calibration do
   accuracy holds while the NLL climbs back: the confidence has outgrown the
   correctness. `findings` points out the epoch where it starts.
 
+  ## A model with one answer
+
+  With unbalanced classes, a network that has learned nothing is right as often as the
+  commonest class is common, and it can even be calibrated: one that says "healthy" to
+  everyone, with a confidence of 90%, where 90% are. `findings` tells it apart: when
+  every example gets the same answer (`one_answer`), when some classes are never the
+  answer though there are examples of them (`never_answered`), and when the answers are
+  right no more often than always giving the commonest would be (`no_better`).
+
   ## Temperature scaling
 
   The classic fix (Guo et al., 2017): divide the logits by one number `T`, fitted on a
@@ -58,6 +67,7 @@ defmodule Tycho.Calibration do
 
     * `:samples`: how many rows of `x` are followed (default 2000), evenly spaced;
     * `:bins`: how many confidence bins (default 15);
+    * `:classes`: the names of the classes, for the findings;
     * `:run`: only follow this run; `:id`: the listener id.
 
   `y` holds class indices (`{n}` or `{n, 1}`) or one-hot rows; the model outputs one
@@ -80,14 +90,16 @@ defmodule Tycho.Calibration do
   the probability of class 1, as a sigmoid gives) against labels (class indices, a list or
   a tensor, or one-hot rows):
 
-      %{n, accuracy, confidence, gap, ece, mce, nll, brier, bins, classes}
+      %{n, accuracy, confidence, gap, ece, mce, nll, brier, bins, classes, answers}
 
   `bins` is one map per bin, `%{from, to, count, right, confidence, accuracy}`
   (`confidence` and `accuracy` are `nil` in an empty bin); `classes` the ECE of each
-  class's probability (`nil` past #{@max_classes} classes).
+  class's probability (`nil` past #{@max_classes} classes); `answers` one map per class,
+  `%{class, examples, given}`: how many examples are of it and how many times it is the
+  answer (the class with the highest probability).
 
   Options: `:bins` (default #{@bins}); `:class` to measure one class's probability
-  instead of the top label (see the moduledoc).
+  instead of the top label (see the moduledoc); `:classes`, the names of the classes.
   """
   def measure(probs, labels, opts \\ []) do
     {probs, labels} = given!(probs, labels)
@@ -115,10 +127,12 @@ defmodule Tycho.Calibration do
         )
 
     count = bins!(opts)
+    names = names(opts[:classes], k)
     label = labels |> Nx.tensor(type: :s32) |> Nx.new_axis(1)
     onehot = Nx.equal(Nx.iota({n, k}, axis: 1), label)
     own = probs |> Nx.take_along_axis(label, axis: 1) |> Nx.reshape({n})
-    right = probs |> Nx.argmax(axis: 1) |> Nx.equal(Nx.reshape(label, {n}))
+    answer = Nx.argmax(probs, axis: 1)
+    right = Nx.equal(answer, Nx.reshape(label, {n}))
     confidence = Nx.reduce_max(probs, axes: [1])
 
     {values, hits} =
@@ -156,8 +170,21 @@ defmodule Tycho.Calibration do
       classes:
         if(k <= @max_classes and opts[:class] == nil and not Keyword.get(opts, :scaled, false),
           do: class_errors(probs, labels, count)
-        )
+        ),
+      answers: answers(labels, Nx.to_flat_list(answer), names)
     }
+  end
+
+  defp names(names, k), do: for(c <- 0..(k - 1), do: name(names && Enum.at(names, c), c))
+
+  defp name(nil, c), do: "class #{c}"
+  defp name(name, _c), do: to_string(name)
+
+  defp answers(labels, given, names) do
+    [examples, given] = Enum.map([labels, given], &Enum.frequencies/1)
+
+    for {name, c} <- Enum.with_index(names),
+        do: %{class: name, examples: Map.get(examples, c, 0), given: Map.get(given, c, 0)}
   end
 
   # What was given, as one column per class and a list of class indices.
@@ -374,10 +401,97 @@ defmodule Tycho.Calibration do
   def findings(_metrics, nil), do: []
 
   def findings(metrics, last) do
-    [gap_finding(last), rising_finding(metrics), temperature_finding(last)]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.sort_by(&@levels[&1.level])
+    case answer_finding(last) do
+      # Of a model that says the same of everyone, how sure it says it tells nothing.
+      %{id: "one_answer"} = one ->
+        [one]
+
+      answers ->
+        [answers, gap_finding(last), rising_finding(metrics), temperature_finding(last)]
+        |> Enum.reject(&is_nil/1)
+        |> Enum.sort_by(&@levels[&1.level])
+    end
   end
+
+  # With so few examples, a class without an answer is no surprise.
+  @few 10
+
+  defp answer_finding(%{answers: answers, n: n, accuracy: accuracy}) when n >= 2 * @few do
+    common = Enum.max_by(answers, & &1.examples)
+    base = common.examples / n
+    never = Enum.filter(answers, &(&1.given == 0 and &1.examples >= @few))
+    always = "always saying #{common.class} would be right #{pct(base)} of the time"
+
+    cond do
+      # All of one class: nothing to tell apart.
+      common.examples == n ->
+        nil
+
+      one = Enum.find(answers, &(&1.given == n)) ->
+        "one_answer"
+        |> finding(
+          "warning",
+          "The same answer to every example: #{one.class}",
+          "All #{n} got it, and #{one.examples} are of it: the accuracy (#{pct(accuracy)}) is " <>
+            "its share of the examples" <>
+            if(one.examples == common.examples, do: ", the largest", else: "") <>
+            ". The answers tell no example from another."
+        )
+        |> Map.put(
+          :hint,
+          "At the start of a training it is common. If it stays: inputs that are not " <>
+            "standardized, a learning rate too high (dead units) or too low, or rows and " <>
+            "labels out of step. Then the balance of the classes: a weight in the loss, or " <>
+            "resampling." <>
+            if(length(answers) == 2,
+              do:
+                " With two classes the probabilities may still tell them apart: another " <>
+                  "threshold (Tycho.Kino.Decision) is then enough.",
+              else: ""
+            )
+        )
+
+      never != [] ->
+        rows = never |> Enum.map(& &1.examples) |> Enum.sum()
+
+        "never_answered"
+        |> finding(
+          "warning",
+          "Never its answer: #{few_names(never)}",
+          "#{rows} examples (#{pct(rows / n)}) are of #{those(never)}, all of them wrong. The " <>
+            "accuracy hides it: #{pct(accuracy)}, and #{always}."
+        )
+        |> Map.put(
+          :hint,
+          "Usually too few of them in training: a weight in the loss, resampling, or more " <>
+            "training. It trades errors: more of the common classes will be wrong."
+        )
+
+      accuracy <= base ->
+        finding(
+          "no_better",
+          "info",
+          "Right no more often than always saying #{common.class}",
+          "The accuracy is #{pct(accuracy)}, and #{always}. Its probabilities may still " <>
+            "tell the examples apart: look at them, not at the answers."
+        )
+
+      true ->
+        nil
+    end
+  end
+
+  defp answer_finding(_), do: nil
+
+  defp few_names(list) do
+    names =
+      list |> Enum.sort_by(&(-&1.examples)) |> Enum.take(3) |> Enum.map_join(", ", & &1.class)
+
+    if length(list) > 3, do: "#{names} and #{length(list) - 3} more", else: names
+  end
+
+  defp those([_]), do: "this class"
+  defp those(list), do: "these #{length(list)} classes"
 
   defp gap_finding(%{ece: ece, gap: gap, confidence: conf, accuracy: acc}) do
     said = "It says #{pct(conf)} on average, and is right #{pct(acc)} of the time"
@@ -443,23 +557,50 @@ defmodule Tycho.Calibration do
         "The validation NLL was lowest at #{epoch_name(best.epoch)} (#{num(best.nll)}) and " <>
           "is #{num(last.nll)} now, while the accuracy went from #{pct(best.accuracy)} " <>
           "to #{pct(last.accuracy)}: the training made the probabilities more extreme " <>
-          "more than it made the answers wrong.#{scaled} Stopping there, or temperature " <>
-          "scaling, keeps the answers with more honest probabilities."
+          "more than it made the answers wrong.#{scaled} " <>
+          if(last.accuracy > best.accuracy + 0.005,
+            do:
+              "Temperature scaling keeps the answers with more honest probabilities; " <>
+                "stopping there would give up the accuracy won since.",
+            else:
+              "Stopping there, or temperature scaling, keeps the answers with more honest " <>
+                "probabilities."
+          )
       )
     end
   end
 
   defp rising_finding(_metrics), do: nil
 
+  # It is fitted to lower the NLL, and the ECE does not always follow: a model can be
+  # calibrated on average and still pay for a few mistakes it was sure of.
   defp temperature_finding(%{temperature: %{t: t} = s}) when t > 1.2 or t < 0.83 do
-    finding(
-      "temperature",
-      "info",
-      "Temperature #{Float.round(t, 2)} would fix most of it",
-      "Dividing the logits by #{Float.round(t, 2)} brings ECE from #{num(s.ece)} to " <>
-        "#{num(s.ece_scaled)} and NLL from #{num(s.nll)} to #{num(s.nll_scaled)}, " <>
-        "without changing any prediction (fitted on these examples: check it on others)."
-    )
+    by = "Dividing the logits by #{Float.round(t, 2)}"
+    nll = "NLL from #{num(s.nll)} to #{num(s.nll_scaled)}"
+    same = "without changing any prediction (fitted on these examples: check it on others)"
+    name = "Temperature #{Float.round(t, 2)}"
+
+    cond do
+      s.ece_scaled <= 0.8 * s.ece ->
+        finding(
+          "temperature",
+          "info",
+          "#{name} would fix #{if(s.ece_scaled <= s.ece / 2, do: "most", else: "part")} of it",
+          "#{by} brings ECE from #{num(s.ece)} to #{num(s.ece_scaled)} and #{nll}, #{same}."
+        )
+
+      s.nll_scaled <= 0.95 * s.nll ->
+        finding(
+          "temperature",
+          "info",
+          "#{name} would make its mistakes cost less",
+          "#{by} brings #{nll}, #{same}. It does not calibrate it: the ECE goes from " <>
+            "#{num(s.ece)} to #{num(s.ece_scaled)}."
+        )
+
+      true ->
+        nil
+    end
   end
 
   defp temperature_finding(_), do: nil
@@ -482,10 +623,10 @@ defmodule Tycho.Calibration do
   moduledoc.
   """
   def track(model, x, y, opts \\ []) do
-    Tycho.Args.options!(opts, ~w(samples bins id run)a, "Tycho.Calibration.track/4")
+    Tycho.Args.options!(opts, ~w(samples bins classes id run)a, "Tycho.Calibration.track/4")
     {x, labels, indices} = prepare!(model, x, y, opts, "Tycho.Calibration")
     predict = Tycho.Predict.build(model, indices)
-    measure_opts = Keyword.take(opts, [:bins])
+    measure_opts = Keyword.take(opts, [:bins, :classes])
     id = Keyword.get(opts, :id, {__MODULE__, make_ref()})
     {:ok, agent} = Agent.start(fn -> [] end)
 

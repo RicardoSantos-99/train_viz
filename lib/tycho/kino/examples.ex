@@ -366,12 +366,13 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       do: %{epoch: obs.epoch, p: Enum.map(obs.p, &round3/1), predicted: obs.predicted}
 
     # Column by column, which is much smaller than a map per example.
-    defp client_stats(%{examples: examples, counts: counts, epochs: epochs}) do
+    defp client_stats(%{examples: examples, counts: counts, epochs: epochs} = result) do
       pick = fn key, f -> Enum.map(examples, &f.(Map.fetch!(&1, key))) end
       id = & &1
 
       %{
         epochs: length(epochs),
+        unlearned: result.unlearned,
         counts: Map.new(counts, fn {k, v} -> {Atom.to_string(k), v} end),
         category: pick.(:category, &Atom.to_string/1),
         aum: pick.(:aum, &round3/1),

@@ -15,7 +15,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     correlation with it.
 
     Options: those of `Tycho.Data.check/3` (`:test`, `:features`, `:classes`,
-    `:image`, `:text`, `:test_text`, `:tokens`, `:samples`, `:task`).
+    `:image`, `:text`, `:test_text`, `:group`, `:test_group`, `:tokens`, `:samples`,
+    `:task`).
     """
 
     use Kino.JS
@@ -99,6 +100,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         pixels: r.pixels,
         duplicates: Map.update!(r.duplicates, :merged, &(&1 && Map.delete(&1, :texts))),
         leakage: r.leakage,
+        groups: r.groups,
         outliers: r.outliers,
         tokens: r.tokens,
         separations: Enum.take(r.separations, 10),
@@ -168,7 +170,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp labels(_y, _rows, nil), do: nil
 
     defp labels(y, rows, names) do
-      case Tycho.Embeddings.labels(y) do
+      case Tycho.Embeddings.labels(y, true) do
         {:classes, all} ->
           all = List.to_tuple(all)
           Enum.map(rows, &Map.get(names, elem(all, &1), to_string(elem(all, &1))))

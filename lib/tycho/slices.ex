@@ -65,8 +65,10 @@ defmodule Tycho.Slices do
   through their examples is left out. It is a pointer to where to look, not a proof: on a
   small set some of what it finds is chance.
 
-  Only for tabular data (a 2-D `x` with up to 200 columns): on images the given groups
-  are measured, and nothing is searched. When `x` holds ids of words or items (see
+  Only for tabular data (a 2-D `x`): on images the given groups are measured, and nothing is
+  searched. Past 200 columns the conditions are tried one at a time and not in pairs (there
+  would be millions), and only when the columns have names (`:features`) or with
+  `discover: true`: the pixels of an image laid flat say nothing one by one. When `x` holds ids of words or items (see
   `Tycho.Data`), only the groups given with `:by` are combined: "word 7 ≤ 412" is not
   something to act on. `discover: true` searches its columns all the same.
 
@@ -167,7 +169,9 @@ defmodule Tycho.Slices do
     # A count of examples that are wrong, shown as a percentage, or an amount?
     rate? = rate?(task, y, error)
 
-    flat = Nx.reshape(x, {n, :auto})
+    # The columns are read one by one: on a device each would compile a slice of its own.
+    flat = if Nx.rank(x) == 2, do: Nx.backend_copy(x, Nx.BinaryBackend), else: x
+    flat = Nx.reshape(flat, {n, :auto})
     columns = Nx.axis_size(flat, 1)
     names = feature_names(opts[:features], columns)
     classes = opts[:classes] && Enum.map(opts[:classes], &to_string/1)
@@ -197,7 +201,11 @@ defmodule Tycho.Slices do
       do: raise(ArgumentError, "top: must be a count, got: #{inspect(top)}")
 
     discover = Keyword.get(opts, :discover, :auto)
-    table? = Nx.rank(x) == 2 and columns <= @max_columns
+    # A wide table is searched by one condition at a time (its pairs are millions), and
+    # only when its columns have names: a pixel says nothing.
+    wide? = columns > @max_columns
+    named? = opts[:features] != nil or discover == true
+    table? = Nx.rank(x) == 2 and (not wide? or named?)
     # A range of ids says nothing ("word 7 ≤ 412"), unless asked; the groups given do, and
     # so does the text they stand for.
     ids? = table? and discover == :auto and Tycho.Data.tokens?(x, opts)
@@ -230,6 +238,8 @@ defmodule Tycho.Slices do
       confirm: confirm,
       candidates: candidates,
       searched: searchable,
+      pairs: not (columns? and wide?),
+      unsearched: if(Nx.rank(x) == 2 and wide? and not named? and discover != false, do: columns),
       text: text && text |> Text.for_client() |> List.to_tuple(),
       min_size: min_size,
       top: top,
@@ -243,7 +253,7 @@ defmodule Tycho.Slices do
     y = Tycho.Args.tensor!(y, "y")
     Tycho.Args.same_rows!(x, y)
 
-    case task!(y, Keyword.get(opts, :task, :auto)) do
+    case task!(y, Keyword.get(opts, :task, :auto), opts[:classes] != nil) do
       :classification -> {:classification, Tycho.Examples.labels!(y, who)}
       :regression -> {:regression, Tycho.Regression.targets!(y, opts)}
     end
@@ -342,7 +352,7 @@ defmodule Tycho.Slices do
           inspect(other)
       )
 
-  defp task!(y, :auto) do
+  defp task!(y, :auto, named?) do
     case Nx.shape(y) do
       {_, k} when k > 1 ->
         :classification
@@ -351,15 +361,15 @@ defmodule Tycho.Slices do
         values = y |> Nx.flatten() |> Nx.to_list()
 
         if Enum.all?(values, &(is_number(&1) and &1 >= 0 and &1 == round(&1))) and
-             length(Enum.uniq(values)) <= 50,
+             (named? or length(Enum.uniq(values)) <= 50),
            do: :classification,
            else: :regression
     end
   end
 
-  defp task!(_y, task) when task in [:classification, :regression], do: task
+  defp task!(_y, task, _named?) when task in [:classification, :regression], do: task
 
-  defp task!(_y, task),
+  defp task!(_y, task, _named?),
     do:
       raise(
         ArgumentError,
@@ -1030,7 +1040,7 @@ defmodule Tycho.Slices do
       {sum, count} = Map.get(inside, unit, {0.0, 0})
       {sum, total, count / size}
     end
-    |> Permutation.z(scale.step)
+    |> Permutation.z(scale.step, 2.0)
   end
 
   # The bound a slice must pass: the z that chance reaches in one search out of twenty
@@ -1048,7 +1058,8 @@ defmodule Tycho.Slices do
   def tried(setup) do
     vars = setup.candidates |> Enum.frequencies_by(& &1.var) |> Map.values()
     m = length(setup.candidates)
-    sides(setup) * max(1, m + div(m * m - Enum.sum(for(f <- vars, do: f * f)), 2))
+    pairs = if setup.pairs, do: div(m * m - Enum.sum(for(f <- vars, do: f * f)), 2), else: 0
+    sides(setup) * max(1, m + pairs)
   end
 
   defp sides(setup), do: Map.get(setup, :sides, 1)
@@ -1134,7 +1145,7 @@ defmodule Tycho.Slices do
       end
 
       pairs =
-        for {a, i} <- Enum.with_index(singles),
+        for {a, i} <- if(setup.pairs, do: Enum.with_index(singles), else: []),
             b <- Enum.drop(singles, i + 1),
             a.var != b.var,
             max(a.error, b.error) > mu,
@@ -1342,12 +1353,18 @@ defmodule Tycho.Slices do
             count >= 10,
             se = standard_error(last, gi, j, g),
             se != nil,
-            do: %{label: Enum.at(g.labels, j), se: se, errors: Enum.map(series, &Enum.at(&1, 1))}
+            do: %{
+              label: Enum.at(g.labels, j),
+              se: se,
+              count: if(setup.rate?, do: count),
+              errors: Enum.map(series, &Enum.at(&1, 1)),
+              default: default(series, observations, g, setup)
+            }
           ),
         hits =
           for(
             x <- groups,
-            {_, at} = best(x.errors, window),
+            {_, at} <- List.wrap(best(x, window)),
             change = change(x, at, window, overall),
             worse?(change, setup, last),
             do: Map.put(change, :at, at)
@@ -1392,6 +1409,7 @@ defmodule Tycho.Slices do
 
   defp while_the_average(%{overall_before: before, overall_now: now}, setup, last) do
     cond do
+      value(setup, now) == value(setup, before) -> " while the average held"
       now <= before -> " while the average improved"
       now - before <= threshold(setup, before, last) -> " while the average held"
       true -> ", more than the average"
@@ -1405,13 +1423,22 @@ defmodule Tycho.Slices do
 
     %{
       label: x.label,
-      se: x.se,
+      se: max(x.se, rate_error(before.(x.errors), x)),
       before: before.(x.errors),
       now: now.(x.errors),
       rise: now.(x.errors) - before.(x.errors),
       overall_before: before.(overall),
       overall_now: now.(overall)
     }
+  end
+
+  # Of a rate. With all the examples right, or all wrong, the spread of the errors is 0, as
+  # if there were no luck in it: one more of each gives it back (Agresti and Coull).
+  defp rate_error(_error, %{count: nil}), do: 0.0
+
+  defp rate_error(error, %{count: n}) do
+    p = (error * n + 1) / (n + 2)
+    :math.sqrt(p * (1 - p) / (n + 2))
   end
 
   defp worse?(c, setup, last) do
@@ -1422,13 +1449,29 @@ defmodule Tycho.Slices do
       (c.now > c.overall_now or not signed?(last.error, last.typical))
   end
 
-  defp best(values, window) do
+  defp best(%{errors: values, default: default}, window) do
     values
+    |> Enum.zip(default)
     |> Enum.chunk_every(min(window, length(values)), 1, :discard)
     |> Enum.with_index()
-    |> Enum.map(fn {chunk, i} -> {mean(chunk), i + length(chunk) - 1} end)
-    |> Enum.min_by(&elem(&1, 0))
+    |> Enum.reject(fn {chunk, _} -> Enum.any?(chunk, &elem(&1, 1)) end)
+    |> Enum.map(fn {chunk, i} ->
+      {chunk |> Enum.map(&elem(&1, 0)) |> mean(), i + length(chunk) - 1}
+    end)
+    |> Enum.min_by(&elem(&1, 0), fn -> nil end)
   end
+
+  # At which epochs a class was the answer to nearly everything: hardly wrong itself, and
+  # the rest nearly all wrong. A network starts there when one class is the commonest, and
+  # leaving it behind is learning, not getting worse at that class.
+  defp default(series, observations, %{var: "class"}, %{rate?: true, n: n}) do
+    for {[count, error, _], obs} <- Enum.zip(series, observations) do
+      others = n - count
+      others > 0 and error <= 0.1 and (obs.error * n - error * count) / others >= 0.9
+    end
+  end
+
+  defp default(series, _observations, _g, _setup), do: Enum.map(series, fn _ -> false end)
 
   defp threshold(%{rate?: true}, _best, _last), do: 0.02
 
@@ -1597,7 +1640,7 @@ defmodule Tycho.Slices do
   defp even_finding(last, setup) do
     searched =
       if setup.searched,
-        do: " nor among the #{length(setup.candidates)} conditions searched",
+        do: " nor among the #{length(setup.candidates)} conditions searched#{alone(setup)}",
         else: ""
 
     few? = setup.searched and too_few_units?(setup)
@@ -1614,9 +1657,21 @@ defmodule Tycho.Slices do
               " But with rows from #{setup.units.count} groups only (#{setup.units.name}), no " <>
                 "slice searched could be told from chance.",
             else: ""
-          )
+          ) <> unsearched(setup)
     }
   end
+
+  @doc false
+  def alone(%{pairs: true}), do: ""
+  def alone(_setup), do: " (one at a time: with over #{@max_columns} columns, not in pairs)"
+
+  @doc false
+  def unsearched(%{unsearched: nil}), do: ""
+
+  def unsearched(%{unsearched: columns}),
+    do:
+      " The #{columns} columns of x were not searched: over #{@max_columns}, they need names " <>
+        "(features:) or discover: true."
 
   defp above_text(%{lift: nil}), do: ""
   defp above_text(%{lift: l}), do: " (#{:erlang.float_to_binary(l, decimals: 1)}×)"

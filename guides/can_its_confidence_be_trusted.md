@@ -74,7 +74,10 @@ its own loss by making its probabilities more extreme, not by being right more o
 The widget says from which epoch ("Confidence outgrew correctness from epoch 31").
 
 Stopping there (early stopping on the validation loss, not on the accuracy) keeps
-honest probabilities. So does what follows.
+honest probabilities. So does what follows, which costs no accuracy: when the accuracy was
+still rising after that epoch, stopping there gives up what it won since (see [Is it
+generalizing?](generalizing.md#the-loss-climbs-and-the-accuracy-too)), and the finding says
+so.
 
 ## Temperature scaling
 
@@ -98,10 +101,32 @@ Fit `T` on one set and judge it on another: on the set it was fitted to, it alwa
 a little better than it is. `scale/2` takes probabilities (it takes their log as the
 logits); dividing the logits of the model's last layer by `T` is the same.
 
+It says "would fix most of it" when the ECE would at least halve, and "part of it" from a
+fifth less. When only the mistakes would cost less (a lower NLL at about the same ECE), it
+says that.
+
 When `T` does not fix it (the reliability bars far from the diagonal in a shape a
 single number cannot bend), the miscalibration differs between kinds of examples:
 look at it class by class, and at the examples it is most confidently wrong about
 (`Tycho.Kino.Examples`, its "mislabeled" and "never learned" tabs).
+
+## A model with one answer
+
+Of 1003 photos of skin in a public dataset, 67% are moles. A network that calls every one of
+them a mole, with 67% of confidence, is perfectly calibrated and of no use. Neither number
+says so, and the findings do:
+
+> **The same answer to every example: mole.** All 1003 got it, and 671 are of it: the
+> accuracy (66.9%) is its share of the examples, the largest. The answers tell no example
+> from another.
+
+More often it is some of the classes. Trained for 10 epochs, a small network is right 67.1%
+of the time and never answers melanoma, nor three other classes ("Never its answer"; a class
+counts from 10 examples on). Training longer brings some of them back, and a weight in the
+loss more of them, as a trade: over 30 epochs, with the square root of how rare each class is
+as its weight, the share of the melanomas it finds went from 13% to 56%, and that of wrong
+answers overall from 28.4% to 34.7% (3 trainings of each). Which of the two is the better
+model is not in the numbers: it is in what a missed melanoma costs.
 
 [`calibration.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/calibration.livemd) shows all of this on a small network that becomes
 overconfident.
