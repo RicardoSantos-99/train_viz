@@ -252,4 +252,5 @@ The reported findings are events, so a recording keeps them, `Tycho.diagnose("ru
 reads the diagnosis back from the file, the HTML report opens with it, and the terminal
 (`Tycho.Terminal`) prints the new ones as they appear.
 
-[`slices.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/slices.livemd) shows all of this on the 1994 US census.
+[`slices.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/slices.livemd) shows all of this on the 1994 US census, and
+[`texts.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/texts.livemd) on film reviews.

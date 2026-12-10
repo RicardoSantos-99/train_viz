@@ -15,6 +15,7 @@
   * **Different texts that became the same row**: with `text:` and `test_text:`, the data check
     takes for copies only the rows that say the same, and tells apart those that only share
     their ids, which looked like wrong labels.
+  * `notebooks/texts.livemd` does all of this on film reviews.
 * **`Tycho.Versus` counts the luck of the seed**: several runs of each, `[old: [run_1, run_2,
   run_3], new: [...]]` in `models/4` and `compare/2`, compare two ways of training and not two
   trained models. The margin is over the examples and over the runs, `paired: true` says that

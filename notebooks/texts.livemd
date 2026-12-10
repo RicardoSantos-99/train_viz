@@ -1,0 +1,266 @@
+# Texts: which words, and which sentences
+
+```elixir
+Mix.install([
+  {:tycho, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:req, "~> 0.5"},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+A network reads a text as a row of ids. "38, 5, 1, 2" says nothing to a person, so neither
+does a list of the rows it gets wrong. This notebook trains a small network to tell good film
+reviews from bad ones, says what each row says with `text:`, and asks what it gets wrong, by
+which words, and whether a fix for it works.
+
+## Data
+
+The Stanford Sentiment Treebank (Socher et al., 2013) with two classes, SST-2: sentences of
+film reviews, 6920 to train with and 1821 to test.
+
+```elixir
+url = "https://huggingface.co/datasets/SetFit/sst2/resolve/main/"
+
+[train, test] =
+  for name <- ["train.jsonl", "test.jsonl"] do
+    Req.get!(url <> name, decode_body: false).body
+    |> String.split("\n", trim: true)
+    |> Enum.map(&Jason.decode!/1)
+  end
+
+Enum.take(test, 3)
+```
+
+Words are cut at the spaces (the dataset comes with the punctuation apart). Those seen at
+least 3 times in training get an id each, from 2. The others share the id 1, and 0 fills the
+rows up to 30 words.
+
+```elixir
+defmodule Words do
+  @length 30
+
+  def vocabulary(texts) do
+    texts
+    |> Enum.flat_map(&String.split/1)
+    |> Enum.frequencies()
+    |> Enum.filter(fn {_word, count} -> count >= 3 end)
+    |> Enum.sort_by(fn {word, count} -> {-count, word} end)
+    |> Enum.with_index(2)
+    |> Map.new(fn {{word, _}, id} -> {word, id} end)
+  end
+
+  def ids(texts, vocabulary) do
+    for text <- texts do
+      ids = text |> String.split() |> Enum.take(@length) |> Enum.map(&Map.get(vocabulary, &1, 1))
+      ids ++ List.duplicate(0, @length - length(ids))
+    end
+    |> Nx.tensor(type: :s32)
+  end
+end
+
+classes = ["negative", "positive"]
+[text_train, text_test] = for set <- [train, test], do: Enum.map(set, & &1["text"])
+[y_train, y_test] = for set <- [train, test], do: Nx.tensor(Enum.map(set, & &1["label"]))
+
+vocabulary = Words.vocabulary(text_train)
+x_train = Words.ids(text_train, vocabulary)
+x_test = Words.ids(text_test, vocabulary)
+{map_size(vocabulary), Nx.shape(x_train), Nx.shape(x_test)}
+```
+
+## Before training
+
+```elixir
+Tycho.Kino.Data.new(x_train, y_train,
+  classes: classes,
+  text: text_train,
+  test: {x_test, y_test},
+  test_text: text_test
+)
+```
+
+Little to worry about: 2 test sentences are in training too. The second finding needs the
+sentences to be told: 11 rows hold the ids of another text. "a well-executed spy-thriller ."
+and "a reality-snubbing hodgepodge ." are both "a, unknown, unknown, ." to the network, one of
+them good and the other bad. Without `text:` that would be one more copy with a wrong label.
+
+## The model, and the widgets
+
+The average of one vector of 16 numbers per word, and a layer on top: the order of the words
+is lost on purpose.
+
+```elixir
+build = fn words ->
+  Axon.input("words", shape: {nil, 30})
+  |> Axon.embedding(words, 16)
+  |> Axon.nx(&Nx.mean(&1, axes: [1]))
+  |> Axon.dense(2, activation: :softmax)
+end
+
+model = build.(map_size(vocabulary) + 2)
+```
+
+For whom it fails. With `text:`, the groups searched are the length of the sentences and the
+words in them:
+
+```elixir
+Tycho.Kino.Slices.new(model, x_test, y_test, classes: classes, text: text_test, run: "reviews")
+```
+
+The sentences of each kind of mistake. Click a cell of the matrix to read them:
+
+```elixir
+Tycho.Kino.Confusion.new(model, x_test, y_test, classes: classes, text: text_test, run: "reviews")
+```
+
+And what each word weighs, in four sentences of the test set:
+
+```elixir
+picked = [225, 16, 52, 0]
+
+Tycho.Kino.Attribution.new(model, Nx.take(x_test, Nx.tensor(picked)),
+  y: Nx.take(y_test, Nx.tensor(picked)),
+  classes: classes,
+  text: Enum.map(picked, &Enum.at(text_test, &1)),
+  run: "reviews"
+)
+```
+
+## Training
+
+```elixir
+targets = Nx.equal(Nx.new_axis(y_train, 1), Nx.iota({1, 2}))
+batches = fn x -> Stream.zip(Nx.to_batched(x, 64), Nx.to_batched(targets, 64)) end
+
+trainer = fn model, seed ->
+  Axon.Loop.trainer(model, :categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 2.0e-3),
+    seed: seed,
+    log: 0
+  )
+end
+
+state =
+  trainer.(model, 0)
+  |> Tycho.Axon.attach(run: "reviews")
+  |> Axon.Loop.run(batches.(x_train), Axon.ModelState.empty(), epochs: 5)
+
+:ok
+```
+
+## What it gets wrong
+
+**The slice**: about 19.5% of the test sentences are wrong, and 60% of the good reviews with
+"n't". It is 38 sentences, and the widget shows some of them: "if your senses have n't been
+dulled by slasher films and gorefests..." is praise.
+
+**The words**: "emerges as something rare , an issue movie that 's so honest and keenly
+observed that it does n't feel like one ." is called negative, at 54%. "rare" and "honest"
+spoke against that (red), and "n't", "like" and "does" for it (blue): hover over "n't", and
+without it the sentence is positive, with "negative" at 38%. The network read a list of words,
+and two in three of the training sentences with "n't" are bad reviews.
+
+**The other negations**: "n't" was found because it has enough sentences of its own. The words
+that do the same can be asked for together:
+
+```elixir
+negations = ~w(not n't never no cannot without)
+probabilities = Axon.predict(model, state, x_test)
+
+found =
+  Tycho.Slices.find(probabilities, y_test, x_test,
+    classes: classes,
+    text: text_test,
+    by: [:class, {:word, negations}]
+  )
+
+for f <- found.findings, do: IO.puts("#{f.title}. #{f.detail}")
+:ok
+```
+
+128 good reviews with a negation, 42% of them wrong.
+
+## A fix, and whether it works
+
+An average cannot know what "not" goes with. An old trick tells it in the words themselves
+(after Das and Chen, 2001): the word after a negation becomes another word, so that "not good"
+is "not not_good", and "not_good" gets a vector of its own.
+
+```elixir
+mark = fn text ->
+  words = String.split(text)
+
+  [nil | words]
+  |> Enum.zip_with(words, fn before, word ->
+    if before in negations, do: "not_" <> word, else: word
+  end)
+  |> Enum.join(" ")
+end
+
+mark.(Enum.at(text_test, 225))
+```
+
+Is it better? One training of each would say which of the two networks is better, and another
+seed could change the answer. So four of each, on the same four seeds:
+
+```elixir
+wrong = fn texts_train, texts_test, seed ->
+  vocabulary = Words.vocabulary(texts_train)
+  model = build.(map_size(vocabulary) + 2)
+
+  state =
+    trainer.(model, seed)
+    |> Axon.Loop.run(batches.(Words.ids(texts_train, vocabulary)), Axon.ModelState.empty(), epochs: 5)
+
+  model
+  |> Axon.predict(state, Words.ids(texts_test, vocabulary))
+  |> Nx.argmax(axis: 1)
+  |> Nx.not_equal(y_test)
+end
+
+marked_train = Enum.map(text_train, mark)
+marked_test = Enum.map(text_test, mark)
+
+runs = [
+  plain: for(seed <- 0..3, do: wrong.(text_train, text_test, seed)),
+  marked: for(seed <- 0..3, do: wrong.(marked_train, marked_test, seed))
+]
+
+versus =
+  Tycho.Versus.compare(runs,
+    paired: true,
+    text: text_test,
+    by: [:length, {:word, negations}],
+    metric: "error rate"
+  )
+
+Tycho.Kino.Versus.new(versus)
+```
+
+Better in the four seeds, by 0.8 points of error: 18.7% against 19.5%. Small, and all of it
+where it should be: in the 337 sentences with a negation, 22.0% wrong against 26.3%, and in the
+others 18.0% for both. The examples below the chart are the sentences each gets right and the
+other does not: "it never fails to engage us ." is one of those gained.
+
+It is not solved. The sentence about the issue movie is now called positive, at 58%, but 22 of
+the 38 good reviews with "n't" are still wrong, and they were 23. What reads a sentence in
+order (a recurrent network, a transformer) is the next thing to try, and the same widgets show
+whether it does better there.
+
+## In short
+
+* `text:` says what each row of ids says, and the widgets show the sentences.
+* The weight of a word is how much the prediction moves without it.
+* The slices are searched by word and by length, and the words that mean the same can be
+  asked for as one.
+* What was found says what to fix, and `Tycho.Versus` whether the fix worked, and where.
+
+More in the guides `guides/why_this_prediction.md` and `guides/for_whom_does_it_fail.md`.

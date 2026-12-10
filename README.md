@@ -480,6 +480,9 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   the error by class, sex, marital status, the slices found, the cross of sex and
   income that the error by sex alone hides, and one diagnosis gathering the data check,
   the timing, calibration and slices, read back from the recording.
+* [`texts.livemd`](notebooks/texts.livemd) (*EXLA*): film reviews, good or bad, read by an average of word
+  embeddings: the slices find that it cannot read "n't", the weight of each word shows it
+  on a sentence, and a fix is measured over four seeds, with and without a negation.
 * [`calibration.livemd`](notebooks/calibration.livemd) (*EXLA*): a network too large for its data, trained
   too long: its accuracy holds while its confidence climbs, and temperature scaling,
   fitted on validation and judged on a test set, takes it back without changing an

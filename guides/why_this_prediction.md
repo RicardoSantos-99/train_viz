@@ -115,5 +115,6 @@ Attention weights say where a head read from, not why, nor what it did with it: 
 values and the layers after it decide that. They are one of the few places a
 transformer's working can be read directly, not an explanation of the output.
 
-Notebooks: [`convolutions.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/convolutions.livemd) (attributions on MNIST digits) and
+Notebooks: [`convolutions.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/convolutions.livemd) (attributions on MNIST digits),
+[`texts.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/texts.livemd) (which words made a film review look bad) and
 [`attention.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/attention.livemd) (a two-layer transformer learning to reverse a sequence).
