@@ -11,7 +11,7 @@ In a Livebook notebook:
 
 ```elixir
 Mix.install([
-  {:tycho, "~> 0.1"},
+  {:tycho, "~> 0.2"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])

@@ -1,29 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-10)
 
-* **Which way a metric is better can be said**: `modes: [regret: :min]` in
-  `Tycho.Axon.attach/2` (`modes={"regret": "min"}` in Python). It goes with the run's events
-  and recordings, so the best checkpoint, the curves, the comparisons, the runs table, the
-  reports, the forks, the searches and the experiments all agree. `Tycho.Kino.Curves` and
-  `Tycho.Kino.Compare` take `modes:` too, `Tycho.Runs.annotate/2` says it for a run already
-  recorded, and `Tycho.WhatIf` takes `mode:` next to `metric:`.
-* Without it, more names are known to be better when lower: `regret`, `cost`, `distance`,
-  `divergence`, `cross_entropy`, `nll`, `wer`, `brier`... Only `loss`, `error`, `mse`, `mae`
-  and `perplexity` were.
-* A metric whose name says nothing is still taken as better when higher, but no longer in
-  silence: what shows it says "highest" instead of "best", and a checkpoint or a fork that
-  decides by it logs a warning.
-* **Rows that go together** in `Tycho.Slices` and `Tycho.Kino.Slices`: `group: {"game", ids}`
-  says which rows are of the same game, patient or video. Their errors are alike, so taken
-  one by one chance looks like a finding. With it each slice gets a permutation test over
-  the groups, the uncertainty of the bars is over them, and the findings say how many they
-  come from. Without it, a slice found among errors that look like that says so.
-* **Any error in `Tycho.Slices`**, the larger the worse, negative too:
-  `Tycho.Slices.from_errors/3` takes one per row, as it is, and `error: fn prediction, truth
-  -> ... end` measures it in `find/4`, `track/4` and the widget, live. `metric:` names it.
-* **`confirm: 0.5`** keeps part of the rows aside and measures there each slice found: the
-  finding says both errors and whether it held. The rows of a `group:` stay on one side.
+Nothing was removed, and recordings made by 0.1 still open. A few numbers can look different
+on the same training: *Changed* and *Fixed* below say which, and why.
+
+**New**
+
 * **Two models on the same examples**: `Tycho.Versus` compares their errors one by one. It
   says which one errs less, by how much and how sure that is (`group:` counts the rows that
   go together as one), and searches where each beats the other, which two averages hide.
@@ -35,37 +18,66 @@
   of a pair draw the same luck (`:rand`, or `Tycho.Loop.key/1`), a change of a setting the
   training does not have is refused, and it is paused, stopped, checkpointed and trained on
   from a checkpoint as well.
-* **Dead neurons**: `Tycho.Health` and `Tycho.Kino.Health` say it from a quarter of a ReLU
-  layer (`some_dead`, a note), not only from half (`dead`, a warning), and `dead: 0.3` moves
-  the limit.
-* The counts of dead neurons say on how many rows they are, as on more of them there are
-  fewer. `Tycho.Kino.Histograms` takes `samples:` (a number, or `:all`), and its rows are
-  evenly spaced: it used the first 500, which in sorted data are all alike.
+* **Which way a metric is better can be said**: `modes: [regret: :min]` in
+  `Tycho.Axon.attach/2` (`modes={"regret": "min"}` in Python). It goes with the run's events
+  and recordings, so the best checkpoint, the curves, the comparisons, the runs table, the
+  reports, the forks, the searches and the experiments all agree. `Tycho.Kino.Curves` and
+  `Tycho.Kino.Compare` take `modes:` too, `Tycho.Runs.annotate/2` says it for a run already
+  recorded, and `Tycho.WhatIf` takes `mode:` next to `metric:`.
+* **Rows that go together** in `Tycho.Slices` and `Tycho.Kino.Slices`: `group: {"game", ids}`
+  says which rows are of the same game, patient or video. Their errors are alike, so taken
+  one by one chance looks like a finding. With it each slice gets a permutation test over
+  the groups, the uncertainty of the bars is over them, and the findings say how many they
+  come from. Without it, a slice found among errors that look like that says so.
+* **Any error in `Tycho.Slices`**, the larger the worse, negative too:
+  `Tycho.Slices.from_errors/3` takes one per row, as it is, and `error: fn prediction, truth
+  -> ... end` measures it in `find/4`, `track/4` and the widget, live. `metric:` names it.
+* **`confirm: 0.5`** keeps part of the rows aside and measures there each slice found: the
+  finding says both errors and whether it held. The rows of a `group:` stay on one side.
 * **A function in place of the model** in every widget and analysis that predicts: `fn params,
   x -> output end`, or `fn params, x, rows -> output end` with the index of each row, for what
   is not in the network, such as the moves a game allows (see *When the model is not the
   whole prediction* in Getting started).
-* `Tycho.Landscape` and `Tycho.Sharpness` take their `samples:` evenly spaced, as everything
-  else does: they used the first rows.
-* Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
-* Fixed: without `group:`, `Tycho.Slices` told slices from chance as if the errors were
-  normal. When few rows are wrong, or a few are wrong by far more than the rest, chance alone
-  passed: up to 25% of the searches found a slice in errors that depended on nothing, where
-  the docs promise 5%. The test now takes the errors as they are, and stays under it.
-* Fixed: the linear probe of `Tycho.Embeddings.linear/2` (the line under
-  `Tycho.Kino.Embeddings`) was judged on the rows it was fitted on, so a wide layer of noise
-  looked separable: 62% right with 10 classes drawn at random. Each row is now judged by the
-  fit without it. The numbers are lower than before, most of all in wide layers.
-* Fixed: a loss that became NaN raised nothing in a training that reports epochs and no steps.
-* Fixed: the branches of a `Tycho.Fork` trained on the default Nx backend and compiler, not on
-  those set in the process of the training they came from.
-* Fixed: a checkpoint kept the tensors of a struct that is not an `Nx.Container` where they
-  were, so one on an accelerator could not be read back from a recording.
-* Fixed: a training stopped by `Tycho.Control` (a button, the pruning of `Tycho.Search`) and
-  written by hand stopped again at its first check when run again, and the trials of a new
-  search with it, as their names repeat. A `:start` event now clears what was asked before
-  it, and so do `Tycho.Search` and `Tycho.Seeds` before each training. The docs said that
-  `prune:` needs `Tycho.Axon.attach/2`: `Tycho.Control.check/1` is enough.
+* **Dead neurons**: `Tycho.Health` and `Tycho.Kino.Health` say it from a quarter of a ReLU
+  layer (`some_dead`, a note), not only from half (`dead`, a warning), and `dead: 0.3` moves
+  the limit. The counts say on how many rows they are, as on more of them there are fewer.
+* `Tycho.Kino.Histograms` takes `samples:` (a number, or `:all`).
+
+**Changed**
+
+* More metrics are known to be better when lower: `regret`, `cost`, `distance`, `divergence`,
+  `cross_entropy`, `nll`, `wer`, `brier`... Only `loss`, `error`, `mse`, `mae` and
+  `perplexity` were. The best epoch and the best checkpoint of such a metric are now its
+  lowest.
+* A metric whose name says nothing is still taken as better when higher, but no longer in
+  silence: what shows it says "highest" instead of "best", and a checkpoint or a fork that
+  decides by it logs a warning.
+* `Tycho.Kino.Histograms`, `Tycho.Landscape` and `Tycho.Sharpness` take their `samples:`
+  evenly spaced, as everything else does. They used the first rows, which in sorted data are
+  all alike.
+
+**Fixed**
+
+* Without `group:`, `Tycho.Slices` told slices from chance as if the errors were normal. When
+  few rows are wrong, or a few are wrong by far more than the rest, chance alone passed: up to
+  25% of the searches found a slice in errors that depended on nothing, where the docs promise
+  5%. The test now takes the errors as they are, and stays under it. Some of the slices
+  that 0.1 found may be gone.
+* The linear probe of `Tycho.Embeddings.linear/2` (the line under `Tycho.Kino.Embeddings`)
+  was judged on the rows it was fitted on, so a wide layer of noise looked separable: 62%
+  right with 10 classes drawn at random. Each row is now judged by the fit without it. The
+  numbers are lower than before, most of all in wide layers.
+* A loss that became NaN raised nothing in a training that reports epochs and no steps.
+* The branches of a `Tycho.Fork` trained on the default Nx backend and compiler, not on those
+  set in the process of the training they came from.
+* A checkpoint kept the tensors of a struct that is not an `Nx.Container` where they were, so
+  one on an accelerator could not be read back from a recording.
+* A training stopped by `Tycho.Control` (a button, the pruning of `Tycho.Search`) and written
+  by hand stopped again at its first check when run again, and the trials of a new search
+  with it, as their names repeat. A `:start` event now clears what was asked before it, and so
+  do `Tycho.Search` and `Tycho.Seeds` before each training. The docs said that `prune:` needs
+  `Tycho.Axon.attach/2`: `Tycho.Control.check/1` is enough.
+* `Tycho.Terminal.start(health: false)` stopped at the first event.
 
 ## 0.1.1 (2026-12-09)
 

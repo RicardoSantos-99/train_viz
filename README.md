@@ -38,7 +38,7 @@ In Livebook:
 
 ```elixir
 Mix.install([
-  {:tycho, "~> 0.1"},
+  {:tycho, "~> 0.2"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -519,7 +519,7 @@ sections of *What it answers*; start with `guides/getting_started.md`.
 
 ## Stability
 
-Tycho is at 0.1. What is meant to stay as it is, with a deprecation first if it has to
+Tycho is at 0.2. What is meant to stay as it is, with a deprecation first if it has to
 change:
 
 * **the core**: `Tycho.emit/2` and `Tycho.listen/3`, `Tycho.Axon.attach/2`,
