@@ -47,7 +47,7 @@ point is right before the explosion, and a training needs a margin.
 
 XOR needs many steps to be learned, hence the 300; the default is 100. With few, the loss
 may not fall by more than the noise from batch to batch. The chart then says "no clear fall"
-instead of suggesting (and `result.clear` is `false`): try `steps: 60` to see it.
+instead of suggesting (and `result.clear` is `false`): try `steps: 40` to see it.
 
 ```elixir
 Tycho.Kino.LRFinder.new(run: "adam")
@@ -73,7 +73,7 @@ fraction of the time of a real training.
 ## Checking the suggestion
 
 Now we train for real with the suggested rate, ten times less and ten times more, all on
-the same chart. The suggestion should be among the fastest without being unstable.
+the same chart. The suggestion should learn well without being unstable.
 
 ```elixir
 Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
@@ -93,8 +93,9 @@ for {name, rate} <- [{"suggested ÷ 10", lr / 10}, {"suggested", lr}, {"suggeste
 end
 ```
 
-Usually ÷ 10 is clearly slower, and × 10 learns fast at first but is noisier and ends
-worse or at most similar. The test is a starting point, not an oracle: it is measured over a
+÷ 10 is clearly slower. × 10 is faster at first and ends about the same: on a problem this
+small there is room above the suggestion, which keeps a margin from the rates that explode.
+The test is a starting point, not an oracle: it is measured over a
 few batches with a rate that keeps changing, so nearby values (2× up or down) are just as
 reasonable.
 
