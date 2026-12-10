@@ -13,7 +13,10 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     Options:
       * `:model`, `:inputs`: a model and an `{n, features}` tensor of inputs, to check
-        dead ReLU neurons (dense chains);
+        dead ReLU neurons (dense chains). All the rows are used: on few of them, a neuron
+        that rarely fires looks dead;
+      * `:dead`: the share of a layer that must be dead for the warning (default 0.5); from
+        half of that share there is a lighter note;
       * `:loss`: name of the loss measurement (default `"loss"`);
       * `:group`: how alerts name the layers of a large model: `:auto` (default: by
         block beyond 16 layers), `false` or a function (see `Tycho.Blocks`);
@@ -30,7 +33,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(opts \\ []) do
       Tycho.Args.options!(
         opts,
-        ~w(model inputs loss group halt_on run id)a,
+        ~w(model inputs dead loss group halt_on run id)a,
         "Tycho.Kino.Health.new/1"
       )
 
@@ -39,7 +42,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
-          health: Tycho.Health.new(Keyword.take(opts, [:model, :inputs, :loss, :group])),
+          health: Tycho.Health.new(Keyword.take(opts, [:model, :inputs, :dead, :loss, :group])),
           halt_on: halt_on
         })
 

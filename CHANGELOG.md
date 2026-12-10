@@ -24,6 +24,12 @@
   -> ... end` measures it in `find/4`, `track/4` and the widget, live. `metric:` names it.
 * **`confirm: 0.5`** keeps part of the rows aside and measures there each slice found: the
   finding says both errors and whether it held. The rows of a `group:` stay on one side.
+* **Dead neurons**: `Tycho.Health` and `Tycho.Kino.Health` say it from a quarter of a ReLU
+  layer (`some_dead`, a note), not only from half (`dead`, a warning), and `dead: 0.3` moves
+  the limit.
+* The counts of dead neurons say on how many rows they are, as on more of them there are
+  fewer. `Tycho.Kino.Histograms` takes `samples:` (a number, or `:all`), and its rows are
+  evenly spaced: it used the first 500, which in sorted data are all alike.
 * Fixed: `Tycho.Terminal.start(health: false)` stopped at the first event.
 
 ## 0.1.1 (2026-12-09)

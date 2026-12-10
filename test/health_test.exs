@@ -113,6 +113,54 @@ defmodule Tycho.HealthTest do
     assert hd(Health.alerts(s)).level == "critical"
   end
 
+  test "dead neurons: a note from a quarter of a layer, a warning from half, or where told" do
+    topo = Tycho.Topology.new(1, [{6, :relu}, {1, :sigmoid}])
+
+    # Neurons that only fire for inputs above their threshold.
+    dead = fn s, epoch, count ->
+      thresholds = for i <- 1..6, do: if(i <= count, do: -100.0, else: 0.0)
+
+      params = %{
+        "dense_0" => %{"kernel" => Nx.broadcast(1.0, {1, 6}), "bias" => Nx.tensor(thresholds)},
+        "dense_1" => %{"kernel" => Nx.broadcast(1.0, {6, 1}), "bias" => Nx.tensor([0.0])}
+      }
+
+      Health.observe(s, %{}, %{type: :epoch, epoch: epoch, params: params})
+    end
+
+    few = Nx.iota({90, 1}, type: :f32)
+    active = fn s -> for(a <- Health.alerts(s), a.active, do: {a.id, a.level}) end
+    s = Health.new(model: topo, inputs: few)
+
+    assert s |> dead.(0, 1) |> active.() == []
+
+    # A third of the layer: it was silent.
+    s = dead.(s, 1, 2)
+    assert active.(s) == [{"some_dead", "info"}]
+    assert [%{detail: detail, since: "epoch 1"}] = Health.alerts(s)
+    assert detail =~ "dense_0 2/6 (33%) output zero on every one of the 90 rows"
+
+    s = dead.(s, 2, 3)
+    assert active.(s) == [{"dead", "warning"}]
+    s = dead.(s, 3, 0)
+    assert active.(s) == [] and length(Health.alerts(s)) == 2
+
+    # A limit of one's own moves both.
+    s = Health.new(model: topo, inputs: few, dead: 0.3)
+    assert s |> dead.(0, 2) |> active.() == [{"dead", "warning"}]
+    assert s |> dead.(0, 1) |> active.() == [{"some_dead", "info"}]
+    s = Health.new(model: topo, inputs: few, dead: 1)
+    assert s |> dead.(0, 5) |> active.() == [{"some_dead", "info"}]
+
+    # On more rows they are alive: the count is as good as the rows it looked at.
+    s = Health.new(model: topo, inputs: Nx.iota({2000, 1}, type: :f32))
+    assert s |> dead.(0, 6) |> active.() == []
+
+    for wrong <- [0, 1.5, :half],
+        do:
+          assert_raise(ArgumentError, ~r/dead: must be a share/, fn -> Health.new(dead: wrong) end)
+  end
+
   test "vanishing relative to the layer that gets the most gradient" do
     grads = fn first ->
       %{

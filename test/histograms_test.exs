@@ -1,6 +1,11 @@
 defmodule Tycho.Kino.HistogramsTest do
   use ExUnit.Case, async: false
+  import Kino.Test
+
+  alias Tycho.Activations
   alias Tycho.Kino.Histograms
+
+  setup :configure_livebook_bridge
 
   defp dense(i, o),
     do: %{"kernel" => Nx.iota({i, o}, type: :f32), "bias" => Nx.iota({o}, type: :f32)}
@@ -53,11 +58,55 @@ defmodule Tycho.Kino.HistogramsTest do
       "dense_1" => %{"kernel" => Nx.tensor([[50.0], [0.0]]), "bias" => Nx.tensor([10.0])}
     }
 
-    [relu, sig] = Histograms.activations(topo, params, Nx.tensor([[1.0], [2.0], [3.0]]))
+    [relu, sig] = Activations.summarize(topo, params, Nx.tensor([[1.0], [2.0], [3.0]]))
     assert relu.dead == [1]
-    assert relu.units == 2
+    assert relu.units == 2 and relu.rows == 3
     assert sig.saturated == [0]
     assert {sig.lo, sig.hi} == {0.0, 1.0}
+
+    # 5,000 rows, in batches: only the last one wakes the second neuron.
+    x = Nx.concatenate([Nx.broadcast(1.0, {4999, 1}), Nx.tensor([[-2.0]])])
+    [relu, sig] = Activations.summarize(topo, params, x)
+    assert relu.dead == [] and relu.rows == 5000
+    assert {relu.lo, relu.hi} == {0.0, 2.0}
+    assert length(relu.sample) in 900..1100
+    assert sig.saturated == [0]
+    assert [%{dead: [1]}, _] = Activations.summarize(topo, params, x[0..4998])
+
+    # Infinite weights are summarized, not a crash.
+    broken = put_in(params["dense_0"]["kernel"], Nx.tensor([[:nan, :infinity]]))
+    assert [%{units: 2}, _] = Activations.summarize(topo, broken, x)
+  end
+
+  test "the rows are evenly spaced, as many as asked, and the count is shown" do
+    model = Axon.input("x", shape: {nil, 1}) |> Axon.dense(2, activation: :relu)
+    inputs = Nx.iota({2000, 1}, type: :f32)
+    rows = &connect(Histograms.new(model, [inputs: inputs, id: :test_hist_rows] ++ &1)).opts
+
+    assert %{n_samples: 500, n_inputs: 2000} = rows.([])
+    assert %{n_samples: 1500, n_inputs: 2000} = rows.(samples: 1500)
+    assert %{n_samples: 2000, n_inputs: 2000} = rows.(samples: :all)
+    assert %{n_samples: 2000} = rows.(samples: 9000)
+
+    for wrong <- [0, "all", 1.5],
+        do:
+          assert_raise(ArgumentError, ~r/samples: must be a number/, fn ->
+            rows.(samples: wrong)
+          end)
+
+    # Only the last row wakes a neuron that fires above 1998.5: the sample has it.
+    w = Histograms.new(model, inputs: inputs, id: :test_hist_rows)
+    kernel = %{"kernel" => Nx.tensor([[1.0, 1.0]]), "bias" => Nx.tensor([0.0, -1998.5])}
+    Tycho.emit(%{}, %{type: :epoch, epoch: 0, params: %{"dense_0" => kernel}})
+
+    assert_broadcast_event(
+      w,
+      "snapshot",
+      %{layers: [%{activations: %{dead: [], rows: 500}}]},
+      2000
+    )
+
+    Tycho.stop(:test_hist_rows)
   end
 
   test "snapshot orders layers, pairs gradients and keeps kernels for the next change" do

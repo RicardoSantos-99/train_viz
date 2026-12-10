@@ -13,11 +13,12 @@ defmodule Tycho.Health do
   | `spikes`      | warning  | the loss jumps far above its recent values, again and again   |
   | `noisy`       | warning  | the loss bounces a lot and is not going down                 |
   | `overfitting` | warning  | validation got worse for 3+ epochs while training improved    |
-  | `dead`        | warning  | half or more of a ReLU layer outputs zero for every sample    |
+  | `dead`        | warning  | half or more of a ReLU layer outputs zero for every input     |
   | `big_updates` | warning  | an epoch changed a layer's weights by more than 50%           |
   | `vanishing`   | warning  | a layer's gradient norm is practically zero, or 10⁴× below the largest |
   | `plateau`     | info     | the training loss improved less than 0.5% in 5 epochs        |
   | `frozen`      | info     | a layer's weights stopped changing for 3 epochs               |
+  | `some_dead`   | info     | a quarter or more of a ReLU layer does (`:dead` moves both)   |
 
   Alerts stay listed after the condition goes away, marked as no longer active, so a
   problem that happened and passed is not lost.
@@ -30,7 +31,10 @@ defmodule Tycho.Health do
   A new state. Options:
     * `:loss`: name of the loss measurement (default `"loss"`);
     * `:model` and `:inputs`: a dense-chain model (or topology) and an `{n, features}`
-      tensor of inputs to check dead ReLU neurons on every epoch;
+      tensor of inputs to check dead ReLU neurons on every epoch. All its rows are used,
+      and the alert says how many: on few, a neuron that rarely fires looks dead;
+    * `:dead`: the share of a layer that must be dead for the `dead` warning (default
+      0.5). From half of that share, a lighter `some_dead` note;
     * `:group`: how alerts name many layers: `:auto` (default: by block beyond 16
       layers), `false` or a function, as in `Tycho.Blocks.group/3`.
   """
@@ -41,8 +45,18 @@ defmodule Tycho.Health do
         _ -> nil
       end
 
+    dead = Keyword.get(opts, :dead, 0.5)
+
+    unless is_number(dead) and dead > 0 and dead <= 1,
+      do:
+        raise(
+          ArgumentError,
+          "dead: must be a share of a layer's neurons, above 0 and up to 1, got: #{inspect(dead)}"
+        )
+
     %{
       loss: to_string(Keyword.get(opts, :loss, "loss")),
+      dead: dead,
       group: Keyword.get(opts, :group, :auto),
       topology: topology,
       samples: topology && opts[:inputs],
@@ -403,28 +417,50 @@ defmodule Tycho.Health do
   defp dead(state, nil, _), do: state
 
   defp dead(state, params, where) do
-    acts = Tycho.Topology.forward(state.topology, params, state.samples)
-
     found =
-      for {a, %{name: name, activation: act}} <- Enum.zip(acts, state.topology.layers),
-          act in ["relu", "relu6"],
-          units = Nx.axis_size(a, 1),
-          d = a |> Nx.reduce_max(axes: [0]) |> Nx.less_equal(1.0e-6) |> Nx.sum() |> Nx.to_number(),
-          d * 2 >= units,
-          do: "#{name} #{d}/#{units}"
+      state.topology
+      |> Tycho.Activations.summarize(params, state.samples)
+      |> Enum.zip(state.topology.layers)
+      |> Enum.map(fn {a, %{name: name}} -> {length(a.dead) / a.units, name, a} end)
+      |> Enum.filter(fn {share, _, _} -> share > 0 and share >= state.dead / 2 end)
 
-    if found != [] do
-      raise_alert(
-        state,
-        "dead",
-        "warning",
-        where,
-        "Dead ReLU neurons",
-        "#{Enum.join(found, ", ")} output zero for every sample and no longer learn.",
-        "Usually a learning rate that is too high pushed them there. Lower it, or use leaky_relu / gelu, or a different initialization."
-      )
-    else
-      resolve(state, "dead")
+    detail =
+      Enum.map_join(found, ", ", fn {share, name, a} ->
+        "#{name} #{length(a.dead)}/#{a.units} (#{round(100 * share)}%)"
+      end)
+
+    rows = Nx.axis_size(state.samples, 0)
+
+    zero =
+      "output zero on every one of the #{rows} rows of inputs, and no longer learn from them."
+
+    cond do
+      found == [] ->
+        state |> resolve("dead") |> resolve("some_dead")
+
+      Enum.any?(found, fn {share, _, _} -> share >= state.dead end) ->
+        state
+        |> resolve("some_dead")
+        |> raise_alert(
+          "dead",
+          "warning",
+          where,
+          "Dead ReLU neurons",
+          "#{detail} #{zero}",
+          "Usually a learning rate that is too high pushed them there. Lower it, or use leaky_relu / gelu, or a different initialization."
+        )
+
+      true ->
+        state
+        |> resolve("dead")
+        |> raise_alert(
+          "some_dead",
+          "info",
+          where,
+          "Some ReLU neurons are dead",
+          "#{detail} #{zero}",
+          "Fine if the count stays there: the layer works as a narrower one. If it keeps going up, lower the learning rate, or use leaky_relu / gelu."
+        )
     end
   rescue
     ArgumentError -> state

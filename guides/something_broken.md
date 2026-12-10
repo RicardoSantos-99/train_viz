@@ -63,8 +63,15 @@ Tycho.Kino.Histograms.new(model, inputs: x)
 Per layer, TensorBoard style: the histogram of the weights at the epoch shown against
 the first epoch, percentile bands over time, the update/weight ratio (how much the layer
 still changes), the gradients when the adapter emits them, and, for dense chains, the
-activations on the samples with the count of dead and saturated neurons. Only a
+activations on the inputs with the count of dead and saturated neurons. Only a
 fixed-size summary per layer reaches the browser, whatever the size of the model.
+
+A dead neuron is one that is zero on every row looked at, so the count depends on how many
+those are: of 512 neurons, 156 can be dead on 500 rows and 119 on 20,000, where the rare
+cases that wake the others are. The count says on how many rows it is; `samples:` sets them
+(500 by default, evenly spaced; `:all` for all). Health looks at all the `inputs:` it is
+given: a note from a quarter of a layer dead, a warning from half, or from the share in
+`dead:` (with the note from half of it).
 
 ## Many layers
 

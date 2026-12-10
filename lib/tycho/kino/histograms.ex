@@ -17,16 +17,20 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       * **gradients** (if training emits them; see `Tycho.Axon.attach/2`, option
         `:gradients`): histogram and norm, with a warning when they vanish;
       * **activations** (with `:inputs`, for chains of dense layers): histogram of the
-        activations on those inputs, with the count of **dead** neurons (ReLU always zero)
-        and **saturated** ones (tanh or sigmoid stuck at the extremes on 95% of the samples).
+        activations on those inputs, with the count of **dead** neurons (a ReLU that is
+        zero on all of them) and **saturated** ones (tanh or sigmoid stuck at the extremes
+        on 95% of them), and on how many rows.
 
     The statistics are computed on the server with Nx, outside the training process; the
     browser only gets a fixed-size summary per layer (percentiles and a sample of up to
     #{1024} values), so the widget works the same for 10 weights or 10 million.
 
     Options:
-      * `:inputs`: an `{n, features}` tensor to compute the activations on (up to 500
-        rows);
+      * `:inputs`: an `{n, features}` tensor to compute the activations on;
+      * `:samples`: how many rows of it, evenly spaced (default 500; `:all` for all). A
+        neuron is counted as dead when it is zero on all of those: one that only answers
+        to a few rows is dead on 500 of them and alive on 20,000, so the count says how
+        many it looked at;
       * `:group`: `:auto` (default): beyond 16 layers, one panel per block of layers,
         their kernels summarized together (see `Tycho.Blocks`); `false` for one panel
         per layer, or a function from a layer name to its group;
@@ -41,7 +45,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     use Tycho.Kino.Assets, "histograms.js"
 
     @max_history 300
-    @max_samples 500
+    @samples 500
     @sample 1024
     @max_sorted 100_000
     @percentiles [0, 7, 16, 31, 50, 69, 84, 93, 100]
@@ -51,7 +55,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     def new(opts, []) when is_list(opts), do: new(nil, opts)
 
     def new(model, opts) do
-      Tycho.Args.options!(opts, ~w(inputs group run id)a, "Tycho.Kino.Histograms.new/2")
+      Tycho.Args.options!(opts, ~w(inputs samples group run id)a, "Tycho.Kino.Histograms.new/2")
       id = Keyword.get(opts, :id, :tycho_histograms)
 
       topology =
@@ -71,7 +75,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
                     ":inputs must have #{topology.input.units} columns, got: #{inspect(Nx.shape(x))}"
             end
 
-            Nx.slice_along_axis(x, 0, min(Nx.axis_size(x, 0), @max_samples))
+            {[taken], _} = Tycho.Args.sample([x], rows!(opts[:samples], x))
+            taken
         end
 
       widget =
@@ -79,7 +84,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           topology: topology,
           samples: topology && samples,
           group: Keyword.get(opts, :group, :auto),
-          n_samples: if(topology && samples, do: Nx.axis_size(samples, 0), else: 0)
+          n_samples: if(topology && samples, do: Nx.axis_size(samples, 0), else: 0),
+          n_inputs: if(topology && samples, do: Nx.axis_size(opts[:inputs], 0), else: 0)
         })
 
       relay = Tycho.Kino.Relay.start(widget)
@@ -99,6 +105,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       widget
     end
+
+    defp rows!(nil, _x), do: @samples
+    defp rows!(:all, x), do: Nx.axis_size(x, 0)
+    defp rows!(n, _x) when is_integer(n) and n > 0, do: n
+
+    defp rows!(other, _x),
+      do:
+        raise(
+          ArgumentError,
+          "samples: must be a number of rows of :inputs, or :all, got: #{inspect(other)}"
+        )
 
     ## Summaries
 
@@ -171,78 +188,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     defp positions(m), do: Enum.map(@percentiles, &round(&1 / 100 * (m - 1)))
 
-    defp sample(flat),
-      do: flat |> strided(@sample) |> Nx.as_type(:f64) |> Nx.to_list() |> Enum.map(&round5/1)
-
-    defp strided(flat, max) do
-      n = Nx.size(flat)
-      step = max(1, ceil(n / max))
-      count = div(n - 1, step) + 1
-      if step == 1, do: flat, else: Nx.slice(flat, [0], [(count - 1) * step + 1], strides: [step])
-    end
-
-    defp round5(v) when is_float(v), do: Float.round(v, 5)
-    defp round5(v), do: v
-
-    @doc false
-    def activations(topology, params, x) do
-      topology
-      |> Tycho.Topology.forward(params, x)
-      |> Enum.zip(topology.layers)
-      |> Enum.map(fn {a, %{activation: act}} ->
-        {lo, hi} = range(act, a)
-
-        %{
-          sample: sample(Nx.flatten(a)),
-          lo: lo,
-          hi: hi,
-          units: Nx.axis_size(a, 1),
-          dead: dead(act, a),
-          saturated: saturated(act, a)
-        }
-      end)
-    end
-
-    defp range(act, _) when act in ["sigmoid", "hard_sigmoid", "softmax"], do: {0.0, 1.0}
-    defp range(act, _) when act in ["tanh", "softsign", "hard_tanh"], do: {-1.0, 1.0}
-
-    defp range(_, a) do
-      {mn, mx} = {Nx.to_number(Nx.reduce_min(a)), Nx.to_number(Nx.reduce_max(a))}
-      if mn >= 0, do: {0.0, max(mx, 1.0e-6)}, else: {mn, mx}
-    end
-
-    defp dead(act, a) when act in ["relu", "relu6"] do
-      a |> Nx.reduce_max(axes: [0]) |> Nx.less_equal(1.0e-6) |> indices()
-    end
-
-    defp dead(_, _), do: []
-
-    defp saturated(act, a) do
-      extreme =
-        cond do
-          act in ["tanh", "softsign", "hard_tanh"] ->
-            Nx.greater(Nx.abs(a), 0.97)
-
-          act in ["sigmoid", "hard_sigmoid"] ->
-            Nx.logical_or(Nx.less(a, 0.03), Nx.greater(a, 0.97))
-
-          true ->
-            nil
-        end
-
-      if extreme do
-        extreme |> Nx.mean(axes: [0]) |> Nx.greater_equal(0.95) |> indices()
-      else
-        []
-      end
-    end
-
-    defp indices(mask) do
-      mask
-      |> Nx.to_list()
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {m, i} -> if m == 1, do: [i], else: [] end)
-    end
+    defp sample(flat), do: Tycho.Activations.sample(flat, @sample)
+    defp strided(flat, max), do: Tycho.Activations.strided(flat, max)
 
     @doc false
     def snapshot(epoch, params, gradients, assigns) do
@@ -261,7 +208,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       acts =
         if assigns.topology && assigns.samples && length(groups) == length(names),
           do:
-            Enum.zip(order, activations(assigns.topology, params, assigns.samples)) |> Map.new(),
+            order
+            |> Enum.zip(Tycho.Activations.summarize(assigns.topology, params, assigns.samples))
+            |> Map.new(),
           else: %{}
 
       # One panel per group: a block's kernels are summarized together.
@@ -314,7 +263,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       {:ok,
        %{
-         opts: %{n_samples: a.n_samples, max_history: @max_history},
+         opts: %{n_samples: a.n_samples, n_inputs: a.n_inputs, max_history: @max_history},
          history: Enum.reverse(a.history),
          error: a.error
        }, ctx}
