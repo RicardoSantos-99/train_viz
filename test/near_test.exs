@@ -71,6 +71,17 @@ defmodule Tycho.NearTest do
     assert [{0, 7, _}] = Near.search(x, far, layout(), true, zooms: [1.0], least: 200).pairs
   end
 
+  test "a doubtful copy counts among many, and not alone" do
+    x = images(220, 18)
+    clean = images(20, 19)
+    doubtful = noise(x[0..0], 20, 14.0)
+    found = &(Near.search(x, &1, layout(), true, @still).pairs |> Enum.map(fn {j, _, _} -> j end))
+
+    assert found.(Nx.concatenate([clean, doubtful])) == []
+    many = found.(Nx.concatenate([clean, doubtful, noise(x[10..69], 21, 2.0)]))
+    assert Enum.sort(many) == Enum.to_list(20..80)
+  end
+
   test "within one set, each is found from the other, and none from itself" do
     x = Nx.concatenate([images(200, 5), noise(images(200, 5)[9..9], 6, 1.0)])
     r = Near.search(x, nil, layout(), true, @still)
@@ -92,7 +103,7 @@ defmodule Tycho.NearTest do
 
   test "reads the same from any order of the channels, and large images" do
     x = Nx.concatenate([images(200, 10), images(200, 11), images(200, 12)], axis: 3)
-    test = Nx.concatenate([noise(x[0..2], 13, 1.0), noise(x[0..2], 14, 60.0)])
+    test = Nx.concatenate([noise(x[0..2], 13, 1.0), noise(x[0..2], 14, 120.0)])
     r = Near.search(x, test, layout(3), true, @still)
     assert r.rows == 3
 

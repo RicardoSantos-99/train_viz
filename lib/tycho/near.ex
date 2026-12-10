@@ -30,7 +30,9 @@ defmodule Tycho.Near do
   # With fewer images the eleventh neighbor can be of another kind, and the nearest looks like
   # a copy next to it: 5 of 40 samples of 200 digits had a false one, and none of 500.
   @least 500
-  # A copy by chance: once in a hundred sets.
+  # A copy by chance: in one of a hundred sets without any, and where there are many, one of a
+  # hundred of them (Benjamini and Hochberg, 1995). With the first alone, 385 of the 10
+  # thousand test images of CIFAR-10 had a copy, and the next hundred were copies as well.
   @chance 1.0e-2
   # The dimension at a distance is never much less than further away, except in groups.
   @fall 0.5
@@ -214,7 +216,7 @@ defmodule Tycho.Near do
       end)
       |> Enum.sort()
 
-    {copies, rest} = Enum.split_while(ranked, fn {p, _} -> p * count < @chance end)
+    {copies, rest} = Enum.split(ranked, copies(ranked, count))
 
     %{
       rows: length(copies),
@@ -224,6 +226,12 @@ defmodule Tycho.Near do
       alike: rest |> Enum.take(12) |> Enum.map(&elem(&1, 1)),
       group: if(fall(dimensions) < @fall, do: jump(log))
     }
+  end
+
+  # How many of the first are copies: the longest list in which chance explains @chance of it.
+  defp copies(ranked, count) do
+    for({{p, _}, k} <- Enum.with_index(ranked, 1), p * count < @chance * k, do: k)
+    |> List.last(0)
   end
 
   defp column(t, rank), do: Nx.to_flat_list(t[[.., rank - 1]])

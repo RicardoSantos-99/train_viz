@@ -68,7 +68,8 @@
   shows the pairs side by side. An image is compared with its own neighbors and not with a
   threshold, which depends on the images. It also says when they come in groups, such as the
   frames of a video, and how large. Without a test set, it looks for them among all the images.
-  It needs a backend such as EXLA; `near: true` or `false` decides it.
+  On CIFAR-10 it finds 621 of the 10 thousand test images, about 20 of them only alike. It
+  needs a backend such as EXLA; `near: true` or `false` decides it.
 * **A model with one answer is no longer "well calibrated"**: `Tycho.Calibration` says when
   every example gets the same answer, which classes are never the answer, and when the accuracy
   is no better than always saying the commonest. `classes:` in `track/4` and `measure/3` names

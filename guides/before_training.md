@@ -115,24 +115,33 @@ threshold tells them apart. Each image is compared with its own neighbors instea
 is a copy when the nearest is much closer than the next ones allow. In the validation set
 that comes with those photos, it finds that of 1003 images
 
-> 23 (2.3%) have a training image far closer than chance brings two images of this set.
+> 28 (2.8%) have a training image far closer than chance brings two images of this set.
 
 All of them are, to the eye, the same spot photographed twice. Below them the tab shows the
 twelve next most alike, which it does not vouch for, and where there are more.
 
-What to expect, from copies altered on purpose and mixed with the images of three sets (photos
-of skin, X-rays, handwritten digits, all of 28 by 28):
+A doubtful pair counts for more where there are many clear ones, so what it finds depends on
+that too. From copies altered on purpose and mixed with the images of three sets (photos of
+skin, X-rays, handwritten digits, all of 28 by 28), one by itself and 300 together:
 
-| Altered by | Found |
-|---|---|
-| contrast, noise, mirrored, moved by 2 pixels | 99 to 100% |
-| brightness | 90 to 100% |
-| cropped by 10% | 83 to 100% |
-| compressed to JPEG at quality 30 | 57 to 98% |
-| reduced to 14 by 14 and enlarged again | 0 to 77% |
-| cropped by 20%, turned by 10 degrees | 0 to 7% |
+| Altered by | One is found | Of 300, found |
+|---|---|---|
+| contrast, noise, mirrored, moved by 2 pixels | 99 to 100% | 100% |
+| brightness | 90 to 100% | 98 to 100% |
+| cropped by 10% | 83 to 100% | 99 to 100% |
+| compressed to JPEG at quality 30 | 57 to 98% | 96 to 100% |
+| reduced to 14 by 14 and enlarged again | 0 to 77% | 0 to 100% |
+| cropped by 20%, turned by 10 degrees | 0 to 7% | 0 to 56% |
 
 None of the 10 thousand test digits of MNIST, which has no copies, was taken for one.
+
+CIFAR-10 is known for its copies: [Barz and Denzler](https://arxiv.org/abs/1902.00423) counted
+286 test images with one in the training set. With `near: true` the check finds 621 of the 10
+thousand: the same photo, or the same scene a moment later. Looking at all the pairs, about 20
+are of two things only alike, most of them planes and birds against a plain sky. It misses
+some as well. Of the 300 test images in which a small network trained on the set sees the
+clearest copies, the check has 293; further down the list of the network there are dozens more,
+with another crop or pose, or with a dozen copies in the training set.
 
 When nearly every image has many copies, as the frames of a video do, close neighbors are the
 rule and none stands out. That shows in the distances as a whole, and the check says it, with
