@@ -16,6 +16,11 @@ emits events. It never takes over your training loop.
 
 ![A network learning XOR, each neuron painted with what it responds to](guides/images/graph.png)
 
+**It is young, and what it finds is a lead to check, not a verdict.** Several findings of 0.2
+were wrong on data they had not met, and 0.3 corrects those known (see the
+[changelog](CHANGELOG.md)). There will be others. When one looks off, please
+[open an issue](https://github.com/RicardoSantos-99/tycho/issues) with the numbers it gave.
+
 Named after Tycho Brahe, who watched the sky so closely, and recorded it so well, that
 Kepler found its laws in his records. (Until December 2026 it was called TrainViz: its
 `.tvr` recordings still read.)
@@ -38,7 +43,7 @@ In Livebook:
 
 ```elixir
 Mix.install([
-  {:tycho, "~> 0.2"},
+  {:tycho, "~> 0.3"},
   {:axon, "~> 0.8"},
   {:kino_vega_lite, "~> 0.1"}
 ])
@@ -535,7 +540,7 @@ sections of *What it answers*; start with `guides/getting_started.md`.
 
 ## Stability
 
-Tycho is at 0.2. What is meant to stay as it is, with a deprecation first if it has to
+Tycho is at 0.3. What is meant to stay as it is, with a deprecation first if it has to
 change:
 
 * **the core**: `Tycho.emit/2` and `Tycho.listen/3`, `Tycho.Axon.attach/2`,

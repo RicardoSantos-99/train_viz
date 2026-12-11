@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-10)
+
+Worth updating for what 0.2.0 says with confidence and is wrong: a model with nearly all of its
+answers for a rare class wrong was "well calibrated", stopping at the best loss was advised where
+it cost accuracy, examples of a class not learned were "probably mislabeled", and the
+learning-rate finder often suggested a rate far too small. The details are below.
+
+**New**
 
 * **From which probability on to answer yes**: `Tycho.Threshold` and `Tycho.Kino.Threshold`.
   For every threshold, how many of a class are found and how many false alarms come with them;
