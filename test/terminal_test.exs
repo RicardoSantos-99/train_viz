@@ -97,7 +97,7 @@ defmodule Tycho.TerminalTest do
     # NaN: the problem, once, with what to do.
     assert [_] = Regex.scan(~r/✗ critical/, out)
     assert out =~ "step 2 (epoch 0) · loss became NaN or infinite"
-    assert out =~ "Lower the learning rate"
+    assert out =~ "lower the learning rate"
     assert out =~ "b halted in"
     assert out =~ IO.ANSI.green()
 

@@ -31,6 +31,15 @@ defmodule Tycho.Calibration do
       classifier) and **Brier** (the squared distance between the probabilities and the
       one-hot label): both punish confident mistakes; NLL much more.
 
+  ## With few examples
+
+  A bin of 10 predictions at 90% has 8 or 10 right as often as 9, so the ECE of a perfectly
+  calibrated model is not 0: about 0.05 on 300 examples. `chance` says how large it is for
+  these very probabilities when they are all true, and `findings` only call a model
+  overconfident, underconfident or off when it is beyond what chance does. When it is not,
+  and the ECE is not small either, they say that there are too few examples to tell
+  (`within_chance`).
+
   By default the confidence is the probability of the predicted class ("top label").
   With `class:` in `measure/3`, the reliability of one class's probability is measured
   instead: the share of examples of that class among those given each probability (for
@@ -91,14 +100,16 @@ defmodule Tycho.Calibration do
   a tensor, or one-hot rows). Logits are told apart, by not adding up to 1, and turned into
   probabilities:
 
-      %{n, accuracy, confidence, gap, ece, mce, nll, brier, bins, classes, answers}
+      %{n, accuracy, confidence, gap, ece, mce, nll, brier, bins, classes, answers, chance}
 
   `bins` is one map per bin, `%{from, to, count, right, confidence, accuracy}`
   (`confidence` and `accuracy` are `nil` in an empty bin); `classes` the ECE of each
   class's probability (`nil` past #{@max_classes} classes); `answers` one map per class,
   `%{class, examples, given, right, said}`: how many examples are of it, how many times it
   is the answer (the class with the highest probability), how many of those are right, and
-  the mean confidence of those (`nil` when it is never the answer).
+  the mean confidence of those (`nil` when it is never the answer). `chance` is
+  `%{ece, ece_sd, gap}`: the ECE of a perfectly calibrated model that gave these same
+  probabilities, its standard deviation, and how often it would have a gap as large as this.
 
   Options: `:bins` (default #{@bins}); `:class` to measure one class's probability
   instead of the top label (see the moduledoc); `:classes`, the names of the classes.
@@ -162,6 +173,7 @@ defmodule Tycho.Calibration do
         |> Nx.mean()
         |> Nx.to_number(),
       bins: bins,
+      chance: chance(Nx.to_flat_list(values), Nx.to_flat_list(hits), count),
       classes:
         if(k <= @max_classes and opts[:class] == nil and not Keyword.get(opts, :scaled, false),
           do: class_errors(probs, labels, count)
@@ -255,6 +267,34 @@ defmodule Tycho.Calibration do
         accuracy: if(c > 0, do: r / c)
       }
     end
+  end
+
+  # Were each of these values the true probability of a hit: the sum of the hits of a bin is
+  # about normal, of variance Σ v(1 - v), and the mean of its distance to what was expected
+  # is √(2/π) of a standard deviation.
+  defp chance(values, hits, count) do
+    n = length(values)
+
+    bins =
+      values
+      |> Enum.group_by(&(&1 |> Kernel.*(count) |> floor() |> max(0) |> min(count - 1)))
+      |> Enum.map(fn {_, in_bin} ->
+        spread = in_bin |> Enum.map(&(&1 * (1 - &1))) |> Enum.sum()
+        mean = if match?([_], in_bin), do: 2 * spread, else: :math.sqrt(2 * spread / :math.pi())
+        {spread, mean}
+      end)
+
+    spread = bins |> Enum.map(&elem(&1, 0)) |> Enum.sum()
+    left = bins |> Enum.map(fn {s, m} -> max(s - m * m, 0.0) end) |> Enum.sum()
+    misses = n - Enum.sum(hits)
+    expected = n - Enum.sum(values)
+
+    %{
+      ece: (bins |> Enum.map(&elem(&1, 1)) |> Enum.sum()) / n,
+      # With hardly a miss expected, nothing is normal: one of them says nothing.
+      ece_sd: if(spread >= 3, do: :math.sqrt(left) / n),
+      gap: min(1.0, 2 * min(by_chance(misses, expected), by_chance(n - misses, n - expected)))
+    }
   end
 
   defp errors(bins, n) do
@@ -631,8 +671,14 @@ defmodule Tycho.Calibration do
 
   defp worse?(_, _), do: false
 
-  defp gap_finding(%{ece: ece, gap: gap, confidence: conf, accuracy: acc}) do
+  defp gap_finding(%{ece: ece, gap: gap, confidence: conf, accuracy: acc} = last) do
     said = "It says #{pct(conf)} on average, and is right #{pct(acc)} of the time"
+    chance = Map.get(last, :chance, %{ece: 0.0, ece_sd: 0.0, gap: 0.0})
+    # A temperature that makes the labels far more likely sees it before the averages do.
+    t = if beyond_chance?(last), do: last.temperature.t, else: 1.0
+    over? = gap > 0.02 and (chance.gap < 0.01 or t > 1)
+    under? = gap < -0.02 and (chance.gap < 0.01 or t < 1)
+    in_bins? = t != 1.0 or (chance.ece_sd != nil and ece > chance.ece + 3 * chance.ece_sd)
 
     cond do
       ece < 0.03 ->
@@ -643,7 +689,18 @@ defmodule Tycho.Calibration do
           "ECE #{num(ece)}: its confidence can be taken at its word. #{said}."
         )
 
-      gap > 0.02 ->
+      not (over? or under? or in_bins?) ->
+        "within_chance"
+        |> finding(
+          "info",
+          "Too few examples to tell if it is calibrated",
+          "#{said} (ECE #{num(ece)}). With #{last.n} examples, a model that is right exactly " <>
+            "as often as it says shows an ECE of about #{num(chance.ece)}: nothing here is " <>
+            "beyond chance."
+        )
+        |> Map.put(:hint, "Measure it on more examples: on four times as many, chance does half.")
+
+      over? ->
         finding(
           "overconfident",
           if(ece >= 0.05, do: "warning", else: "info"),
@@ -652,7 +709,7 @@ defmodule Tycho.Calibration do
             "deserve: a threshold or a decision built on them trusts it too much."
         )
 
-      gap < -0.02 ->
+      under? ->
         finding(
           "underconfident",
           "info",
@@ -712,7 +769,12 @@ defmodule Tycho.Calibration do
 
   # It is fitted to lower the NLL, and the ECE does not always follow: a model can be
   # calibrated on average and still pay for a few mistakes it was sure of.
-  defp temperature_finding(%{temperature: %{t: t} = s}, sound?) when t > 1.2 or t < 0.83 do
+  defp temperature_finding(%{temperature: %{t: t}} = last, sound?) when t > 1.2 or t < 0.83,
+    do: if(beyond_chance?(last), do: temperature_finding(last.temperature, sound?))
+
+  defp temperature_finding(%{temperature: _}, _), do: nil
+
+  defp temperature_finding(%{t: t} = s, sound?) do
     by = "Dividing the logits by #{Float.round(t, 2)}"
     nll = "NLL from #{num(s.nll)} to #{num(s.nll_scaled)}"
     same = "without changing any prediction (fitted on these examples: check it on others)"
@@ -746,6 +808,13 @@ defmodule Tycho.Calibration do
   end
 
   defp temperature_finding(_, _), do: nil
+
+  # With few examples some temperature always lowers the NLL a little: 2n times what it
+  # lowers goes beyond 9 by chance three times in a thousand (a likelihood ratio).
+  defp beyond_chance?(%{temperature: %{} = s, n: n}),
+    do: 2 * n * (s.nll - s.nll_scaled) > 9
+
+  defp beyond_chance?(_), do: false
 
   defp finding(id, level, title, detail),
     do: %{id: id, level: level, title: title, detail: detail}

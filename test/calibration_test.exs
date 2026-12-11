@@ -236,7 +236,7 @@ defmodule Tycho.CalibrationTest do
 
   test "findings: the temperature says what it changes, and nothing when it changes nothing" do
     say = fn t ->
-      last = %{ece: 0.1, gap: 0.1, confidence: 0.9, accuracy: 0.8, temperature: t}
+      last = %{n: 500, ece: 0.1, gap: 0.1, confidence: 0.9, accuracy: 0.8, temperature: t}
       Enum.find(Calibration.findings([], last), &(&1.id == "temperature"))
     end
 
@@ -249,11 +249,44 @@ defmodule Tycho.CalibrationTest do
     assert say.(%{t | ece_scaled: 0.101, nll_scaled: 0.499}) == nil
 
     # What is well calibrated has nothing to fix.
-    last = %{ece: 0.029, gap: 0.02, confidence: 0.85, accuracy: 0.83, temperature: nil}
+    last = %{n: 500, ece: 0.029, gap: 0.02, confidence: 0.85, accuracy: 0.83, temperature: nil}
     sound = %{last | temperature: %{t | ece: 0.029, ece_scaled: 0.01}}
 
     assert ["Temperature 1.9 would bring it closer still", "Well calibrated"] =
              Enum.map(Calibration.findings([], sound), & &1.title)
+  end
+
+  test "of a calibrated model with few examples, nothing is said to be off" do
+    :rand.seed(:exsss, {1, 2, 3})
+
+    # Two logits a row; the label is drawn from their softmax, and the model says them times s.
+    say = fn n, s ->
+      rows = for _ <- 1..n, do: {2 * :rand.normal(), 2 * :rand.normal()}
+      p = fn {a, b}, s -> 1 / (1 + :math.exp(s * (a - b))) end
+      labels = for r <- rows, do: if(:rand.uniform() < p.(r, 1.0), do: 1, else: 0)
+      probs = for r <- rows, do: [1 - p.(r, s), p.(r, s)]
+      observed = Calibration.observe(Nx.tensor(probs), labels)
+      {Enum.map(observed.findings, & &1.id), observed}
+    end
+
+    # Before, an ECE of 0.05 on 200 examples was "overconfident" or "off in places".
+    off = for _ <- 1..40, {ids, _} = say.(200, 1.0), ids != ["within_chance"], do: ids
+    assert Enum.count(off, &(&1 != ["calibrated"])) <= 2
+
+    {["within_chance"], observed} =
+      Enum.find(Stream.repeatedly(fn -> say.(200, 1.0) end), &(elem(&1, 0) == ["within_chance"]))
+
+    assert [%{level: "info", title: "Too few examples to tell if it is calibrated"} = f] =
+             observed.findings
+
+    assert f.detail =~ "With 200 examples, a model that is right exactly as often as it says"
+    assert_in_delta observed.chance.ece, 0.05, 0.02
+
+    # One that is too sure is found with as few.
+    found = for _ <- 1..10, {ids, _} = say.(200, 2.5), do: "overconfident" in ids
+    assert Enum.count(found, & &1) >= 8
+    # And with many examples there is no doubt.
+    assert {["calibrated"], _} = say.(5000, 1.0)
   end
 
   test "findings: stopping early is no advice when the accuracy kept rising" do

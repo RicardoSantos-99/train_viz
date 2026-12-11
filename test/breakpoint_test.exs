@@ -52,7 +52,7 @@ defmodule Tycho.BreakpointTest do
       end)
 
     assert_receive {:break, %{finding: "plateau", run: "bp", epoch: e, title: title}}, 30_000
-    assert title =~ "stopped improving"
+    assert title =~ "still where it started"
     assert_receive {:checkpoint, ^e, "plateau"}, 5_000
 
     # The experiment ran from the end of epoch e while the training waited there.

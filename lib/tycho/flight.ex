@@ -21,7 +21,9 @@ defmodule Tycho.Flight do
   `flight: true` in `Tycho.Axon.attach/2` measures the loss of each step (from
   Axon's running mean: a read of the loss at every step) and calls a step a **spike**
   when its loss is `factor` times (4) the median of the last `window` (50) steps
-  (from the 21st step of a training on, and 4 steps at least after the previous one). A
+  (from the 21st step of a training on, and 4 steps at least after the previous one; while
+  that median is above 0: 4 times a negative loss, such as a log-likelihood's, means nothing,
+  and it is not watched). A
   spike is a `:spike` event (its step, its loss, the median, the losses before it)
   and a finding of the diagnosis (`"loss_spike"`, source `flight`), so that
   `Tycho.Diagnosis.act(%{"loss_spike" => :break})` stops the training right after

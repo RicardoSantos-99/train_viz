@@ -22,7 +22,9 @@ defmodule Tycho.LRFinder do
     * `:min` and `:max`: the range of learning rates (default `1.0e-6` and `10.0`);
     * `:steps`: how many steps (default 100); the data is cycled if it is shorter;
     * `:stop_factor`: stop when the smoothed loss passes this multiple of the best
-      (default 4);
+      (default 4). Of a loss that goes below zero, such as a log-likelihood, multiples mean
+      nothing: there it stops when the loss is above the best by 3 times (one less than this)
+      all that it had fallen;
     * `:run`: run name added to the events.
 
   ## Result
@@ -89,28 +91,31 @@ defmodule Tycho.LRFinder do
               smooth = avg / (1 - :math.pow(@beta, n + 1))
               best = if a.best == nil or smooth < a.best, do: smooth, else: a.best
               point = %{lr: lr, loss: batch, smooth: smooth}
-              stop = n + 1 >= steps or (n >= 10 and smooth > stop_factor * best)
+              points = [point | a.points]
+              first = List.last(points).smooth
+              above = &(&1 + (stop_factor - 1) * unit(points, first, &1))
+              stop = n + 1 >= steps or (n >= 10 and smooth > above.(best))
 
-              {{point, stop},
-               %{a | points: [point | a.points], avg: avg, best: best, prev: {i, total}}}
+              # A spike would squash the rest of the chart.
+              shown = min(batch, above.(first))
+
+              {{point, shown, stop},
+               %{a | points: points, avg: avg, best: best, prev: {i, total}}}
             else
-              {{nil, true}, a}
+              {{nil, nil, true}, a}
             end
           end)
 
         case result do
-          {nil, _} ->
+          {nil, _, _} ->
             {:halt_loop, state}
 
-          {point, stop} ->
-            first = acc |> Agent.get(& &1.points) |> List.last() |> Map.fetch!(:smooth)
-
+          {point, shown, stop} ->
             measurements = %{
               "lr" => point.lr,
               "loss" => point.loss,
               "smooth" => point.smooth,
-              # A spike would squash the rest of the chart.
-              "shown" => min(point.loss, stop_factor * first)
+              "shown" => shown
             }
 
             Tycho.emit(measurements, %{
@@ -136,6 +141,19 @@ defmodule Tycho.LRFinder do
       result = suggest(points)
       Tycho.emit(%{}, %{type: :lr_range_done, run: run, result: result})
       result
+    end
+
+    # What a multiple of the loss is measured in: the loss itself, or, once it has been
+    # below zero, how far it has moved.
+    defp unit(points, first, value) do
+      losses = Enum.map(points, & &1.loss)
+
+      if value > 0 and Enum.min(losses) >= 0 do
+        value
+      else
+        {low, high} = losses |> Enum.take(-10) |> Enum.min_max()
+        Enum.max([abs(first), abs(first - value), high - low])
+      end
     end
 
     defp optimizer(name, schedule) when is_atom(name),

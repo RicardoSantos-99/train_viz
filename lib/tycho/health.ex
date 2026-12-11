@@ -6,27 +6,48 @@ defmodule Tycho.Health do
 
   | id            | level    | when                                                          |
   | ------------- | -------- | ------------------------------------------------------------- |
-  | `nan`         | critical | the loss (or a metric) is NaN or infinite                     |
+  | `nan`         | critical | the loss is NaN or infinite                                   |
   | `nan_weights` | critical | some parameter is NaN or infinite                             |
-  | `diverging`   | critical | the loss is more than 5× its starting value                  |
-  | `exploding`   | critical | a layer's gradient norm is huge or 100× its first value       |
+  | `diverging`   | critical | the last losses are more than 5× its starting value, or one is 100× that of the first batch |
+  | `exploding`   | critical | a layer's gradient norm is huge for this loss, or 100× the largest it had at first |
   | `last_step_only` | critical | a recurrent layer learns from the last step of the sequence alone: Nx before 1.0 gets its gradient wrong, unless it has `unroll: :static` (with the `:model` of `Tycho.Axon.attach/2`) |
-  | `spikes`      | warning  | the loss jumps far above its recent values, again and again   |
-  | `noisy`       | warning  | the loss bounces a lot and is not going down (and is not yet near 0) |
+  | `spikes`      | warning  | the loss jumps far above its recent values, again and again (3 times in 500 readings) |
+  | `noisy`       | warning  | the loss bounces a lot and is not going down (and is not yet near 0); `info` once less than half of it is left |
   | `overfitting` | warning  | validation got worse for 3+ epochs while training improved    |
   | `dead`        | warning  | half or more of a ReLU layer outputs zero for every input     |
   | `big_updates` | warning  | an epoch changed a layer's weights by more than 50%, and the loss did not fall |
   | `one_class`   | warning  | the validation answers are hardly better than always saying the most common class (needs the share of it, which `Tycho.Axon.attach/2` sends with `:validation`) |
-  | `vanishing`   | warning  | a layer's gradient norm is practically zero, or 10⁴× below the largest |
-  | `plateau`     | info     | the training loss improved less than 0.5% in 5 epochs (and is not yet near 0) |
-  | `frozen`      | info     | a layer's weights stopped changing for 3 epochs               |
+  | `vanishing`   | warning  | a layer's gradient norm is practically zero, or 10⁴× below the largest (not one frozen on purpose) |
+  | `nan_metric`  | warning  | the validation loss is NaN or infinite and that of training is not; `info` for any other metric |
+  | `plateau`     | info     | the training loss improved less than 0.5% in 5 epochs (and is not yet near 0); `warning` when after 6 epochs or more it is still where it started |
+  | `frozen`      | info     | a layer's weights stopped changing for 3 epochs (not one frozen on purpose) |
   | `some_dead`   | info     | a quarter or more of a ReLU layer does (`:dead` moves both)   |
+
+  ## Losses that go below zero
+
+  "5× its starting value" says nothing of a loss with no floor at 0, such as the
+  log-likelihood of a density or minus a similarity: it can start at 0.1 and go down to -3.
+  Once a loss has been negative, every rule above that compares two of its values does it
+  with how far it has come since the start.
+
+  ## What the events can carry
+
+  Two keys of `meta`, which `Tycho.Axon.attach/2` sends (`Tycho.emit/2` from a loop of your
+  own can too), make the alerts surer:
+
+    * `:first_loss` (step events): the loss of the first batch, before any update. The first
+      reading is the mean of many steps, and a learning rate far too high has already blown
+      the loss up by then: without it, that is where the training seems to have started;
+    * `:frozen` (epoch events): the names of the layers that are frozen on purpose.
 
   Alerts stay listed after the condition goes away, marked as no longer active, so a
   problem that happened and passed is not lost.
   """
 
   @window 60
+  # Loss spikes are counted over this many readings: in 15,000 of a healthy training with
+  # batches of 4, some always jump.
+  @span 500
   @levels %{"critical" => 0, "warning" => 1, "info" => 2}
 
   @doc """
@@ -64,7 +85,13 @@ defmodule Tycho.Health do
       samples: topology && opts[:inputs],
       window: [],
       first: [],
-      spikes: 0,
+      start: nil,
+      lowest: nil,
+      readings: 0,
+      nan_metrics: [],
+      calm: [],
+      high: 0,
+      spikes: [],
       epochs: [],
       accuracy: %{},
       grad_first: %{},
@@ -80,7 +107,7 @@ defmodule Tycho.Health do
     state = %{state | checks: state.checks + 1}
 
     case meta do
-      %{type: :step} -> step(state, measurements, where(meta))
+      %{type: :step} -> step(state, measurements, meta, where(meta))
       %{type: :epoch} -> epoch(state, measurements, meta, where(meta))
       _ -> state
     end
@@ -100,107 +127,269 @@ defmodule Tycho.Health do
 
   ## Steps
 
-  defp step(state, measurements, where) do
-    bad = for {k, v} <- measurements, not finite?(v), do: to_string(k)
-    state = if bad != [], do: not_finite(state, bad, where), else: state
+  defp step(state, measurements, meta, where) do
+    m = stringify(measurements)
+    state = %{state | start: state.start || num(meta[:first_loss])}
+    state = not_finite(state, m, where)
 
-    case Map.get(stringify(measurements), state.loss) do
-      v when is_number(v) -> loss_step(state, v, where)
+    case Map.get(m, state.loss) do
+      v when is_number(v) -> state |> resolve("nan") |> loss_step(v, where)
       _ -> state
     end
   end
 
-  defp not_finite(state, bad, where) do
+  # A loss that is not a number is the end of the training; a precision of 0/0 or a
+  # perplexity too large for a float is nothing to it.
+  defp not_finite(state, m, where) do
+    bad = for {k, v} <- m, not finite?(v), do: k
+    {losses, metrics} = Enum.split_with(bad, &training_loss?(state, m, &1))
+
+    cond do
+      losses != [] -> nan_loss(state, losses, where)
+      match?(%{"nan" => %{active: true}}, state.alerts) and not is_map_key(m, state.loss) -> state
+      true -> nan_metrics(state, m, metrics, where)
+    end
+  end
+
+  # The validation loss comes once an epoch: the steps in between, without it, do not say
+  # that it is fine again.
+  defp nan_metrics(state, m, bad, where) do
+    names = Enum.uniq(Enum.reject(state.nan_metrics, &is_map_key(m, &1)) ++ bad)
+    state = %{state | nan_metrics: names}
+
+    cond do
+      names == [] -> resolve(state, "nan_metric")
+      bad == [] -> state
+      true -> nan_metric(state, names, where)
+    end
+  end
+
+  # Without the loss by its name, any training loss: a GAN has two.
+  defp training_loss?(%{loss: loss}, m, name) do
+    name == loss or
+      (not is_map_key(m, loss) and name =~ "loss" and not String.starts_with?(name, "validation"))
+  end
+
+  defp nan_loss(state, names, where) do
+    {before, hint} = before_nan(state)
+
     raise_alert(
       state,
       "nan",
       "critical",
       where,
-      "#{Enum.join(bad, ", ")} became NaN or infinite",
-      "From here on the weights are garbage and training cannot recover.",
-      "Lower the learning rate, normalize the inputs, check the data for NaN, or clip the gradients (Polaris.Updates.clip_by_global_norm)."
+      "#{Enum.join(names, ", ")} became NaN or infinite",
+      before <> "Weights updated with it are NaN too, and a training does not recover from that.",
+      hint
     )
   end
 
-  defp loss_step(state, v, where) do
-    previous = state.window
-    window = Enum.take([v | previous], @window)
-    first = if length(state.first) < 10, do: state.first ++ [v], else: state.first
-    state = %{state | window: window, first: first}
+  # A learning rate too high makes the loss climb first; a NaN in a row of the data comes
+  # out of nowhere.
+  defp before_nan(%{window: [last | _]} = state) do
+    from = started(state)
 
-    state |> diverging(v, where) |> spikes(v, previous, where) |> noisy(window, where)
-  end
-
-  defp diverging(%{first: first} = state, v, where) when length(first) >= 5 do
-    start = median(first)
-
-    if v > 5 * start and v > 3 * Enum.min(state.window) do
-      raise_alert(
-        state,
-        "diverging",
-        "critical",
-        where,
-        "The loss is diverging",
-        "It is #{fmt(v)}, more than 5× the #{fmt(start)} it started at.",
-        "The learning rate is probably too high: try 3 to 10 times lower."
-      )
+    if last > from + 0.05 * abs(from) do
+      {"It had climbed to #{fmt(last)}, from #{fmt(from)} at the start. ",
+       "Lower the learning rate (3 to 10 times), or clip the gradients (Polaris.Updates.clip_by_global_norm). Normalized inputs help too."}
     else
-      resolve(state, "diverging")
+      {"It was #{fmt(last)} just before. ",
+       "The loss was not climbing, so look at the data first: Tycho.Data.check/3 counts the NaN and infinite values. Then for a logarithm or a division by 0 in the loss or in a layer of yours. If there is none, lower the learning rate or clip the gradients (Polaris.Updates.clip_by_global_norm)."}
     end
   end
 
-  defp diverging(state, _, _), do: state
+  defp before_nan(_state),
+    do:
+      {"",
+       "Check the data for NaN and infinite values (Tycho.Data.check/3 counts them). If there are none, lower the learning rate, normalize the inputs, or clip the gradients (Polaris.Updates.clip_by_global_norm)."}
 
-  defp spikes(state, v, previous, where) when length(previous) >= 20 do
-    {mean, sd} = mean_sd(previous)
+  defp nan_metric(state, names, where) do
+    of_loss = "validation_" <> state.loss
+    many? = length(names) > 1
+    title = "#{Enum.join(names, ", ")} #{if many?, do: "are", else: "is"} NaN or infinite"
 
-    if sd > 1.0e-12 and v > mean + 4 * sd and v > mean * 1.2 do
-      state = %{state | spikes: state.spikes + 1}
+    if of_loss in names do
+      raise_alert(
+        state,
+        "nan_metric",
+        "warning",
+        where,
+        title,
+        "The training loss is still a number.",
+        "Look for NaN in the validation rows (Tycho.Data.check/3 with test: counts them), and for a right answer given a probability of exactly 0. If the weights are NaN as well, it was the last steps that broke them: lower the learning rate."
+      )
+    else
+      raise_alert(
+        state,
+        "nan_metric",
+        "info",
+        where,
+        title,
+        "The loss is still a number, so the training goes on.",
+        "Usually a metric with nothing to divide by (a precision when no row is answered yes, an AUC with a single class), or too large for a float (a perplexity at the start)."
+      )
+    end
+  end
 
-      if state.spikes >= 3 do
+  defp loss_step(state, v, where) do
+    window = Enum.take([v | state.window], @window)
+    first = if length(state.first) < 10, do: state.first ++ [v], else: state.first
+
+    state = %{
+      state
+      | window: window,
+        first: first,
+        lowest: min(state.lowest || v, v),
+        readings: state.readings + 1
+    }
+
+    state |> diverging(v, where) |> spikes(v, where) |> noisy(where)
+  end
+
+  # How far above `from` a loss is, where 1 is as high as it: their ratio, or, once the loss
+  # has been negative (when a ratio means nothing), against how far it has come.
+  defp times(state, v, from) do
+    case scale(state, from) do
+      s when s > 0 -> 1 + (v - from) / s
+      _ -> 1.0
+    end
+  end
+
+  defp scale(%{lowest: lowest} = state, from) when is_number(lowest) and lowest < 0,
+    do: Enum.max([abs(from), from - lowest, spread(Enum.take(state.first, 5))])
+
+  defp scale(state, from), do: if(from > 0, do: from, else: spread(Enum.take(state.first, 5)))
+
+  defp spread([]), do: 0.0
+  defp spread(list), do: Enum.max(list) - Enum.min(list)
+
+  defp signed?(state), do: is_number(state.lowest) and state.lowest < 0
+
+  # Where the loss started: that of the first batch when the events say it, or the middle of
+  # the first readings.
+  defp started(%{start: start}) when is_number(start), do: start
+  defp started(%{first: [_ | _] = first}), do: median(Enum.take(first, 5))
+  defp started(_), do: nil
+
+  # One high reading is a spike; three in a row are not. The loss of a single batch can be
+  # low by chance, and takes far more.
+  defp diverging(state, v, where) do
+    from = median(Enum.take(state.first, 5))
+    last = Enum.take(state.window, 3)
+
+    cond do
+      state.start != nil and times(state, v, state.start) > 100 ->
+        diverged(state, v, state.start, "100", where)
+
+      length(state.first) >= 5 and Enum.all?(last, &(times(state, &1, from) > 5)) ->
+        diverged(state, v, from, "5", where)
+
+      true ->
+        resolve(state, "diverging")
+    end
+  end
+
+  defp diverged(state, v, from, times, where) do
+    detail =
+      if signed?(state),
+        do:
+          "It is #{fmt(v)}: it started at #{fmt(from)} and has been as low as #{fmt(state.lowest)}.",
+        else: "It is #{fmt(v)}, more than #{times}× the #{fmt(from)} it started at."
+
+    raise_alert(
+      state,
+      "diverging",
+      "critical",
+      where,
+      "The loss is diverging",
+      detail,
+      "The learning rate is probably too high: try 3 to 10 times lower."
+    )
+  end
+
+  # Far above: beyond the highest of the last calm readings by as much as they spread.
+  # Counting standard deviations, the batches of a healthy training get there every day.
+  defp spikes(%{calm: calm} = state, v, where) when length(calm) >= 20 do
+    {low, high} = Enum.min_max(calm)
+
+    cond do
+      v <= high + (high - low) or times(state, v, mean(calm)) < 1.2 ->
+        %{calm(state, v) | high: 0} |> spiked(nil, where)
+
+      # It stays up there: the loss is at another level now.
+      state.high >= 2 ->
+        %{state | calm: [v], high: 0}
+
+      state.high > 0 ->
+        %{state | high: state.high + 1}
+
+      true ->
+        %{state | high: 1, spikes: [state.readings | state.spikes]} |> spiked(v, where)
+    end
+  end
+
+  defp spikes(state, v, _), do: calm(state, v)
+
+  defp calm(state, v), do: %{state | calm: Enum.take([v | state.calm], @window)}
+
+  defp spiked(state, v, where) do
+    recent = Enum.filter(state.spikes, &(&1 > state.readings - @span))
+    state = %{state | spikes: recent}
+
+    cond do
+      length(recent) < 3 ->
+        resolve(state, "spikes")
+
+      v == nil ->
+        state
+
+      true ->
         raise_alert(
           state,
           "spikes",
           "warning",
           where,
           "Loss spikes",
-          "#{state.spikes} times the loss jumped far above its recent values (last one: #{fmt(v)} against a mean of #{fmt(mean)}).",
+          "#{length(recent)} times the loss jumped far above its recent values (last one: #{fmt(v)} against a mean of #{fmt(mean(state.calm))}).",
           "Usually a learning rate a bit too high or a few bad batches (outliers, wrong labels). Try a lower rate, a learning-rate warmup, or gradient clipping."
         )
-      else
-        state
-      end
-    else
-      state
     end
   end
 
-  defp spikes(state, _, _, _), do: state
-
-  defp noisy(state, window, where) when length(window) >= @window do
+  # Of the readings that are no spikes: one of those is not a loss that bounces.
+  defp noisy(%{calm: window} = state, where) when length(window) >= @window do
     {recent, older} = window |> Enum.split(div(@window, 2))
     {mean, sd} = mean_sd(window)
-    {recent_mean, _} = mean_sd(recent)
-    {older_mean, _} = mean_sd(older)
+    scale = scale(state, if(signed?(state), do: started(state), else: mean))
 
     # Near 0 the few examples still wrong decide the loss of a batch: it always bounces.
-    if mean > 0 and sd / mean > 0.25 and recent_mean >= older_mean * 0.98 and
+    if scale > 0 and sd / scale > 0.25 and mean(recent) >= mean(older) - 0.02 * scale and
          not learned?(state, mean) do
+      varies =
+        if signed?(state), do: fmt(sd), else: "#{round(sd / mean * 100)}%"
+
+      {level, hint} =
+        if mean > 0.5 * started(state),
+          do: {"warning", "Try a lower learning rate or bigger batches."},
+          else:
+            {"info",
+             "More than half of the loss it started with is gone, and with small batches some of this is only which rows fall in each. To go lower: a learning rate that goes down along the training, or bigger batches."}
+
       raise_alert(
         state,
         "noisy",
-        "warning",
+        level,
         where,
         "The loss bounces and does not go down",
-        "Over the last #{@window} steps it varies ±#{round(sd / mean * 100)}% around #{fmt(mean)} with no downward trend.",
-        "Try a lower learning rate or bigger batches."
+        "Over the last #{@window} steps it varies ±#{varies} around #{fmt(mean)} with no downward trend.",
+        hint
       )
     else
       resolve(state, "noisy")
     end
   end
 
-  defp noisy(state, _, _), do: state
+  defp noisy(state, _), do: state
 
   ## Epochs
 
@@ -212,7 +401,11 @@ defmodule Tycho.Health do
 
     state =
       if is_number(train) or is_number(val),
-        do: %{state | epochs: state.epochs ++ [{e, num(train), num(val)}]},
+        do: %{
+          state
+          | epochs: state.epochs ++ [{e, num(train), num(val)}],
+            lowest: Enum.min(Enum.filter([state.lowest, train, val], &is_number/1))
+        },
         else: state
 
     state =
@@ -221,19 +414,21 @@ defmodule Tycho.Health do
         _ -> state
       end
 
-    # A training that reports no steps; one that does has said at which it was.
+    # A training that reports steps has said at which of them it was.
     state =
-      if train != nil and not finite?(train) and not is_map_key(state.alerts, "nan"),
-        do: not_finite(state, [state.loss], where),
-        else: state
+      cond do
+        is_number(train) -> state |> resolve("nan") |> not_finite(m, where)
+        train != nil and is_map_key(state.alerts, "nan") -> state
+        true -> not_finite(state, m, where)
+      end
 
     state
     |> last_step_only(meta[:last_step_only], where)
     |> one_class(m["validation_accuracy"], meta[:baseline], where)
     |> plateau(where)
     |> overfitting(where)
-    |> gradients(meta[:gradients], where)
-    |> weights(meta[:params], where)
+    |> gradients(meta[:gradients], train, on_purpose(meta), where)
+    |> weights(meta[:params], on_purpose(meta), where)
     |> dead(meta[:params], where)
   end
 
@@ -285,51 +480,84 @@ defmodule Tycho.Health do
   defp one_class(state, _, _, _), do: state
 
   # Almost all of the loss it started with is gone.
-  defp learned?(%{first: [_ | _] = first}, loss), do: loss < 0.03 * median(first)
+  defp learned?(state, loss) do
+    from =
+      case {started(state), state.epochs} do
+        {nil, [{_, first, _} | _]} -> first
+        {from, _} -> from
+      end
 
-  defp learned?(%{epochs: [{_, first, _} | _]}, loss) when is_number(first),
-    do: loss < 0.03 * first
-
-  defp learned?(_, _), do: false
+    not signed?(state) and is_number(from) and loss < 0.03 * from
+  end
 
   defp plateau(state, where) do
     series = for {_, t, _} <- state.epochs, is_number(t), do: t
+    from = started(state)
 
     with true <- length(series) >= 6,
          [last | _] = rev = Enum.reverse(series),
-         before = Enum.at(rev, 5),
-         true <- before > 0 and last > 0.02 and not learned?(state, min(before, last)),
-         true <- (before - last) / before < 0.005 do
-      raise_alert(
-        state,
-        "plateau",
-        "info",
-        where,
-        "The training loss stopped improving",
-        "It went from #{fmt(before)} to #{fmt(last)} in the last 5 epochs.",
-        "If it is still high: a higher learning rate, a schedule that lowers it later, a bigger model or better features. If validation is fine, it may simply have converged."
-      )
+         before = Enum.at(rev, 5) do
+      scale = if signed?(state), do: max(abs(before), hd(series) - before), else: before
+
+      cond do
+        from != nil and last > from - 0.05 * abs(from) ->
+          raise_alert(
+            state,
+            "plateau",
+            "warning",
+            where,
+            "The training loss is still where it started",
+            "It is #{fmt(last)} after #{length(series)} epochs, and it was #{fmt(from)} at the start.",
+            unmoved_advice(state)
+          )
+
+        scale > 0 and (from != nil or last > 0.02 or signed?(state)) and
+          not learned?(state, min(before, last)) and (before - last) / scale < 0.005 ->
+          raise_alert(
+            state,
+            "plateau",
+            "info",
+            where,
+            "The training loss stopped improving",
+            "It went from #{fmt(before)} to #{fmt(last)} in the last 5 epochs.",
+            "If it is still high: a higher learning rate, a schedule that lowers it later, a bigger model or better features. If validation is fine, it may simply have converged."
+          )
+
+        true ->
+          resolve(state, "plateau")
+      end
     else
       _ -> resolve(state, "plateau")
     end
   end
 
+  defp unmoved_advice(%{alerts: %{"diverging" => %{since: since}}}),
+    do:
+      "It had blown up at #{since}, and what that left of the network no longer learns. Start again with a learning rate 3 to 10 times lower."
+
+  defp unmoved_advice(_),
+    do:
+      "The learning rate may be far too low, or so high that it undid the network in its first steps: Tycho.LRFinder shows which. If it is neither, see that each row still goes with its own answer (that x and y were shuffled together), and that the inputs are normalized."
+
   defp overfitting(state, where) do
     rows = for {e, t, v} <- state.epochs, is_number(v), do: {e, t, v}
 
     case rows do
-      [_, _, _, _ | _] ->
+      [{_, _, first} | _] = rows when length(rows) >= 4 ->
         {be, bt, bv} = Enum.min_by(rows, &elem(&1, 2))
         {e, t, v} = List.last(rows)
+        scale = if signed?(state), do: max(abs(bv), (started(state) || first) - bv), else: bv
 
-        if e - be >= 3 and v > bv * 1.02 and is_number(t) and is_number(bt) and t < bt do
+        if e - be >= 3 and v > bv + 0.02 * scale and is_number(t) and is_number(bt) and t < bt do
+          worse = if signed?(state), do: "", else: " (+#{round((v / bv - 1) * 100)}%)"
+
           raise_alert(
             state,
             "overfitting",
             "warning",
             where,
             "Overfitting",
-            "Validation loss was best at epoch #{be} (#{fmt(bv)}) and is #{fmt(v)} now (+#{round((v / bv - 1) * 100)}%), while the training loss kept falling (#{fmt(bt)} → #{fmt(t)})." <>
+            "Validation loss was best at epoch #{be} (#{fmt(bv)}) and is #{fmt(v)} now#{worse}, while the training loss kept falling (#{fmt(bt)} → #{fmt(t)})." <>
               accuracy_text(state.accuracy[be], state.accuracy[e], be),
             overfitting_advice(state.accuracy[be], state.accuracy[e])
           )
@@ -367,26 +595,41 @@ defmodule Tycho.Health do
 
   defp accuracy_text(_, _, _), do: ""
 
-  defp gradients(state, nil, _), do: state
+  # Layers frozen on purpose get no gradient and do not change: that is the idea.
+  defp on_purpose(meta), do: meta |> Map.get(:frozen, []) |> List.wrap() |> Enum.map(&to_string/1)
 
-  defp gradients(state, grads, where) do
-    layers = Tycho.Topology.kernel_layers(grads)
+  defp gradients(state, nil, _, _, _), do: state
+  # With a NaN loss every gradient is NaN or nothing: that is said already.
+  defp gradients(%{alerts: %{"nan" => %{active: true}}} = state, _, _, _, _), do: state
+
+  defp gradients(state, grads, loss, on_purpose, where) do
+    layers =
+      for {name, _} = layer <- Tycho.Topology.kernel_layers(grads),
+          name not in on_purpose,
+          do: layer
+
     names = Enum.map(layers, &elem(&1, 0))
     norms = for {name, p} <- layers, into: %{}, do: {name, norm(p["kernel"])}
 
     first = Map.merge(norms, state.grad_first)
     state = %{state | grad_first: first}
 
+    # 100 times the largest that any layer had at first, and not from nothing: in a deep
+    # network, the gradient of the first layers goes from 10⁻⁶ to 10⁻³ when it starts to
+    # learn. Or huge by itself, for this loss: with a target in the thousands it always is.
+    size = if is_number(loss), do: abs(loss), else: 0.0
+    largest = largest(first)
+
     exploding =
       for n <- names,
           g = norms[n],
-          not finite?(g) or g > 1.0e3 or
-            (is_number(first[n]) and first[n] > 0 and g > 100 * first[n]),
+          not finite?(g) or g > 1.0e3 * max(1.0, size) or
+            (largest > 0 and g > 100 * largest and g > min(1.0, size)),
           do: n
 
     # Practically zero, or 10⁴ times below the layer that gets the most: the error
     # barely reaches these layers, whatever the scale of the loss.
-    largest = names |> Enum.map(&norms[&1]) |> Enum.filter(&finite?/1) |> Enum.max(fn -> 0.0 end)
+    largest = largest(norms)
     top = Enum.find(names, &(norms[&1] == largest))
 
     vanishing =
@@ -418,12 +661,23 @@ defmodule Tycho.Health do
         where,
         "Vanishing gradients",
         vanishing_text(state, vanishing, names, norms, top),
-        "Common with saturated sigmoid/tanh or dead ReLUs in deep networks. Try ReLU-family activations, normalization layers or a different initialization."
+        vanishing_advice(state)
       )
     else
       resolve(state, "vanishing")
     end
   end
+
+  defp largest(norms),
+    do: norms |> Map.values() |> Enum.filter(&finite?/1) |> Enum.max(fn -> 0.0 end)
+
+  defp vanishing_advice(%{alerts: %{"diverging" => %{since: since}}}),
+    do:
+      "The loss had blown up at #{since}: the learning rate was too high, and the weights it left give every input the same answer. Start again with one 3 to 10 times lower."
+
+  defp vanishing_advice(_),
+    do:
+      "Common with saturated sigmoid/tanh or dead ReLUs in deep networks, and after a learning rate too high for them. Try ReLU-family activations, normalization layers, a different initialization, or a lower learning rate."
 
   defp vanishing_text(state, vanishing, names, norms, top) do
     where = layers_text(state, vanishing, names)
@@ -437,9 +691,9 @@ defmodule Tycho.Health do
     end
   end
 
-  defp weights(state, nil, _), do: state
+  defp weights(state, nil, _, _), do: state
 
-  defp weights(state, params, where) do
+  defp weights(state, params, on_purpose, where) do
     layers = Tycho.Topology.kernel_layers(params)
     names = Enum.map(layers, &elem(&1, 0))
     kernels = for {n, p} <- layers, into: %{}, do: {n, p["kernel"]}
@@ -478,7 +732,7 @@ defmodule Tycho.Health do
 
     state = %{state | previous: kernels, still: still}
     big = for n <- names, r = ratios[n], is_number(r) and r > 0.5, do: n
-    frozen = for n <- names, still[n] >= 3, do: n
+    frozen = for n <- names, still[n] >= 3, n not in on_purpose, do: n
 
     state =
       if big != [] and not falling?(state) do
@@ -598,6 +852,7 @@ defmodule Tycho.Health do
             | level: level,
               title: title,
               detail: detail,
+              hint: hint,
               last: where,
               count: a.count + 1,
               active: true
@@ -642,10 +897,11 @@ defmodule Tycho.Health do
     Enum.at(sorted, div(length(sorted), 2))
   end
 
+  defp mean(list), do: Enum.sum(list) / length(list)
+
   defp mean_sd(list) do
-    n = length(list)
-    mean = Enum.sum(list) / n
-    sd = :math.sqrt(Enum.reduce(list, 0.0, &(&2 + (&1 - mean) ** 2)) / n)
+    mean = mean(list)
+    sd = :math.sqrt(Enum.reduce(list, 0.0, &(&2 + (&1 - mean) ** 2)) / length(list))
     {mean, sd}
   end
 

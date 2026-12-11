@@ -64,6 +64,20 @@ also have [near copies](#almost-the-same-image).
 Whole numbers are read as classes up to 20 different ones, and as a numeric target beyond
 that. With names (`classes:`) or `task: :classification` they are classes however many.
 
+## Equal rows that nobody copied
+
+In a table of few columns with few values each, two people are often the same row. In the
+census of `notebooks/slices.livemd`, 3065 of the 15060 test rows are equal to a training row,
+and by a column left out of the table all but 25 of them are other people: there are many
+married men of 40 who finished high school and work 40 hours a week. The check estimates how
+many equal rows chance makes in the table at hand, and when that explains them they are a
+note, *Test rows equal to a training one*, and not a leak. One column that hardly repeats,
+such as an amount in cents, and chance explains none: they are copies.
+
+In a table like that census it cannot tell the two apart. With one test row in ten copied on
+purpose there was the same note, with a larger number in it. If no two rows should be of the
+same person, keep the column that says who it is, and give it as `group:`.
+
 ## The same person on both sides
 
 In a public dataset on Parkinson's disease, 252 people had their voice recorded, three times

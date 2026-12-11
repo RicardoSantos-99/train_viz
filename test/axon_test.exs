@@ -116,6 +116,67 @@ defmodule Tycho.AxonTest do
     assert %{"loss" => 0.3} = Tycho.Axon.interval_loss(%{"loss" => 0.3}, state.(20, 0.3), key)
   end
 
+  test "a loss that is only rounding is not reported" do
+    key = make_ref()
+    state = fn i, loss -> %{step_state: %{i: Nx.tensor(i), loss: Nx.tensor(loss)}} end
+    # Ten steps of 10¹⁰, then ten of about 40: the f32 of the running mean cannot hold them.
+    assert %{"loss" => 1.0e10} =
+             Tycho.Axon.interval_loss(%{"loss" => 1.0e10}, state.(10, 1.0e10), key)
+
+    assert %{"acc" => 0.5} ==
+             Tycho.Axon.interval_loss(%{"loss" => 5.0e9, "acc" => 0.5}, state.(20, 5.0e9), key)
+
+    # A million steps of 0.3 are fine.
+    key = make_ref()
+    Tycho.Axon.interval_loss(%{"loss" => 0.3}, state.(1_000_000, 0.3), key)
+
+    assert %{"loss" => _} =
+             Tycho.Axon.interval_loss(%{"loss" => 0.3}, state.(1_000_010, 0.3), key)
+  end
+
+  test "the loss of the first batch, and the layers that are frozen" do
+    {x, key} = Nx.Random.normal(Nx.Random.key(1), shape: {16, 2})
+    {y, _} = Nx.Random.normal(key, shape: {16, 1})
+
+    model =
+      Axon.input("x", shape: {nil, 2})
+      |> Axon.dense(3, activation: :tanh)
+      |> freeze()
+      |> Axon.dense(1)
+
+    run = fn rows ->
+      data = Stream.zip(Nx.to_batched(x, rows), Nx.to_batched(y, rows))
+
+      model
+      |> Axon.Loop.trainer(:mean_squared_error, :sgd, log: 0, seed: 0)
+      |> Tycho.Axon.attach(every: 2, run: :first)
+      |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 1)
+
+      assert_received {:event, _, %{type: :start, params: initial}}
+      assert_received {:event, _, %{type: :step} = step}
+      assert_received {:event, _, %{type: :epoch} = epoch}
+      {initial, step, epoch}
+    end
+
+    {initial, step, epoch} = run.(8)
+    {_, predict} = Axon.build(model)
+    said = predict.(Axon.ModelState.new(initial), x[0..7])
+    first = said |> Nx.subtract(y[0..7]) |> Nx.pow(2) |> Nx.mean() |> Nx.to_number()
+    assert_in_delta step.first_loss, first, 1.0e-4
+    assert epoch.frozen == ["dense_0"]
+
+    assert Nx.to_number(
+             Nx.all_close(epoch.params["dense_0"]["kernel"], initial["dense_0"]["kernel"])
+           ) == 1
+
+    # Of a batch of two, the loss is too much of a chance.
+    {_, step, _} = run.(2)
+    refute Map.has_key?(step, :first_loss)
+  end
+
+  # Deprecated for Axon.ModelState.freeze/2, which the loop does not heed.
+  defp freeze(model), do: apply(Axon, :freeze, [model])
+
   test "how often always saying the most common class is right goes with the epochs" do
     b = &Tycho.Axon.baseline/1
     assert b.(Nx.tensor([[0], [0], [0], [1]])) == %{rows: 4, accuracy: 0.75}

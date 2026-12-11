@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+Nothing new to use: every finding was measured on data with the problem and on data without
+it, and those that were wrong too often were fixed.
+
+**Said something was wrong, and nothing was**
+
+* **Losses below zero** (a log-likelihood, minus a similarity): `Tycho.Kino.Health` called
+  them diverging, with a healthy training stopped by `halt_on:`, and `Tycho.LRFinder` stopped
+  at zero, sometimes with a suggestion that came from that stop. Both now measure how far the
+  loss has come.
+* **A metric that is NaN** (a precision with nothing to divide by) was "the weights are
+  garbage", critical. Only the loss is, now. Other metrics are the new `nan_metric`: a warning
+  for the validation loss, which was silent, and a note for the rest.
+* **Exploding gradients** of a target in the thousands, or of a deep network that starts to
+  learn; **vanishing gradients** and **frozen layers** of layers frozen on purpose; **spikes**
+  and a **noisy loss** in long healthy trainings with small batches.
+* **Overconfident, underconfident or off in places** was said of nine in ten perfectly
+  calibrated models with 300 examples, as with so few no ECE is near 0. `Tycho.Calibration` now takes chance into account (`chance`), says when there are
+  too few examples to tell (`within_chance`), and suggests a temperature only when it is
+  beyond chance too.
+* **Test rows also in the training set**, critical, and duplicated rows, in tables with so few
+  different values that equal rows are other people. `Tycho.Data` estimates how many chance
+  makes (`by_chance`) and makes a note of them.
+* **Target values far from the others** in every normal target with many rows: the limit goes
+  up with the rows. **Drift** because of a single huge value in a small test set.
+
+**Did not say it, and should have**
+
+* **A learning rate far too high**: the loss reached 10³² and all that was said was vanishing
+  gradients, as it had blown up before the first reading. `Tycho.Axon.attach/2` sends the loss
+  of the first batch, and `diverging` compares with it.
+* **A loss that is still where it started** after 6 epochs is a warning, with what to look at,
+  and no longer "stopped improving".
+* **Why it became NaN**: the advice says whether the loss was climbing before (the learning
+  rate) or not (the data).
+* A numeric target read as classes (`2.0`, `3.0` rooms): the findings on the classes say how to
+  tell it otherwise.
+
+**Other fixes**
+
+* After a loss above some 10⁹, the steps that followed were reported with impossible losses (a
+  squared error of -48): they are only the rounding of Axon's running mean, and are left out.
+
 ## 0.3.0 (2026-12-10)
 
 Worth updating for what 0.2.0 says with confidence and is wrong: a model with nearly all of its

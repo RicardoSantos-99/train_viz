@@ -17,8 +17,9 @@ Tycho.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: names)
   largest gap between them (Kolmogorov-Smirnov): a split by time or place often shows
   here;
 * values far from the others (more than 3.5 robust standard deviations from the median,
-  measured with the median absolute deviation, which the extreme values themselves do
-  not move): typos, unit errors, or a genuine long tail;
+  or more than normal values reach with that many rows, 4.9 with 10,000; measured with the
+  median absolute deviation, which the extreme values themselves do not move): typos, unit
+  errors, or a genuine long tail;
 * **a cap**: many rows at exactly the largest (or smallest) value, as when a census
   records every value above a limit as the limit. The model cannot learn past it;
 * a long tail (skewness above 1.5): predicting the log often trains better;

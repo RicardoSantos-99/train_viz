@@ -28,6 +28,12 @@ Some checks need more from the adapter:
 )
 ```
 
+A loss that goes below zero, such as a log-likelihood or minus a similarity, is measured by
+how far it has come and not by how many times higher it is. Layers frozen on purpose
+(`Axon.freeze`) are not told as stuck. On Axon 0.8 and 0.9 that has to be `Axon.freeze/2` on
+the model: what `Axon.ModelState.freeze/2` marks is lost when `Axon.Loop.run/4` starts, and
+those layers train.
+
 `gradients:` computes the loss gradients on that fixed sample at the end of every
 epoch: keep it to a few hundred rows. The rules themselves are in `Tycho.Health`.
 
@@ -142,7 +148,7 @@ Tycho.Kino.Flight.new(run: "r", model: model, loss: :mean_squared_error)
 
 Health tells that the loss spiked; the flight recorder tells why. It measures the loss
 of every step, and when one is 4 times the median of the 50 before it (`factor:`,
-`window:`), it keeps the batch of that step and the weights it started from (the first
+`window:`; a loss below zero is not watched), it keeps the batch of that step and the weights it started from (the first
 5 spikes: `keep:`). `Tycho.Flight.batches/1` is what lets it see the batch: it passes
 the data through unchanged, telling the training process which batch comes next.
 

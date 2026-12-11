@@ -131,13 +131,14 @@ Tycho.Diagnosis.report(:data, check.findings, run: "income")
 Enum.map(check.findings, &"#{&1.level}: #{&1.title}")
 ```
 
-The first is marked critical: a fifth of the test rows are exact copies of a training
-row. Here it is not the same person twice: with the columns we kept, many people share
-everything (a married man of 40, high-school graduate, 40 hours a week...). The check
-cannot tell the two apart, and says so; on data with an identifier, it would be a leak.
-The others are expected: duplicates for the same reason, identical rows with different
-answers (no model can be right on all of them), features on very different scales (the
-model standardizes them), and twice as many people under 50,000 as above.
+Two warnings: capital gains and losses are mostly zero and sometimes huge, and the features
+are on very different scales. The model below takes care of both. The rest are notes. A
+fifth of the test rows are equal to a training row, and it is not the same person twice: with
+the columns we kept, many people share everything (a married man of 40, high-school graduate,
+40 hours a week...). The check sees that chance makes many equal rows in a table like this
+one; with a column that tells people apart, it would call it a leak. The same goes for the
+duplicates, and for the identical rows with different answers: no model can be right on all
+of them. And there are three times as many people under 50,000 as above.
 
 ## The model, and the widgets
 

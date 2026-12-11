@@ -38,22 +38,145 @@ defmodule Tycho.HealthTest do
     s = Health.new() |> epochs([{0, %{"loss" => 0.7}}, {1, %{"loss" => :infinity}}])
     assert [%{id: "nan", level: "critical", since: "epoch 1", title: title}] = Health.alerts(s)
     assert title == "loss became NaN or infinite"
-    # Of a validation metric alone, the weights are not to blame.
-    assert ids(Health.new() |> epochs([{0, %{"loss" => 1.0, "validation_loss" => :nan}}])) == []
+    # Out of nowhere, it is the data that is looked at first; after a climb, the rate.
+    assert hd(Health.alerts(s)).hint =~ "Check the data"
+    sudden = Health.new() |> steps([0.7, 0.6, 0.5, :nan])
+    assert [%{detail: "It was 0.5000 just before. " <> _, hint: hint}] = Health.alerts(sudden)
+    assert hint =~ "look at the data first"
+    climbed = Health.new() |> steps([0.7, 0.9, 2.5, :infinity])
+    assert [%{detail: "It had climbed to 2.5000" <> _, hint: hint}] = Health.alerts(climbed)
+    assert hint =~ "Lower the learning rate"
+  end
+
+  test "a metric that is NaN is not the end of the training" do
+    # A precision of 0/0 in the first epochs, and the loss goes down.
+    s =
+      Health.new()
+      |> Health.observe(%{"loss" => 0.7, "precision" => :nan}, %{type: :step, step: 1})
+
+    assert [%{id: "nan_metric", level: "info", title: "precision is NaN or infinite"}] =
+             Health.alerts(s)
+
+    s = Health.observe(s, %{"loss" => 0.6, "precision" => 0.5}, %{type: :step, step: 2})
+    assert ids(s) == []
+
+    # The validation loss is worth a look, and stays said until it comes again as a number.
+    s = Health.new() |> epochs([{0, %{"loss" => 1.0, "validation_loss" => :nan}}])
+    assert [%{id: "nan_metric", level: "warning", active: true}] = Health.alerts(s)
+    assert ids(steps(s, [0.9, 0.8])) == ["nan_metric"]
+    assert ids(epochs(s, [{1, %{"loss" => 0.9, "validation_loss" => 0.95}}])) == []
+
+    # With a loss that is NaN, the rest is too, and it is said once.
+    s = Health.new() |> epochs([{0, %{"loss" => :nan, "validation_loss" => :nan}}])
+    assert ids(s) == ["nan"]
+    # The two losses of a GAN have other names.
+    s = Health.new() |> Health.observe(%{"d_loss" => :nan}, %{type: :step, step: 1})
+    assert ids(s) == ["nan"]
+  end
+
+  test "one batch whose loss is infinite, and the training goes on" do
+    s = Health.new() |> steps([0.7, :infinity])
+    assert ids(s) == ["nan"]
+    assert ids(steps(s, [0.6, 0.5], 3)) == []
   end
 
   test "divergence, then recovery leaves the alert inactive" do
     s = Health.new() |> steps([1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 8.0])
+    # One high batch is not a divergence.
+    assert ids(s) == []
+    s = steps(s, [9.0, 12.0], 8)
     assert "diverging" in ids(s)
-    s = steps(s, [0.9], 8)
+    s = steps(s, [0.9], 10)
     refute "diverging" in ids(s)
-    assert [%{id: "diverging", active: false, since: "step 7 (epoch 0)"}] = Health.alerts(s)
+    assert [%{id: "diverging", active: false, since: "step 9 (epoch 0)"}] = Health.alerts(s)
+    # It stays said for as long as the loss stays up there.
+    up = Health.new() |> steps(List.duplicate(1.0, 5) ++ List.duplicate(8.0, 100))
+    assert "diverging" in ids(up)
+  end
+
+  test "a learning rate that blows the loss up before the first reading" do
+    run = fn losses, meta ->
+      losses
+      |> Enum.with_index(1)
+      |> Enum.reduce(Health.new(), fn {v, i}, s ->
+        Health.observe(s, %{"loss" => v}, Map.merge(%{type: :step, step: 10 * i}, meta))
+      end)
+    end
+
+    # The mean of the first ten steps is already enormous: nothing to compare it with.
+    assert ids(run.([8.0e3, 90.0, 20.0, 8.0, 6.0], %{})) == []
+    s = run.([8.0e3, 90.0, 20.0, 8.0, 6.0], %{first_loss: 5.1})
+
+    assert [%{id: "diverging", since: "step 10", active: false, detail: detail}] =
+             Health.alerts(s)
+
+    assert detail == "It is 8.00e+03, more than 100× the 5.1000 it started at."
+    assert "diverging" in ids(run.([1.0e14, 1.0e14], %{first_loss: 5.1}))
+
+    # What is left of the network says what did it, and not "try ReLU".
+    grads = %{
+      "dense_0" => %{"kernel" => Nx.tensor([[0.0]])},
+      "dense_1" => %{"kernel" => Nx.tensor([[0.5]])}
+    }
+
+    s =
+      Enum.reduce(0..6, s, fn e, s ->
+        meta = %{type: :epoch, epoch: e, gradients: grads}
+        Health.observe(s, %{"loss" => 5.2}, meta)
+      end)
+
+    hints = for a <- Health.alerts(s), a.active, into: %{}, do: {a.id, {a.level, a.hint}}
+    assert {"warning", "The loss had blown up at step 10: " <> _} = hints["vanishing"]
+    assert {"warning", "It had blown up at step 10, and " <> _} = hints["plateau"]
+  end
+
+  test "losses that go below zero" do
+    :rand.seed(:exsss, {1, 2, 3})
+    curve = fn from, to -> &(to + (from - to) * :math.exp(-&1 / 80)) end
+
+    run = fn smooth ->
+      f = &(smooth.(&1) + 0.08 * :rand.normal())
+
+      Enum.reduce(0..11, Health.new(), fn e, s ->
+        s = steps(s, for(i <- 0..49, do: f.(50 * e + i)), 50 * e)
+        at = 50 * (e + 1)
+
+        epochs(s, [{e, %{"loss" => f.(at), "validation_loss" => smooth.(at)}}])
+      end)
+    end
+
+    # The log-likelihood of a density, and minus a similarity.
+    for {from, to} <- [{1.4, -2.5}, {-0.5, -3.0}, {0.0, -0.95}], s = run.(curve.(from, to)) do
+      assert Enum.reject(Health.alerts(s), &(&1.id == "plateau")) == []
+    end
+
+    # Up there, it is diverging all the same.
+    s = Health.new() |> steps([-0.5, -0.6, -0.7, -0.9, -1.0, -1.1, 5.0, 9.0, 14.0])
+    assert [%{id: "diverging", detail: detail}] = Health.alerts(s)
+    assert detail =~ "it started at -0.7000 and has been as low as -1.1000"
+
+    worse = for {e, v} <- Enum.with_index([0.5, -1.0, -2.0, -1.6, -1.2, -0.9]), do: {v, e}
+
+    s =
+      Health.new()
+      |> epochs(for {e, v} <- worse, do: {e, %{"loss" => 0.5 - e, "validation_loss" => v}})
+
+    assert [%{id: "overfitting", detail: detail}] = Health.alerts(s)
+    assert detail =~ "best at epoch 2 (-2.0000) and is -0.9000 now, while"
   end
 
   test "repeated spikes and a noisy flat loss" do
     calm = List.duplicate([0.50, 0.52, 0.49, 0.51], 8) |> List.flatten()
     s = Health.new() |> steps(calm ++ [3.0] ++ calm ++ [3.0] ++ calm ++ [3.0])
     assert "spikes" in ids(s)
+    # Three in a long training are not "again and again", and they are forgotten.
+    long = List.duplicate(calm, 10) |> List.flatten()
+    rare = long ++ [3.0] ++ long ++ [3.0] ++ long ++ [3.0] ++ calm
+    assert Health.alerts(Health.new() |> steps(rare)) == []
+    refute "spikes" in ids(steps(s, long ++ long, 100))
+    # A loss that jumps and stays is at another level.
+    moved = Health.new() |> steps(calm ++ List.duplicate(1.4, 60))
+    refute "spikes" in ids(moved)
 
     noisy = for i <- 1..80, do: if(rem(i, 2) == 0, do: 0.3, else: 1.0)
     assert "noisy" in ids(Health.new() |> steps(noisy))
@@ -83,7 +206,11 @@ defmodule Tycho.HealthTest do
 
   test "plateau and overfitting by epoch" do
     flat = for e <- 0..7, do: {e, %{"loss" => 0.4}}
-    assert "plateau" in ids(Health.new() |> epochs(flat))
+    assert [%{id: "plateau", level: "info"}] = Health.alerts(Health.new() |> epochs(flat))
+    # Where it started, it has learned nothing.
+    s = Health.new() |> steps([0.41, 0.4, 0.4]) |> epochs(flat)
+    assert [%{id: "plateau", level: "warning", title: title}] = Health.alerts(s)
+    assert title == "The training loss is still where it started"
 
     rows =
       for {e, t, v} <- [
@@ -252,6 +379,53 @@ defmodule Tycho.HealthTest do
     s = Health.observe(Health.new(group: false), %{}, %{type: :epoch, epoch: 0, gradients: grads})
     alert = s |> Health.alerts() |> Enum.find(&(&1.id == "vanishing"))
     assert alert.detail =~ "encoder.blocks.0.output, encoder.blocks.0.query"
+  end
+
+  test "a gradient is exploding for its loss, and against the largest at first" do
+    run = fn rows ->
+      rows
+      |> Enum.with_index()
+      |> Enum.reduce(Health.new(), fn {{loss, a, b}, e}, s ->
+        grads = %{
+          "dense_0" => %{"kernel" => Nx.tensor([[a]])},
+          "dense_1" => %{"kernel" => Nx.tensor([[b]])}
+        }
+
+        Health.observe(s, %{"loss" => loss}, %{type: :epoch, epoch: e, gradients: grads})
+      end)
+      |> ids()
+    end
+
+    # A target in the thousands.
+    refute "exploding" in run.([{4.0e6, 5.0e4, 2.0e4}, {1.0e6, 3.0e4, 1.0e4}])
+    # The first layer of a deep network, when it starts to learn.
+    refute "exploding" in run.([{2.6, 1.0e-6, 0.5}, {2.5, 1.0e-2, 0.5}])
+    assert "exploding" in run.([{2.6, 0.5, 0.5}, {2.5, 60.0, 0.5}])
+    assert "exploding" in run.([{2.6, 5.0e3, 0.5}])
+  end
+
+  test "layers frozen on purpose are as they should be" do
+    p = %{
+      "body" => %{"kernel" => Nx.tensor([[1.0]])},
+      "head" => %{"kernel" => Nx.tensor([[1.0]])}
+    }
+
+    g = %{
+      "body" => %{"kernel" => Nx.tensor([[0.0]])},
+      "head" => %{"kernel" => Nx.tensor([[0.4]])}
+    }
+
+    run = fn extra ->
+      Enum.reduce(0..4, Health.new(), fn e, s ->
+        p = put_in(p, ["head", "kernel"], Nx.tensor([[1.0 + 0.1 * e]]))
+        meta = Map.merge(%{type: :epoch, epoch: e, params: p, gradients: g}, extra)
+        Health.observe(s, %{"loss" => 1.0 / (e + 1)}, meta)
+      end)
+      |> ids()
+    end
+
+    assert run.(%{}) == ["vanishing", "frozen"]
+    assert run.(%{frozen: ["body"]}) == []
   end
 
   test "frozen layers" do

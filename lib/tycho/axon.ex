@@ -88,8 +88,10 @@ if Code.ensure_loaded?(Axon) do
 
     The `"loss"` in the events is the mean loss of the interval: of the last `:every`
     steps in step events and of the epoch in epoch events. (Axon's own log shows the mean
-    since the start of training, which lags far behind late in a run.) Other training
-    metrics are Axon's running averages over the epoch.
+    since the start of training, which lags far behind late in a run.) It is worked out from
+    that mean, and left out of an event when the rounding of it is as large as the loss
+    itself: after a loss of 10¹⁰, say, or ten million steps. Other training metrics are
+    Axon's running averages over the epoch.
 
     ## Timing
 
@@ -111,6 +113,9 @@ if Code.ensure_loaded?(Axon) do
     With `:validation` and labels that are classes, epoch events carry `meta.baseline`,
     `%{rows, accuracy}`: how often always saying the most common class is right on them.
     `Tycho.Health` compares the validation accuracy with it.
+
+    Step events carry `meta.first_loss`, the loss of the first batch (with 8 rows or more),
+    and epoch events `meta.frozen`, the layers that are frozen, when there are any. `Tycho.Health` uses both.
 
     With `:model`, they carry `meta.last_step_only`, `%{layers, nx}`, when the model has
     recurrent layers whose gradient this version of Nx gets wrong (see `Tycho.Health`).
@@ -205,6 +210,14 @@ if Code.ensure_loaded?(Axon) do
         Axon.Loop.handle_event(
           loop,
           :iteration_completed,
+          &first_loss(&1, counter),
+          fn state, _event -> steps(state) == 1 end
+        )
+
+      loop =
+        Axon.Loop.handle_event(
+          loop,
+          :iteration_completed,
           &step(&1, counter, every, run, timing?),
           every_steps(every)
         )
@@ -244,6 +257,7 @@ if Code.ensure_loaded?(Axon) do
           if record, do: Tycho.Recorder.begin(record, run, about.hyperparams)
           Process.delete({__MODULE__, counter, :best})
           Process.delete({__MODULE__, counter, :forks})
+          Process.delete({__MODULE__, counter, :first_loss})
           # The same loop can be run again: start counting from zero, or from where a
           # resumed or forked state left off.
           {i, total} = resumed(state.step_state)
@@ -590,6 +604,25 @@ if Code.ensure_loaded?(Axon) do
       end
     end
 
+    # The loss of the first batch, before any update, for Tycho.Health: by the first step
+    # event, a learning rate far too high has already blown it up. Of a few rows it says
+    # little, and then it is not sent.
+    @rows_of_first 8
+
+    defp first_loss(%{step_state: %{i: i, loss: loss} = step} = state, counter) do
+      rows = with %{y_pred: %Nx.Tensor{shape: {n, _}}} <- step, do: n
+      {_, before} = Process.get({__MODULE__, {counter, :step}}, {0, 0.0})
+
+      with true <- is_integer(rows) and rows >= @rows_of_first,
+           l when is_number(l) <- Nx.to_number(loss) do
+        Process.put({__MODULE__, counter, :first_loss}, l * Nx.to_number(i) - before)
+      end
+
+      {:continue, state}
+    end
+
+    defp first_loss(state, _), do: {:continue, state}
+
     # The first iteration of training is skipped: Axon still reports the loss as 0.0 there.
     defp step(%{epoch: 0, iteration: 0} = state, _, _, _, _), do: {:continue, state}
 
@@ -607,6 +640,12 @@ if Code.ensure_loaded?(Axon) do
           step: :counters.get(counter, 1),
           run: run
         })
+
+      meta =
+        case Process.get({__MODULE__, counter, :first_loss}) do
+          nil -> meta
+          loss -> Map.put(meta, :first_loss, loss)
+        end
 
       meta = if timing?, do: Map.put(meta, :timing, take_timing(counter, :interval)), else: meta
       Tycho.emit(metrics, meta)
@@ -765,6 +804,12 @@ if Code.ensure_loaded?(Axon) do
           else: meta
 
       meta =
+        case frozen(state.step_state) do
+          [] -> meta
+          layers -> Map.put(meta, :frozen, layers)
+        end
+
+      meta =
         if epoch_timing do
           Map.put(
             meta,
@@ -800,6 +845,10 @@ if Code.ensure_loaded?(Axon) do
     # batch losses in between is (i₁·L₁ − i₀·L₀) / (i₁ − i₀): that is what we report, for
     # the last `every` steps in step events and for the epoch in epoch events. The
     # previous reading lives in the training process's dictionary, one per attach.
+    #
+    # The running mean is an f32, and its rounding grows with all it has added up: after
+    # losses of 10¹⁰, what is left of one of 40 is noise (a squared error of -48). When the
+    # noise can be half of the value, there is no loss to report.
     @doc false
     def interval_loss(metrics, %{step_state: %{i: i, loss: loss}}, key) do
       i = Nx.to_number(i)
@@ -808,12 +857,37 @@ if Code.ensure_loaded?(Axon) do
       {i0, total0} = Process.get({__MODULE__, key}, {0, 0.0})
       Process.put({__MODULE__, key}, {i, total})
 
-      if i > i0 and is_number(total) and is_number(total0),
-        do: Map.put(metrics, "loss", (total - total0) / (i - i0)),
-        else: metrics
+      if i > i0 and is_number(total) and is_number(total0) do
+        value = (total - total0) / (i - i0)
+        noise = rounding(loss) * max(abs(total), abs(total0)) / :math.sqrt(i - i0)
+
+        if noise > 0.5 * abs(value) and total0 != 0,
+          do: Map.delete(metrics, "loss"),
+          else: Map.put(metrics, "loss", value)
+      else
+        metrics
+      end
     end
 
     def interval_loss(metrics, _state, _key), do: metrics
+
+    defp rounding(%Nx.Tensor{type: {:f, 64}}), do: 2.2e-16
+    defp rounding(%Nx.Tensor{type: {:f, 16}}), do: 9.8e-4
+    defp rounding(%Nx.Tensor{type: {:bf, 16}}), do: 7.8e-3
+    defp rounding(_), do: 1.2e-7
+
+    # The layers that do not train, all of their weights frozen. Only what reaches the loop
+    # counts: Axon (up to 0.9) trains what Axon.ModelState.freeze/2 froze in the state
+    # given to Axon.Loop.run/4, and keeps still what Axon.freeze/2 froze in the model.
+    defp frozen(%{model_state: %{frozen_parameters: %{} = frozen, data: %{} = data}}) do
+      for {layer, kept} <- frozen,
+          %{} = all <- [data[layer]],
+          kept = if(is_map(kept), do: Map.keys(kept), else: List.wrap(kept)),
+          Map.keys(all) -- kept == [],
+          do: to_string(layer)
+    end
+
+    defp frozen(_), do: []
 
     ## Recurrent layers
 

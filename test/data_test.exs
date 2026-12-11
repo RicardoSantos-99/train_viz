@@ -110,6 +110,64 @@ defmodule Tycho.DataTest do
     assert find(r, "target_constant").detail == "All 60 training rows have 2.5."
   end
 
+  test "equal rows of a table with few different values are not called copies" do
+    :rand.seed(:exsss, {1, 2, 3})
+    # An age group, a sex and a stage: 40 kinds of row, and 300 people.
+    people = fn n ->
+      for _ <- 1..n, do: [Enum.random(1..5), Enum.random(0..1), Enum.random(1..4)]
+    end
+
+    x = people.(300)
+    y = for _ <- x, do: Enum.random(0..1)
+    r = Data.check(Nx.tensor(x), Nx.tensor(y), test: Nx.tensor(people.(60)))
+
+    for id <- ~w(leakage duplicates conflicting) do
+      assert %{level: "info"} = f = find(r, id)
+      assert f.hint =~ "With so few different values"
+    end
+
+    assert find(r, "leakage").title == "Test rows equal to a training one"
+    assert r.leakage.by_chance and r.duplicates.by_chance
+
+    # With a column that tells people apart, the same share of equal rows is a copy.
+    x = for row <- x, do: row ++ [:rand.normal()]
+    test = Enum.take(x, 30) ++ for row <- people.(30), do: row ++ [:rand.normal()]
+    r = Data.check(Nx.tensor(x ++ Enum.take(x, 10)), nil, test: Nx.tensor(test))
+    assert %{level: "critical"} = find(r, "leakage")
+    assert find(r, "duplicates").hint =~ "Copies weigh more"
+    refute r.leakage.by_chance or r.duplicates.by_chance
+  end
+
+  test "how far a target is far goes with the rows, and one huge value is no drift" do
+    {y, key} = Nx.Random.normal(Nx.Random.key(4), shape: {10_000})
+    x = Nx.iota({10_000, 1})
+    r = Data.check(x, y, task: :regression)
+    assert Nx.to_number(Nx.reduce_max(Nx.abs(y))) > 3.5
+    assert r.target.outliers.limit == 4.9 and r.target.outliers.count == 0
+    refute find(r, "target_outliers")
+
+    y = Nx.indexed_put(y, Nx.tensor([[7]]), Nx.tensor([9.0]))
+
+    assert find(Data.check(x, y, task: :regression), "target_outliers").detail =~
+             "1 row (less than 0.1%) has a target more than 4.9 robust standard deviations from the median"
+
+    # Of 30 test rows one is 60: its mean moves two deviations, and 29 rows did not.
+    {x, _} = Nx.Random.normal(key, shape: {430, 1})
+    test = Nx.indexed_put(x[400..429], Nx.tensor([[3, 0]]), Nx.tensor([60.0]))
+    refute find(Data.check(x[0..399], nil, test: test), "drift")
+  end
+
+  test "a target of whole floats may be an amount, and the hints say so" do
+    x = Nx.iota({200, 1})
+    rooms = List.duplicate(2.0, 120) ++ List.duplicate(3.0, 70) ++ List.duplicate(4.0, 10)
+    said = "If y holds amounts and not classes, say it with task: :regression."
+    assert find(Data.check(x, Nx.tensor(rooms)), "imbalance").hint =~ said
+
+    ints = Nx.tensor(Enum.map(rooms, &trunc/1))
+    refute find(Data.check(x, ints), "imbalance").hint =~ said
+    refute find(Data.check(x, Nx.tensor(rooms), classes: ~w(a b c d e)), "imbalance").hint =~ said
+  end
+
   test "a small test set differs from the training one by chance, and that is not told" do
     ids =
       for seed <- 1..40 do

@@ -57,7 +57,10 @@ The probabilities are one column per class, or the single one of a sigmoid.
 
 * **ECE** (expected calibration error): the gap between confidence and accuracy in
   each group, weighted by its size. Below 0.03 is well calibrated for most uses; 0.1
-  means the probabilities are off by 10 points on average.
+  means the probabilities are off by 10 points on average. With few examples it is never
+  near 0: a model that is right exactly as often as it says shows about 0.05 on 200
+  examples. `chance` in the result says how much, and what is within it is not called
+  overconfident but *Too few examples to tell if it is calibrated*.
 * **Gap**: the mean confidence minus the accuracy. Positive is overconfident.
 * **NLL**: the validation loss of a classifier (cross-entropy of the true class). A
   confident mistake costs it a lot, so it is the first to rise when the confidence

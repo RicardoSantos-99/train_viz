@@ -36,6 +36,17 @@ defmodule Tycho.LRFinderTest do
     |> Enum.map(&Map.put(&1, :smooth, &1.loss))
   end
 
+  test "a loss that goes below zero does not stop the test" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(2), shape: {64, 3})
+    model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(1)
+    # Minus how far the answers reach: from about 0 to far below.
+    loss = fn _y, p -> Nx.mean(Nx.negate(Nx.tanh(p))) end
+    data = Stream.zip(Nx.to_batched(x, 16), Nx.to_batched(x, 16))
+    r = LRFinder.run(model, data, loss: loss, steps: 40, max: 1.0)
+    assert length(r.points) == 40
+    assert List.last(r.points).smooth < 0
+  end
+
   test "the noise from batch to batch is no fall, and does not move the suggestion" do
     refute LRFinder.suggest(noisy(100, fn _ -> 0.0 end)).clear
 

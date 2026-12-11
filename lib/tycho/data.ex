@@ -20,7 +20,8 @@ defmodule Tycho.Data do
       constant features, values more than 6 standard deviations from the mean, and
       features whose scales differ by more than 1000 times;
     * **duplicates**: identical rows in the training set, and those whose labels
-      disagree; with `:text`, different texts that became the same ids are told apart from
+      disagree (in a table whose columns have so few different values that chance alone makes
+      equal rows, that is said, and they are not called copies); with `:text`, different texts that became the same ids are told apart from
       copies;
     * **leakage**: test rows identical to a training row, and, with `:group`, test rows of
       someone (a patient, a game, a document) who has rows in the training set too;
@@ -39,8 +40,8 @@ defmodule Tycho.Data do
     * **a numeric target** (regression: `y` holds numbers that are not a few class
       indices, or `task: :regression`): its distribution in train and test (statistics,
       histogram, the largest gap between the two: Kolmogorov-Smirnov), values far from
-      the others (robust z above 3.5, from the median and the median absolute
-      deviation), many rows at exactly the largest (or smallest) value (a capped
+      the others (robust z, from the median and the median absolute deviation, above 3.5, or
+      above what normal values reach with so many rows: 4.9 with 10,000), many rows at exactly the largest (or smallest) value (a capped
       target), a long tail, and each feature's correlation with it (Pearson and
       Spearman): one near ±1 gives the target away.
 
@@ -336,6 +337,23 @@ defmodule Tycho.Data do
     rows = rows(raw)
     test_rows = raw_test && rows(raw_test)
     sample_labels = labels && picked && Enum.map(picked, &Enum.at(labels, &1))
+    copies = duplicates(rows, labels, opts[:text])
+    leaked = raw_test && leakage(rows, test_rows, opts[:text], opts[:test_text])
+
+    # Two people of the same age and sex are equal rows, and nobody copied anything.
+    {copies, leaked} =
+      if image == nil and not tokens do
+        width = Nx.axis_size(raw, 1)
+        # Equal to one before it, and equal to any of them.
+        before = &if(&1 > 1.0e-6, do: 1 - (1 - :math.exp(-&1)) / &1, else: &1 / 2)
+        any = &(1 - :math.exp(-&1))
+
+        {Map.put(copies, :by_chance, by_chance?(rows, rows, width, copies.rows, before)),
+         leaked &&
+           Map.put(leaked, :by_chance, by_chance?(rows, test_rows, width, leaked.rows, any))}
+      else
+        {copies, leaked}
+      end
 
     report = %{
       rows: n,
@@ -347,10 +365,14 @@ defmodule Tycho.Data do
       tokens: tokens,
       names: names,
       classes: classes(labels, test_labels, opts[:classes]),
+      # 0.0, 1.0, 2.0 rooms: read as classes, and perhaps they are amounts.
+      amounts:
+        labels != nil and not named? and opts[:task] != :classification and Nx.rank(y) == 1 and
+          Nx.Type.float?(Nx.type(y)) and length(Enum.uniq(labels)) > 2,
       features: features(stats, test_stats, names, image),
       pixels: image && pixels(flat, stats, test_stats),
-      duplicates: duplicates(rows, labels, opts[:text]),
-      leakage: raw_test && leakage(rows, test_rows, opts[:text], opts[:test_text]),
+      duplicates: copies,
+      leakage: leaked,
       near:
         if(image && Enum.all?(stats.bad, &(&1 == 0)),
           do: near({raw, rows, labels}, {raw_test, test_rows, test_labels}, image, opts[:near])
@@ -604,27 +626,47 @@ defmodule Tycho.Data do
   defp drop_upto([x | xs], v, i) when x <= v, do: drop_upto(xs, v, i + 1)
   defp drop_upto(xs, _v, i), do: {xs, i}
 
+  # Of 800 normal values one is 3.5 standard deviations away every third time, and of 10,000
+  # some always are: the limit goes up with the rows, so that normal values pass it once in
+  # a hundred sets.
+  defp far_limit(n), do: max(@robust_z, Float.round(far_limit(n, 3.0, 9.0, 30), 1))
+
+  defp far_limit(_n, lo, hi, 0), do: (lo + hi) / 2
+
+  defp far_limit(n, lo, hi, k) do
+    z = (lo + hi) / 2
+
+    if n * :math.erfc(z / :math.sqrt(2)) > 0.01,
+      do: far_limit(n, z, hi, k - 1),
+      else: far_limit(n, lo, z, k - 1)
+  end
+
   # Far from the median, in median absolute deviations (scaled to a standard deviation).
   defp target_outliers(values) do
     finite = values |> Enum.with_index() |> Enum.filter(&is_number(elem(&1, 0)))
     sorted = finite |> Enum.map(&elem(&1, 0)) |> Enum.sort()
 
     if length(sorted) < 10 do
-      %{count: 0, rows: []}
+      %{count: 0, rows: [], limit: @robust_z}
     else
+      limit = far_limit(length(sorted))
       median = quantile(sorted, 0.5)
       mad = sorted |> Enum.map(&abs(&1 - median)) |> Enum.sort() |> quantile(0.5)
 
       if mad == 0 do
-        %{count: 0, rows: []}
+        %{count: 0, rows: [], limit: limit}
       else
         far =
           for {v, row} <- finite,
               z = 0.6745 * (v - median) / mad,
-              abs(z) > @robust_z,
+              abs(z) > limit,
               do: %{row: row, value: v, z: Float.round(z, 1)}
 
-        %{count: length(far), rows: far |> Enum.sort_by(&(-abs(&1.z))) |> Enum.take(10)}
+        %{
+          count: length(far),
+          rows: far |> Enum.sort_by(&(-abs(&1.z))) |> Enum.take(10),
+          limit: limit
+        }
       end
     end
   end
@@ -1164,6 +1206,76 @@ defmodule Tycho.Data do
     %{rows: length(pairs), pairs: Enum.take(pairs, 50)}
   end
 
+  # Would as many equal rows come up by themselves, in a table with so few different values?
+  # Yes when chance explains at least a fifth of them. (What `alike/3` says is low: in real
+  # tables, where no row is a copy, it explains between a fifth and all of them.)
+  @by_chance 0.2
+  @rows_asked 200
+  @rows_looked 20_000
+  @left 5
+  # Values looked at to put the columns of one row in order.
+  @cells 50_000
+
+  defp by_chance?(_rows, _of, _width, 0, _likely), do: false
+
+  defp by_chance?(rows, of, width, found, likely) do
+    looked = some(rows, @rows_looked)
+    asked = some(of, @rows_asked)
+    size = div(byte_size(hd(rows)), width)
+
+    sum =
+      asked |> Enum.map(&likely.(length(rows) * alike(&1, looked, {width, size}))) |> Enum.sum()
+
+    sum / length(asked) * length(of) >= @by_chance * found
+  end
+
+  defp some(rows, count) do
+    all = List.to_tuple(rows)
+    for i <- Tycho.Args.evenly(tuple_size(all), count), do: elem(all, i)
+  end
+
+  # How likely another row is to have all the values of this one: the share of those that are
+  # not it with its value in the first column, times the share of these with its value in the
+  # second too, and so on. (Columns go together: of the husbands, nearly all are married.)
+  # Where fewer than 5 are left, the last ones that were more speak for them, as if the
+  # columns from there on did not go together: equal rows are more common than it says.
+  defp alike(row, looked, {1, _size}),
+    # A single column: the same value in three rows or more.
+    do: if(Enum.count(looked, &(&1 == row)) >= 3, do: 1.0, else: 0.0)
+
+  defp alike(row, looked, {width, size}) do
+    others = Enum.reject(looked, &(&1 == row))
+
+    with_it = fn rows, c ->
+      value = binary_part(row, c * size, size)
+      Enum.filter(rows, &(binary_part(&1, c * size, size) == value))
+    end
+
+    # Its rarest values first: of a category in columns of 0 and 1, the 1 tells the others.
+    few = some(others, div(@cells, width))
+    columns = Enum.sort_by(0..(width - 1), &length(with_it.(few, &1)))
+
+    Enum.reduce_while(columns, {1.0, others}, fn c, {share, left} ->
+      same = with_it.(left, c)
+
+      case length(same) do
+        k when k >= @left ->
+          {:cont, {share * k / length(left), same}}
+
+        k when k > 0 ->
+          {:cont, {share * k / length(left), left}}
+
+        # None of those left: of all of them, then.
+        0 ->
+          case length(with_it.(others, c)) do
+            0 -> {:halt, {0.0, []}}
+            k -> {:cont, {share * k / length(others), left}}
+          end
+      end
+    end)
+    |> elem(0)
+  end
+
   ## Drift between train and test
 
   # Images almost the same as another, without those that are copies byte for byte: those are
@@ -1215,21 +1327,31 @@ defmodule Tycho.Data do
           is_number(m) and is_number(t) and is_number(s) and s > 0,
           shift = (t - m) / s,
           abs(shift) > 0.5,
-          beyond_chance?(shift, Enum.at(stats.count, i), Enum.at(test.count, i), length(names)) do
+          error =
+            mean_error(s, Enum.at(stats.count, i), Enum.at(test.std, i), Enum.at(test.count, i)),
+          beyond_chance?(
+            (t - m) / error,
+            Enum.at(stats.count, i) + Enum.at(test.count, i),
+            length(names)
+          ) do
         %{index: i, name: name, train: m, test: t, shift: Float.round(shift, 2)}
       end
       |> Enum.sort_by(&(-abs(&1.shift)))
     end
   end
 
+  # With the larger of the two spreads for the test side: one enormous value there moves its
+  # mean, and its standard deviation as much.
+  defp mean_error(s, a, t, b), do: :math.sqrt(s * s / a + max(s, t || 0.0) ** 2 / max(b, 1))
+
   # The mean of 20 rows is often half a standard deviation from that of the others, and of
   # 1000 features some always is. Once in a hundred sets, with all of them counted.
-  defp beyond_chance?(shift, a, b, features) when a + b > 2 do
-    t = abs(shift) / :math.sqrt(1 / a + 1 / b)
-    t > 6 or 2 * features * (1 - Tycho.Seeds.t_cdf(t, a + b - 2)) < 0.01
+  defp beyond_chance?(t, rows, features) when rows > 2 do
+    t = abs(t)
+    t > 6 or 2 * features * (1 - Tycho.Seeds.t_cdf(t, rows - 2)) < 0.01
   end
 
-  defp beyond_chance?(_, _, _, _), do: false
+  defp beyond_chance?(_, _, _), do: false
 
   ## Outliers
 
@@ -1352,6 +1474,21 @@ defmodule Tycho.Data do
 
   defp finding(id, level, title, detail, hint),
     do: %{id: id, level: level, title: title, detail: detail, hint: hint}
+
+  @few_values "With so few different values in its columns, chance alone makes equal rows. "
+
+  defp leakage_findings(%{leakage: %{rows: k, by_chance: true}, test_rows: t}) when k > 0 do
+    [
+      finding(
+        "leakage",
+        "info",
+        "Test rows equal to a training one",
+        "#{k} of the #{t} test rows (#{pct(k, t)}) have the same values as a training row.",
+        @few_values <>
+          "If they are other people or things that look the same here, nothing is wrong, and the model will meet them in use as well. If no two rows should be of the same one, look for copies made before the split."
+      )
+    ]
+  end
 
   defp leakage_findings(%{leakage: %{rows: k}, test_rows: t}) when k > 0 do
     [
@@ -1569,6 +1706,18 @@ defmodule Tycho.Data do
 
   defp bad_findings(_), do: []
 
+  defp conflict_findings(%{duplicates: %{conflicting: k, by_chance: true}}) when k > 0 do
+    [
+      finding(
+        "conflicting",
+        "info",
+        "Identical rows with different labels",
+        "#{count(k, "group")} of identical training rows #{if k == 1, do: "does", else: "do"} not agree on their label.",
+        "With so few different values in its columns, different cases look the same here: what tells them apart is not in x. No model can get all of them right, and its probability for them should say how often each label comes."
+      )
+    ]
+  end
+
   defp conflict_findings(%{duplicates: %{conflicting: k}} = r) when k > 0 do
     [
       finding(
@@ -1614,7 +1763,12 @@ defmodule Tycho.Data do
 
   defp class_findings(%{classes: nil}), do: []
 
-  defp class_findings(%{classes: classes}) do
+  defp class_findings(%{classes: classes} = r) do
+    amounts =
+      if r.amounts,
+        do: " If y holds amounts and not classes, say it with task: :regression.",
+        else: ""
+
     present = Enum.filter(classes, &(&1.train > 0))
 
     imbalance =
@@ -1632,7 +1786,8 @@ defmodule Tycho.Data do
                   if(ratio >= 10, do: "warning", else: "info"),
                   "Unbalanced classes",
                   "Class #{big.name} has #{big.train} rows, class #{small.name} only #{small.train} (#{round_ratio(ratio)} times fewer).",
-                  "Accuracy can look good while the rare classes are ignored: watch their recall (Tycho.Kino.Confusion), and consider class weights or resampling."
+                  "Accuracy can look good while the rare classes are ignored: watch their recall (Tycho.Kino.Confusion), and consider class weights or resampling." <>
+                    amounts
                 )
               ]
 
@@ -1666,7 +1821,7 @@ defmodule Tycho.Data do
             "warning",
             "Classes only in the test set",
             "#{class_names(missing_train)} #{verb(missing_train, "appears", "appear")} in the test set but not in training.",
-            "The model cannot learn them."
+            "The model cannot learn them." <> amounts
           )
         ],
         else: []
@@ -1729,6 +1884,19 @@ defmodule Tycho.Data do
       |> Enum.sum()
 
     Tycho.Seeds.chi2_tail(chi2, df)
+  end
+
+  defp duplicate_findings(%{duplicates: %{rows: k, by_chance: true}, rows: n}) when k > 0 do
+    [
+      finding(
+        "duplicates",
+        "info",
+        "Duplicated rows",
+        "#{count(k, "training row")} (#{pct(k, n)}) #{if k == 1, do: "has", else: "have"} the same values as another one.",
+        @few_values <>
+          "Look for copies only if no two rows should be of the same person or thing."
+      )
+    ]
   end
 
   defp duplicate_findings(%{duplicates: %{rows: k}, rows: n}) when k > 0 do
@@ -2043,14 +2211,16 @@ defmodule Tycho.Data do
 
   defp target_capped_findings(_), do: []
 
-  defp target_outlier_findings(%{target: %{outliers: %{count: k, rows: [top | _]}, train: t}})
+  defp target_outlier_findings(%{
+         target: %{outliers: %{count: k, rows: [top | _], limit: limit}, train: t}
+       })
        when k > 0 do
     [
       finding(
         "target_outliers",
         "warning",
         "Target values far from the others",
-        "#{k} rows (#{pct(k, t.n)}) have a target more than #{@robust_z} robust standard deviations from the median (row #{top.row}: #{fmt(top.value)}).",
+        "#{count(k, "row")} (#{pct(k, t.n)}) #{if k == 1, do: "has", else: "have"} a target more than #{limit} robust standard deviations from the median (row #{top.row}: #{fmt(top.value)}).",
         "A squared loss weighs them heavily. Check them for typos or unit errors; a log of the target or a robust loss (Huber) tames a genuine long tail."
       )
     ]

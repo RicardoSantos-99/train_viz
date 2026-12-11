@@ -40,7 +40,8 @@ def options(flight):
 def spike(f, step, loss):
     """`(median, before)` when `loss` is a spike: `factor` times the median of the
     losses of the steps before (from the 21st step on, and 4 steps at least after the
-    previous spike); else None. Then counts the step."""
+    previous spike, while that median is above 0: a multiple of a negative loss means
+    nothing); else None. Then counts the step."""
     losses = f["losses"]
     found = None
     if len(losses) >= 20:
