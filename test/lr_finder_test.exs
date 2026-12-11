@@ -44,7 +44,8 @@ defmodule Tycho.LRFinderTest do
     data = Stream.zip(Nx.to_batched(x, 16), Nx.to_batched(x, 16))
     r = LRFinder.run(model, data, loss: loss, steps: 40, max: 1.0)
     assert length(r.points) == 40
-    assert List.last(r.points).smooth < 0
+    # (The smoothed one can still be on its way there: the weights start anywhere.)
+    assert List.last(r.points).loss < 0
   end
 
   test "the noise from batch to batch is no fall, and does not move the suggestion" do

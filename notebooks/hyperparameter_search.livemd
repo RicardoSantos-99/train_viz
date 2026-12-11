@@ -142,9 +142,10 @@ the cube (drag) until `lr` is horizontal: the dark points form a band, not a bal
 shape is the answer: in this range, the learning rate decides, and the other two barely
 matter.
 
-**What mattered** says the same thing as a number: `lr` near 1, the others near 0. It is
-a rank correlation, so it sees a hyperparameter that matters monotonically (the larger
-the better, or the smaller), and it misses interactions; the pictures do not.
+**What mattered** says the same thing as a number: `lr` near 1, the others near 0. It is how
+well each one alone tells the rank of a trial, whether the larger the better, the smaller, or
+a value in the middle, less what chance would tell. It misses interactions; the pictures do
+not.
 
 **Slices**: the validation loss against each hyperparameter. Against `lr` it falls from
 about 1.0 (lr 0.0001: barely moves in 30 epochs) to below 0.1. Against `units` and

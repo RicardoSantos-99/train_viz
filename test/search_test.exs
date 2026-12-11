@@ -200,6 +200,36 @@ defmodule Tycho.SearchTest do
     assert result.importance["level"] == 1.0
   end
 
+  test "importance: best in the middle of its range, and nothing for what does nothing" do
+    space = %{lr: {:log, 1.0e-4, 1.0}, five: [1, 2, 3, 4, 5], flag: {:int, 0, 1}}
+
+    of = fn n, value ->
+      for seed <- 1..40 do
+        trials =
+          for config <- Search.sample(space, n, :random, seed),
+              do: %{config: config, value: value.(config), status: :completed}
+
+        Search.importance(trials, space, :min)
+      end
+    end
+
+    # A rank correlation is about 0 here: too low is as bad as too high.
+    middle = of.(20, fn c -> abs(:math.log10(c.lr) + 2) end)
+    assert median(Enum.map(middle, & &1["lr"])) > 0.9
+
+    # A fifth of the trials each: the choice alone "explains" much of 8 random ranks.
+    :rand.seed(:exsss, {1, 2, 3})
+    nothing = of.(8, fn _ -> :rand.uniform() end)
+    for name <- ~w(lr five flag), do: assert(median(Enum.map(nothing, & &1[name])) < 0.2)
+
+    # Each trial with its own choice leaves nothing to judge by.
+    trials =
+      for {five, i} <- Enum.with_index([1, 2, 3, 4, 5]),
+          do: %{config: %{lr: 0.1, five: five, flag: 0}, value: i, status: :completed}
+
+    assert Search.importance(trials, space, :min) == %{"lr" => 0.0, "five" => 0.0, "flag" => 0.0}
+  end
+
   defp median(values) do
     sorted = Enum.sort(values)
     n = length(sorted)

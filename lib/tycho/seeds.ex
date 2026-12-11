@@ -313,9 +313,12 @@ defmodule Tycho.Seeds do
 
     history = Enum.reverse(seen.history)
 
+    # A number that is not one is an answer too: the run diverged.
+    diverged? = returned in [:nan, :infinity, :neg_infinity]
+
     # Neither a number nor an epoch: the training did not say which run it is.
     error =
-      if error == nil and history == [] and not is_number(returned),
+      if error == nil and history == [] and not is_number(returned) and not diverged?,
         do:
           "no epoch event for run #{inspect(job.run)} and no number returned: give the run " <>
             "name to the training (Tycho.Axon.attach(run: run)) or return the metric",
@@ -323,7 +326,7 @@ defmodule Tycho.Seeds do
 
     value =
       cond do
-        error != nil -> nil
+        error != nil or diverged? -> nil
         is_number(returned) -> returned * 1.0
         true -> pick_value(history, pick, mode)
       end
@@ -713,8 +716,18 @@ defmodule Tycho.Seeds do
   ## The verdict
 
   defp verdict_text(%{n: n}, a, b, _stats) when n < 3 do
-    "Too few seeds to compare #{a.name} and #{b.name} (#{n} with a value in both): run more." <>
-      lost(a, b)
+    case Enum.filter([a, b], &(&1.n < 3 and &1.diverged >= 3 and 2 * &1.diverged > &1.runs)) do
+      [] ->
+        "Too few seeds to compare #{a.name} and #{b.name} (#{n} with a value in both): run " <>
+          "more." <> lost(a, b)
+
+      # More seeds would say the same.
+      often ->
+        said = Enum.map_join(often, ", and ", &"#{&1.name} in #{&1.diverged} of #{&1.runs} runs")
+
+        "Nothing to compare between #{a.name} and #{b.name}: the training diverged with #{said}. " <>
+          "Lower the learning rate there first."
+    end
   end
 
   defp verdict_text(c, a, b, stats) do

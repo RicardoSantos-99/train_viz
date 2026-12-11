@@ -147,7 +147,7 @@ defmodule Tycho.Residuals do
 
     found =
       [lost, bias(s, setup, observations)] ++
-        patterns(s, setup, lost != nil) ++
+        patterns(s, setup, lost != nil and lost.level == "warning") ++
         [
           rose(observations, setup),
           funnel(s),
@@ -175,32 +175,60 @@ defmodule Tycho.Residuals do
     {from, to} = Enum.min_max(setup.targets)
     spread = Tycho.Regression.spread(setup.targets)
     same? = Tycho.Regression.spread(s.predictions) < 0.02 * spread
+    {least, most} = if same?, do: {r2, r2}, else: r2_range(s, setup, spread)
 
     finding(
       "no_better",
-      "warning",
+      if(least > 0 or most > 0.1, do: "info", else: "warning"),
       cond do
         same? -> "It says about the same for every example"
+        least > 0 -> "Little better than always saying the average"
+        most > 0.1 -> "Too few examples to tell if it beats the average"
         r2 < -0.05 -> "Worse than always saying the average"
+        r2 > 0.01 -> "Hardly better than always saying the average"
         true -> "No better than always saying the average"
       end,
       "Its RMSE is #{num(s.metrics.rmse)}. Always saying the average of these targets, " <>
         "#{num(setup.mean)}, has #{num(spread)} (R² #{num(Float.round(r2 * 1.0, 3))})." <>
-        if(same?,
-          do:
-            " It says from #{num(low)} to #{num(high)}, and the targets go from #{num(from)} to #{num(to)}.",
-          else: ""
-        ),
-      if(same?,
-        do:
-          "Dead units or a learning rate far too high or too low; a target far from 0 that was not standardized; or features that say nothing about it.",
-        else:
+        cond do
+          same? ->
+            " It says from #{num(low)} to #{num(high)}, and the targets go from #{num(from)} to #{num(to)}."
+
+          least > 0 ->
+            " With #{s.n} examples that is more than chance: it knows something, but little."
+
+          most > 0.1 ->
+            " With #{s.n} examples, one that explains #{pct(most)} of the variance could look like this by chance."
+
+          true ->
+            ""
+        end,
+      cond do
+        same? ->
+          "Dead units or a learning rate far too high or too low; a target far from 0 that was not standardized; or features that say nothing about it."
+
+        least > 0 ->
+          "It may be all that the features say, as in what is mostly chance: compare with a simple model on the same rows."
+
+        most > 0.1 ->
+          "Measure it on more rows."
+
+        true ->
           "The features may say nothing about the target, or these examples may be unlike the training ones: compare with the error on the training rows."
-      )
+      end
     )
   end
 
   defp no_better(_, _), do: nil
+
+  # The R² that chance leaves open (3 standard errors down, 2 up), from how much less squared
+  # error each example has than with the average.
+  defp r2_range(s, setup, spread) do
+    less = Enum.zip_with(setup.targets, s.residuals, &((&1 - setup.mean) ** 2 - &2 ** 2))
+    {m, variance} = {mean(less), spread ** 2}
+    error = Tycho.Regression.spread(less) / :math.sqrt(s.n)
+    {(m - 3 * error) / variance, (m + 2 * error) / variance}
+  end
 
   ## Too much or too little, on average
 
@@ -321,9 +349,19 @@ defmodule Tycho.Residuals do
       sum = Enum.zip_with(s.predictions, residuals, &((&1 - mp) * (&2 - mr))) |> Enum.sum()
       lean = sum / spp
       share = lean * sum / srr
-      error = :math.sqrt(max(srr - lean * sum, 0.0) / (s.n - 2) / spp)
-
       left = Enum.zip_with(s.predictions, residuals, &(&2 - mr - lean * (&1 - mp)))
+
+      # Where the error grows with the prediction, the few largest ones decide the lean, and
+      # the usual standard error takes their luck for a pattern: HC3 counts each row's own.
+      even = :math.sqrt(max(srr - lean * sum, 0.0) / (s.n - 2) / spp)
+
+      uneven =
+        Enum.zip_with(s.predictions, left, fn p, e ->
+          d = p - mp
+          (d * e / max(1 - 1 / s.n - d * d / spp, 1.0e-6)) ** 2
+        end)
+
+      error = max(even, :math.sqrt(Enum.sum(uneven)) / spp)
       bend = explained(left, s.parts)
 
       cond do

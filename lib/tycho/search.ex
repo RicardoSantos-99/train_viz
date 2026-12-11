@@ -488,11 +488,12 @@ defmodule Tycho.Search do
   @doc """
   How much each hyperparameter seems to matter, from 0 to 1, over the completed and
   pruned trials (at least 5; a pruned trial counts with its value when it stopped, which
-  is why it stopped): for numbers, the absolute rank correlation between the hyperparameter
-  (its log, for log scales) and the result; for choices, the share of the variance of
-  the ranks explained by the choice (as a correlation ratio). A trial without a value
-  counts as the worst. Rough, and blind to interactions: a hint of where to look, not a
-  verdict.
+  is why it stopped): the multiple correlation between the hyperparameter and the rank of
+  the result, for numbers with a curve through their ranks (a learning rate is often best in
+  the middle of its range), for choices with the mean of each one. It is adjusted for what
+  chance explains, which is a lot when there are few trials or many choices, so one that does
+  nothing is mostly at 0. A trial without a value counts as the worst. Rough, and blind to
+  interactions: a hint of where to look, not a verdict.
   """
   def importance(trials, space, mode) do
     done = Enum.filter(trials, &(&1.status in [:completed, :pruned]))
@@ -538,6 +539,7 @@ defmodule Tycho.Search do
   defp score({:choice, _}, values, scores) do
     mean = Enum.sum(scores) / length(scores)
     total = scores |> Enum.map(&((&1 - mean) ** 2)) |> Enum.sum()
+    terms = length(Enum.uniq(values)) - 1
 
     between =
       values
@@ -548,23 +550,47 @@ defmodule Tycho.Search do
       end)
       |> Enum.sum()
 
-    if total > 0, do: :math.sqrt(between / total), else: 0.0
+    if total > 0, do: beyond_chance(between / total, length(scores), terms), else: 0.0
   end
 
-  defp score({kind, _, _}, values, scores) do
-    xs = if kind in [:log, :log_int], do: Enum.map(values, &:math.log(&1)), else: values
-    abs(pearson(numeric_ranks(Enum.map(xs, &{0, &1})), scores))
+  # The logs have the same ranks, so the scale makes no difference here.
+  defp score(_, values, scores) do
+    x = values |> Enum.map(&{0, &1}) |> numeric_ranks() |> centered()
+    x2 = x |> Enum.map(&(&1 * &1)) |> centered()
+    y = centered(scores)
+
+    # What the square adds to the line: what is left of it without the line.
+    lean = if dot(x, x) > 0, do: dot(x, x2) / dot(x, x), else: 0.0
+    bend = Enum.zip_with(x, x2, &(&2 - lean * &1))
+
+    # With two values the square is a line too.
+    terms = Enum.filter([x, bend], &(dot(&1, &1) > 1.0e-9 * (1 + dot(x2, x2))))
+
+    if dot(y, y) > 0 do
+      terms
+      |> Enum.map(&(dot(&1, y) ** 2 / dot(&1, &1) / dot(y, y)))
+      |> Enum.sum()
+      |> beyond_chance(length(y), length(terms))
+    else
+      0.0
+    end
   end
 
-  defp pearson(xs, ys) do
-    n = length(xs)
-    mx = Enum.sum(xs) / n
-    my = Enum.sum(ys) / n
-    cov = xs |> Enum.zip(ys) |> Enum.map(fn {x, y} -> (x - mx) * (y - my) end) |> Enum.sum()
-    sx = xs |> Enum.map(&((&1 - mx) ** 2)) |> Enum.sum() |> :math.sqrt()
-    sy = ys |> Enum.map(&((&1 - my) ** 2)) |> Enum.sum() |> :math.sqrt()
-    if sx > 0 and sy > 0, do: cov / (sx * sy), else: 0.0
+  # The adjusted multiple correlation, from the share of the variance that `terms` explain of
+  # `n` trials: with nothing left to judge by, 0.
+  defp beyond_chance(_share, n, terms) when terms == 0 or n - terms - 1 <= 0, do: 0.0
+
+  defp beyond_chance(share, n, terms) do
+    adjusted = 1 - (1 - share) * (n - 1) / (n - terms - 1)
+    adjusted |> max(0.0) |> min(1.0) |> :math.sqrt() |> Float.round(6)
   end
+
+  defp centered(values) do
+    mean = Enum.sum(values) / length(values)
+    Enum.map(values, &(&1 - mean))
+  end
+
+  defp dot(a, b), do: a |> Enum.zip_with(b, &(&1 * &2)) |> Enum.sum()
 
   @doc """
   The trials as plain rows (one map per trial, hyperparameters as columns, best first),

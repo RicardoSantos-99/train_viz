@@ -78,7 +78,7 @@ report of a recorded run.
 | **A few examples hold most of the error** | 1% of them have 40% of the squared error |
 | **It says less than 0, and no target is** | at least 1% of the predictions |
 | **The error was lower at epoch** *n* | the RMSE has been 5% above its best for three epochs |
-| **No better than always saying the average** | an R² under 0.05 |
+| **No better than always saying the average**, or hardly | an R² under 0.05. A note, and not a warning, when it is better by more than chance ("little better"), or when there are **too few examples to tell** |
 
 A network that counts the bikes rented in an hour, trained on the first months and measured
 on the next ones, had an R² of 0.67. In words:

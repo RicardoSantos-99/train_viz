@@ -121,6 +121,16 @@ defmodule Tycho.SeedsTest do
              "new is better than base in 3 of 3 seeds, by 0.5 of loss (95% interval of the mean gain). 1 diverged and 1 failed of the 5 runs of new (left out)."
   end
 
+  test "a configuration that diverges with nearly every seed" do
+    nan = &if(&1 == :high and &2 > 1, do: :nan, else: 1.0 + &2 / 100)
+    r = Seeds.run([low: :low, high: :high], fn c, seed, _run -> nan.(c, seed) end, seeds: 8)
+    assert [_, %{n: 1, diverged: 7, failed: 0}] = r.groups
+
+    assert Seeds.verdict(r) ==
+             "Nothing to compare between low and high: the training diverged with high in 7 " <>
+               "of 8 runs. Lower the learning rate there first."
+  end
+
   test "accuracies in points; few seeds; unpaired" do
     runs =
       for {config, level} <- [{"a", 0.80}, {"b", 0.81}], seed <- 1..10 do

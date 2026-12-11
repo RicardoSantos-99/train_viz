@@ -57,7 +57,9 @@ value of the metric (`value: :best` for the best epoch):
 * "The difference between sgd and adam is within the seeds' noise: adam is better in 15
   of 20 seeds, and the mean gain is between −0.013 and 0.081": it does not. When the
   count of wins is lopsided anyway, the verdict adds what the sign test sees;
-* "Too few seeds to compare...": fewer than three seeds with a value in both.
+* "Too few seeds to compare...": fewer than three seeds with a value in both;
+* "Nothing to compare...: the training diverged with adam 3.0 in 8 of 10 runs": more seeds
+  would not help there, a lower learning rate would.
 
 With many configurations some win by luck: of ten equally good ones, in one comparison out of
 three some would look better or worse than the baseline if each were judged on its own. So the

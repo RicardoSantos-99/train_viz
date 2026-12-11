@@ -143,13 +143,16 @@ defmodule Tycho.LRFinder do
       result
     end
 
-    # What a multiple of the loss is measured in: the loss itself, or, once it has been
-    # below zero, how far it has moved.
+    # What a multiple of the loss is measured in: the loss itself, or, when it is close to
+    # 0, what the first batches differ by, as 4 times almost nothing is reached by chance.
+    # Once it has been below zero, how far it has moved.
     defp unit(points, first, value) do
       losses = Enum.map(points, & &1.loss)
 
       if value > 0 and Enum.min(losses) >= 0 do
-        value
+        # The newest come first.
+        {low, high} = losses |> Enum.take(-10) |> Enum.min_max()
+        max(value, high - low)
       else
         {low, high} = losses |> Enum.take(-10) |> Enum.min_max()
         Enum.max([abs(first), abs(first - value), high - low])
