@@ -19,6 +19,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     `y` can be the class index (`{n}` or `{n, 1}`) or one-hot (`{n, classes}`).
 
+    With two classes the answer is the one above 0.5. To see the matrix at another threshold,
+    see `Tycho.Threshold.move/2`; to choose one, `Tycho.Kino.Threshold`.
+
     Options:
       * `:classes`: class names;
       * `:features`: input names, for the example list (only the first 12

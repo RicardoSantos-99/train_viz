@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+* **From which probability on to answer yes**: `Tycho.Threshold` and `Tycho.Kino.Threshold`.
+  For every threshold, how many of a class are found and how many false alarms come with them;
+  chosen by what each mistake costs, the share to find, the share to get right or the share
+  there is time to look at, for two classes or one against the others. With a cost it fits a
+  smooth curve and says from where to where the best threshold may be, as the count of the
+  validation set is mostly luck with few examples. On card payments where a missed fraud costs
+  50 false alarms, the mistakes cost 442 on average and not 624, with no training.
+  `Tycho.Threshold.move/2` shows any other widget at that threshold, and
+  `notebooks/threshold.livemd` does all of this.
 * **The confidence, answer by answer.** `Tycho.Calibration` said "well calibrated" of a model
   that says 71% when it answers "fraud" and is right 10% of the time: frauds are 1 payment in
   600, and the average does not see them. It now compares the two for each answer, says which

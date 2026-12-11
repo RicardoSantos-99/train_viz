@@ -275,7 +275,7 @@ defmodule Tycho.Health do
         "The answers are hardly better than always saying the most common class",
         "On validation it is wrong #{wrong} times in #{n} (accuracy #{pct(accuracy)}), and " <>
           "always saying the most common class would be #{always} times (#{pct(base)}).",
-        "Look at what it answers for the rare classes (Tycho.Kino.Confusion). If it hardly finds them: train longer or with a higher learning rate, then give them a weight in the loss or resample. The probabilities may already tell them apart, and then another threshold is enough."
+        "Look at what it answers for the rare classes (Tycho.Kino.Confusion). If it hardly finds them: train longer or with a higher learning rate, then give them a weight in the loss or resample. The probabilities may already tell them apart, and then another threshold is enough (Tycho.Kino.Threshold)."
       )
     else
       %{state | alerts: Map.delete(state.alerts, "one_class")}

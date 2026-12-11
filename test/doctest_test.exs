@@ -8,5 +8,6 @@ defmodule Tycho.DoctestTest do
   doctest Tycho.Genetic
   doctest Tycho.Runs
   doctest Tycho.Search
+  doctest Tycho.Threshold
   doctest Tycho.Topology
 end

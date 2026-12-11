@@ -477,7 +477,7 @@ defmodule Tycho.Calibration do
             if(length(answers) == 2,
               do:
                 " With two classes the probabilities may still tell them apart: another " <>
-                  "threshold than 0.5 is then enough.",
+                  "threshold than 0.5 is then enough (Tycho.Kino.Threshold).",
               else: ""
             )
         )

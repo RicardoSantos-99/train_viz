@@ -32,8 +32,8 @@ defmodule Tycho.Kino do
   2D), `Tycho.Kino.Boundary` (a perceptron's line), `Tycho.Kino.Confusion`,
   `Tycho.Kino.Examples` (the hard and forgotten examples), `Tycho.Kino.Slices` (groups
   where errors concentrate), `Tycho.Kino.Calibration` (whether its confidence can be
-  trusted), `Tycho.Kino.Regression` (a numeric target), `Tycho.Kino.Samples` (what it
-  produces).
+  trusted), `Tycho.Kino.Threshold` (from which probability on to answer yes),
+  `Tycho.Kino.Regression` (a numeric target), `Tycho.Kino.Samples` (what it produces).
 
   **Before training and between runs.** `Tycho.Kino.Data` (the data, checked),
   `Tycho.Kino.LRFinder` (the learning-rate range test), `Tycho.Kino.Compare` (runs
@@ -49,7 +49,7 @@ defmodule Tycho.Kino do
   (genetic algorithms).
 
   A widget that works on the weights of each epoch (the histograms, gradient flow,
-  embeddings, convolution filters, confusion matrix, calibration, regression and slices)
+  embeddings, convolution filters, confusion matrix, calibration, threshold, regression and slices)
   may take longer than an epoch of a small model. It does not fall behind: it skips the
   epochs it had no time for, and always ends on the last one. Only `Tycho.Kino.Examples`
   takes every epoch, since what it counts (an example forgotten, then learned again)

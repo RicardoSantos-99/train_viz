@@ -43,7 +43,8 @@ epoch on:
 > be 57 times (99.87%).
 
 It is about the accuracy, and says nothing of how well the rows are ordered: look at the
-recall of the rare class, and at a threshold other than 0.5.
+recall of the rare class, and at a threshold other than 0.5 (`Tycho.Kino.Threshold`, in [From
+which probability on](can_its_confidence_be_trusted.md#from-which-probability-on)).
 
 ### LSTM and GRU that learn from the last step alone
 

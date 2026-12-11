@@ -293,6 +293,10 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   NLL and Brier by epoch, the epoch from which the confidence outgrew the correctness,
   and the temperature that would fix it without changing an answer (`temperature/3`,
   `scale/2`). Top label or one class at a time.
+* `Tycho.Kino.Threshold` and `Tycho.Threshold`: from which probability on to answer yes.
+  For each threshold, how many of a class are found and how many false alarms come with
+  them, with a line to drag; chosen by what each mistake costs, the share to find, the
+  share to get right or how many there is time to look at.
 
 * `Tycho.Kino.Regression` and `Tycho.Regression`: when the target is a number.
   Predicted × actual, residuals against the prediction and against any feature (with
@@ -487,6 +491,9 @@ download MNIST through `scidata`); the others run on Nx's default backend.
   too long: its accuracy holds while its confidence climbs, and temperature scaling,
   fitted on validation and judged on a test set, takes it back without changing an
   answer.
+* [`threshold.livemd`](notebooks/threshold.livemd) (*EXLA*): 1 payment in 50 is a fraud: what every
+  threshold would find, one chosen by what the mistakes cost, which halves it on the test
+  set, and why a weight in the loss ends up in the same place.
 * [`regression.livemd`](notebooks/regression.livemd) (*EXLA*): California housing prices: a target capped at
   500,000 dollars, a leak made on purpose, the errors and their geography, and a second
   training on the log of the price.
@@ -539,9 +546,9 @@ change:
   with `Tycho.Kino.<Name>.new`, model then data (`model, x, y`) then options; `:run`
   and `:id` everywhere; `:classes`, `:features`, `:samples` (a number of rows) and
   `:inputs` (a tensor of inputs) mean the same thing in every widget;
-* **the analyses** (`Tycho.Calibration`, `Tycho.Examples`, `Tycho.Regression`,
-  `Tycho.Slices`, `Tycho.Data`, `Tycho.Health`...), with their `track/4`, `result/1`
-  and `stop/1`.
+* **the analyses** (`Tycho.Calibration`, `Tycho.Threshold`, `Tycho.Examples`,
+  `Tycho.Regression`, `Tycho.Slices`, `Tycho.Data`, `Tycho.Health`...), with their
+  `track/4`, `result/1` and `stop/1` where they have them.
 
 **Experimental**, marked as such in their documentation, may still change in a 0.x
 version: what if (`Tycho.WhatIf`), forks, `Tycho.Loop`, the flight recorder, the Python package and

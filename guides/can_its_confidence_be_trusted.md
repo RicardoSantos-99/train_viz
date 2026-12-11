@@ -137,7 +137,7 @@ Nx.divide(p, Nx.add(p, Nx.multiply(w, Nx.subtract(1, p))))
 
 With weights of 10, 50 and 545, the mean probability of fraud came to 0.16%, 0.16% and 0.18%,
 and 0.16% of the payments are. The order of the payments does not change, so neither do the
-ones found with a threshold that moves along.
+ones found with a [threshold](#from-which-probability-on) that moves along.
 
 Two other things it says of rare classes:
 
@@ -151,6 +151,63 @@ Without a weight, the same happens to classes that are taken for one another. A 
 tells what people are doing from the sensors of their phones has an ECE of 0.015. When it
 answers "standing" it says 91.3% and is right 77.0% of the time; when it answers "sitting",
 82.0% and 96.4%.
+
+## From which probability on
+
+With two classes the answer is yes from 0.5 on, and nothing says it has to be. That is the
+right place when the probabilities mean what they say and both mistakes cost the same. A
+missed fraud and a customer called for nothing do not. Moving the threshold takes no training:
+
+```elixir
+Tycho.Kino.Threshold.new(model, x_val, y_val, classes: ["paid", "fraud"], cost: {50, 1})
+```
+
+![The share of the frauds found and the share of the answers that are right, at every threshold](images/threshold.png)
+
+The blue line is the share of the frauds that each threshold finds, the orange one the share of
+its answers that are right, and the dashed one is 0.5. Drag the line, or choose it by what a
+miss and a false alarm cost, by the share to find, the share to get right, or the share of the
+payments there is time to look at. The text says what that threshold does, against the model as
+it is, and for which costs a place chosen by hand would be the right one.
+
+Without the widget, choose it on the validation set and say what it does with the test set:
+
+```elixir
+best = Tycho.Threshold.choose(probs_val, y_val, cost: {50, 1})
+Tycho.Threshold.at(probs_test, y_test, best.threshold, cost: {50, 1})
+```
+
+For the payments above, when a missed fraud costs 50 false alarms, on 42,721 of them that
+played no part in the choice:
+
+| Trained | Threshold | Found, of 70 frauds | False alarms | Cost |
+|---|---|---|---|---|
+| as they come | 0.5 | 58 | 8 | 608 |
+| as they come | 0.029 | 62 | 51 | 451 |
+| with a weight of 545 on the frauds | 0.5 | 66 | 481 | 681 |
+| with a weight of 545 on the frauds | 0.92 | 64 | 57 | 357 |
+
+At 0.5 the two networks look like opposites. At their own thresholds they do about the same,
+as both put the payments in much the same order. With 70 frauds a good part of these numbers
+is luck: over 100 other splits of the same payments, the mistakes of the first cost 442 on
+average and not 624, and those of the second 483 and not 750.
+
+* **A weight in the loss is a cost.** With a weight of 50, the place for a miss that costs 50
+  false alarms is 0.5, and there choosing won nothing (415 at 0.5, 441 chosen).
+* **It is not the count of the validation set.** Where that is lowest is luck when there are
+  few frauds. `choose/3` fits a smooth curve of how often each probability is right, and says
+  from where to where the best threshold may be: with 57 frauds, from 0.015 to 0.058.
+* **The average precision** says how well the model puts a class first, whatever the threshold:
+  the number to compare two models by, or two epochs, when a class is rare. By chance it is the
+  share of the class, here 0.0013. The first network gets 0.88 and the second 0.76.
+
+One class against all the others works too (`class: "melanoma"`). In three trainings, a small
+network on the photos of skin below answered "melanoma" for 0, 4 and 2 of the 60 melanomas kept
+aside. From the probability chosen for a miss that costs 10 false alarms, 0.09 to 0.12, it
+finds 45, 55 and 50 of them, with 145 to 202 false alarms among the other 442 photos.
+
+[`threshold.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/threshold.livemd) does this on made-up payments, with and without a weight in the
+loss.
 
 ## A model with one answer
 
@@ -168,7 +225,8 @@ counts from 10 examples on). Training longer brings some of them back, and a wei
 loss more of them, as a trade: over 30 epochs, with the square root of how rare each class is
 as its weight, the share of the melanomas it finds went from 13% to 56%, and that of wrong
 answers overall from 28.4% to 34.7% (3 trainings of each). Which of the two is the better
-model is not in the numbers: it is in what a missed melanoma costs.
+model is not in the numbers: it is in what a missed melanoma costs, which is what
+`Tycho.Kino.Threshold` asks for, without training again.
 
 [`calibration.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/calibration.livemd) shows all of this on a small network that becomes
 overconfident.

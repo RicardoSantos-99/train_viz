@@ -1,0 +1,199 @@
+# The threshold: a rare class
+
+```elixir
+Mix.install([
+  {:tycho, path: Path.join(__DIR__, "..")},
+  {:axon, "~> 0.8.0"},
+  {:exla, ">= 0.0.0"},
+  # fine 0.2 does not compile with EXLA 0.13; drop this line when a newer EXLA fixes it.
+  {:fine, "~> 0.1.0", override: true},
+  {:kino_vega_lite, "~> 0.1"}
+])
+
+Nx.global_default_backend(EXLA.Backend)
+Nx.Defn.global_default_options(compiler: EXLA)
+```
+
+## The question
+
+A classifier of two classes gives a probability, and answers yes from 0.5 on. Nothing says
+it has to be 0.5. When a miss costs more than a false alarm, the right place is lower, and
+moving it takes no training at all.
+
+This notebook trains a network to find the 1 payment in 50 that is a fraud, looks at what
+every threshold would do, and chooses one by what the mistakes cost.
+
+## Data
+
+Payments with 8 numbers each. How likely a fraud is depends on them, and even who knows
+exactly how cannot be sure of one: some frauds look like payments, some payments look like
+frauds.
+
+```elixir
+weights = Nx.tensor([1.2, -1.0, 0.8, 0.8, -0.6, 0.5, 0.0, 0.0])
+
+data = fn n, seed ->
+  key = Nx.Random.key(seed)
+  {x, key} = Nx.Random.normal(key, shape: {n, 8})
+  {luck, _} = Nx.Random.uniform(key, shape: {n})
+  odd = Nx.multiply(x[[.., 0]], x[[.., 2]])
+  chance = x |> Nx.dot(weights) |> Nx.add(odd) |> Nx.subtract(6.5) |> Nx.sigmoid()
+  {x, Nx.less(luck, chance)}
+end
+
+{x_train, y_train} = data.(40_000, 1)
+{x_val, y_val} = data.(20_000, 2)
+{x_test, y_test} = data.(20_000, 3)
+
+for {name, y} <- [training: y_train, validation: y_val, test: y_test],
+    do: {name, frauds: Nx.to_number(Nx.sum(y)), of: Nx.size(y)}
+```
+
+## The model, and the widget
+
+```elixir
+classes = ["payment", "fraud"]
+
+model =
+  Axon.input("x", shape: {nil, 8})
+  |> Axon.dense(32, activation: :relu)
+  |> Axon.dense(16, activation: :relu)
+  |> Axon.dense(1, activation: :sigmoid)
+```
+
+A fraud that gets through costs 100 and a customer called for nothing costs 5. The widget
+puts the line where the mistakes cost the least, at the end of every epoch:
+
+```elixir
+Tycho.Kino.Threshold.new(model, x_val, y_val, classes: classes, cost: {100, 5}, run: "plain")
+```
+
+## Training
+
+```elixir
+train = fn run, loss ->
+  model
+  |> Axon.Loop.trainer(loss, Polaris.Optimizers.adam(learning_rate: 2.0e-3), log: 0, seed: 1)
+  |> Tycho.Axon.attach(run: run)
+  |> Axon.Loop.run(
+    Stream.zip(Nx.to_batched(x_train, 256), Nx.to_batched(Nx.new_axis(y_train, 1), 256)),
+    Axon.ModelState.empty(),
+    epochs: 10
+  )
+end
+
+plain = train.("plain", :binary_cross_entropy)
+:ok
+```
+
+## What the widget shows
+
+* **The blue line** is the share of the frauds that each threshold finds, and **the orange
+  one** the share of its answers "fraud" that are right. To the left more frauds are found and
+  more of the answers are wrong: no place has both.
+* **The dashed line** is 0.5, the model as it is. It finds about a third of the frauds. The
+  accuracy there is 98%, which is what always answering "payment" gets.
+* **The black line** is the threshold chosen, near 0.05, and the band around it is where the
+  best one may be. It finds about 80% of the frauds, with three false alarms for each, and the
+  mistakes cost about half. The number can be checked by hand: when the probabilities mean what
+  they say, calling is worth it from 5 / (100 + 5) = 0.048 on.
+* **The average precision by epoch** climbs and then settles: it is how well the network puts
+  the frauds first, whatever the threshold.
+
+Drag the line: the text says for which costs that place would be the right one. Change the two
+costs, or choose by the share found, the share right, or how many payments a day somebody can
+look at. Move the epoch slider back: the same costs, with a younger network.
+
+## On the test set
+
+The threshold was chosen on the validation set, so part of how well it does there is luck.
+What it does is said by examples it was not chosen on:
+
+```elixir
+compare = fn state, at ->
+  probs = Axon.predict(model, state, x_test)
+
+  rows =
+    for {name, threshold} <- [{"as it is", 0.5}, {"chosen", at}] do
+      r = Tycho.Threshold.at(probs, y_test, threshold, cost: {100, 5})
+
+      %{
+        "threshold" => "#{name}: #{threshold}",
+        "frauds found" => "#{r.found} of #{r.found + r.missed}",
+        "false alarms" => r.alarms,
+        "cost" => r.cost
+      }
+    end
+
+  Kino.DataTable.new(rows,
+    keys: ["threshold", "frauds found", "false alarms", "cost"],
+    name: "Test set"
+  )
+end
+
+best =
+  Tycho.Threshold.choose(Axon.predict(model, plain, x_val), y_val, cost: {100, 5})
+
+compare.(plain, best.threshold)
+```
+
+## Other questions
+
+Not every problem has two prices. `choose/3` also takes what to reach:
+
+```elixir
+probs = Axon.predict(model, plain, x_val)
+
+for goal <- [[recall: 0.9], [precision: 0.5], [flagged: 0.01]] do
+  r = Tycho.Threshold.choose(probs, y_val, goal)
+  {goal, from: r.threshold, found: r.found, of: r.found + r.missed, alarms: r.alarms}
+end
+```
+
+## A weight in the loss, and the same choice
+
+The other usual answer to a rare class is a weight in the loss: here each fraud counts as
+50 payments.
+
+```elixir
+Tycho.Kino.Threshold.new(model, x_val, y_val,
+  classes: classes,
+  cost: {100, 5},
+  run: "weighted",
+  id: :weighted
+)
+```
+
+```elixir
+weighted_loss = fn y, p ->
+  p = Nx.clip(p, 1.0e-7, 1 - 1.0e-7)
+  yes = Nx.multiply(50, Nx.multiply(y, Nx.log(p)))
+  no = Nx.multiply(Nx.subtract(1, y), Nx.log(Nx.subtract(1, p)))
+  yes |> Nx.add(no) |> Nx.negate() |> Nx.mean()
+end
+
+weighted = train.("weighted", weighted_loss)
+
+best =
+  Tycho.Threshold.choose(Axon.predict(model, weighted, x_val), y_val, cost: {100, 5})
+
+compare.(weighted, best.threshold)
+```
+
+The line went to about 0.75, far above the 0.5 that the weight was meant to make right, and
+what it finds is what the first network found: about the same frauds for about the same false
+alarms. The weight moved the probabilities, the order of the payments stayed much as it was,
+and the order is what a threshold works with.
+
+So a weight in the loss is not needed for this, and it takes something away: its 75% does not
+mean 75%. It may still help a network to learn a class it hardly sees, and the average
+precision in the widget says whether it did. Compare the two.
+
+## In short
+
+* The threshold of 0.5 is right when both mistakes cost the same. Moving it is free.
+* Choose it on the validation set, and say what it does with the test set.
+* The curve and the average precision say how good the model is; the threshold says what to
+  do with it.
+
+More in the guide `guides/can_its_confidence_be_trusted.md`.

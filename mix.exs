@@ -120,7 +120,8 @@ defmodule Tycho.MixProject do
           Tycho.LRFinder,
           Tycho.Performance,
           Tycho.Regression,
-          Tycho.Slices
+          Tycho.Slices,
+          Tycho.Threshold
         ],
         "Runs and recordings": [
           Tycho.Run,

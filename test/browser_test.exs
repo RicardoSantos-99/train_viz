@@ -75,6 +75,14 @@ defmodule Tycho.BrowserTest do
         K.Calibration.new(model, x, y, classes: classes, id: id.(:calibration), run: "w"),
       calibration_class:
         K.Calibration.new(model, x, y, class: 1, id: id.(:calibration_class), run: "w"),
+      threshold:
+        K.Threshold.new(model, x, y,
+          classes: classes,
+          class: "both",
+          cost: {5, 1},
+          id: id.(:threshold),
+          run: "w"
+        ),
       slices:
         K.Slices.new(model, x, y,
           classes: classes,
@@ -241,6 +249,8 @@ defmodule Tycho.BrowserTest do
     near_test = Nx.concatenate([Nx.add(near_x[3..3], 0.5), Nx.multiply(near_x[8..8], 3)])
 
     others = [
+      threshold_two:
+        K.Threshold.new(text_model, tx, ty, classes: tc, id: id.(:threshold_two), run: "tx"),
       data_near: K.Data.new(near_x, test: near_test, near: true),
       data_groups:
         K.Data.new(x, my,
