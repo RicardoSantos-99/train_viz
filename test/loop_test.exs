@@ -321,8 +321,14 @@ defmodule Tycho.LoopTest do
       assert name == "pb" and branch.seen == 6
       refute Task.yield(task, 0)
 
+      Tycho.listen(:held, fn _, m -> if m.type == :epoch, do: send(test, {:held, m[:held]}) end,
+        run: "p"
+      )
+
       Control.request("p", :resume)
       assert Task.await(task).seen == 6
+      assert_receive {:held, held} when held > 0.1
+      Tycho.stop(:held)
       Tycho.stop(:pause_at)
       [_, b] = Fork.branches(fork)
       assert b.forked_at == 1

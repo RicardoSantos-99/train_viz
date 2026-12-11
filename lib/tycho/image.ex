@@ -14,7 +14,7 @@ defmodule Tycho.Image do
       values (channels last).
 
   Values are scaled to 0..255 with the minimum and maximum of all of `x`, so examples
-  compare: a faint digit stays faint.
+  compare: a faint digit stays faint. A pixel that is NaN or infinite is drawn as the lowest.
   """
 
   @doc false
@@ -69,7 +69,7 @@ defmodule Tycho.Image do
       if is_tuple(layout) and tuple_size(layout) == 4, do: layout, else: layout(x, layout)
 
     n = Nx.axis_size(x, 0)
-    x = Nx.as_type(x, :f32)
+    x = x |> Nx.as_type(:f32) |> finite()
     lo = x |> Nx.reduce_min() |> Nx.to_number()
     hi = x |> Nx.reduce_max() |> Nx.to_number()
     span = if hi > lo, do: hi - lo, else: 1.0
@@ -93,6 +93,20 @@ defmodule Tycho.Image do
     size = h * w * c
     data = for i <- 0..(n - 1)//1, do: bytes |> binary_part(i * size, size) |> Base.encode64()
     %{w: w, h: h, c: c, data: data}
+  end
+
+  # What is not a number is drawn as the lowest one, and the scale is that of the others:
+  # one broken pixel is for `Tycho.Data` to tell, and not a reason to draw nothing.
+  defp finite(x) do
+    odd = Nx.logical_or(Nx.is_nan(x), Nx.is_infinity(x))
+
+    if odd |> Nx.any() |> Nx.to_number() == 1 do
+      lowest = odd |> Nx.select(Nx.Constants.infinity(:f32), x) |> Nx.reduce_min()
+      lowest = Nx.select(Nx.is_infinity(lowest), 0.0, lowest)
+      Nx.select(odd, lowest, x)
+    else
+      x
+    end
   end
 
   @doc false

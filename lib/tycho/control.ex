@@ -160,9 +160,27 @@ defmodule Tycho.Control do
         :stop
 
       :pause ->
-        Process.sleep(@poll)
+        hold(@poll)
         check(run)
     end
+  end
+
+  @doc false
+  # A moment of a paused training. How long it was paused goes with its next epoch event
+  # (`meta.held`): no one waits for a pause to know how long an epoch takes.
+  def hold(ms) do
+    began = System.monotonic_time()
+    Process.sleep(ms)
+    held = System.monotonic_time() - began
+    Process.put({__MODULE__, :held}, Process.get({__MODULE__, :held}, 0) + held)
+    held
+  end
+
+  @doc false
+  # The seconds this process was held since it was last asked; nil if it was not.
+  def take_held do
+    with held when is_integer(held) <- Process.delete({__MODULE__, :held}),
+         do: System.convert_time_unit(held, :native, :millisecond) / 1000
   end
 
   defp key(run) when is_atom(run) and run != nil, do: {__MODULE__, Atom.to_string(run)}

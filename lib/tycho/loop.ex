@@ -498,7 +498,7 @@ defmodule Tycho.Loop do
         {:stop, c, state}
 
       :pause ->
-        Process.sleep(@hold)
+        Control.hold(@hold)
         control(c, state, epoch)
     end
   end

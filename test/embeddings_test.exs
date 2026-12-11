@@ -32,6 +32,18 @@ defmodule Tycho.PCATest do
     assert explained == [0.0, 0.0]
   end
 
+  test "values whose squares do not fit: said in words" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(1), shape: {20, 4})
+    assert {_, [share | _]} = PCA.fit(Nx.multiply(x, 1.0e15), 2)
+    assert_in_delta share, hd(elem(PCA.fit(x, 2), 1)), 1.0e-3
+
+    for huge <- [1.0e19, 1.0e30],
+        do:
+          assert_raise(ArgumentError, ~r/too large to measure: did the training diverge/, fn ->
+            PCA.fit(Nx.multiply(x, huge), 2)
+          end)
+  end
+
   test "align undoes a rotation and a reflection" do
     {a, _} = Nx.Random.normal(Nx.Random.key(1), shape: {50, 2})
     angle = 0.7

@@ -88,6 +88,7 @@ class Run:
         self.optimizer = None
         self.schedulers = []
         self._started = None
+        self._held = 0.0
         self._done = False
         self._interval = []
         self._epoch_losses = []
@@ -165,6 +166,7 @@ class Run:
         self.schedulers = [s for s in _as_list(scheduler) if s is not None]
         self._steps_per_epoch = int(steps_per_epoch) if steps_per_epoch else None
         self._started = time.monotonic()
+        self._held = 0.0
         self._done = False
         self.status, self.stopped = "run", False
         for sink in self._sinks:
@@ -236,6 +238,8 @@ class Run:
         if "loss" not in m and self._epoch_losses:
             m["loss"] = _mean(self._epoch_losses)
         meta = self._meta("epoch")
+        if self._held:
+            meta[_A("held")], self._held = self._held, 0.0
         meta[_A("decide")] = self._next_decision()
         self._emit(m, meta)
         self.current_epoch += 1
@@ -436,12 +440,16 @@ class Run:
         """Applies the requests that came: waits while paused, applies a change. At the
         end of an epoch, runs the experiments asked (paused there, too: they train while
         the training waits). Returns False once the run is stopped."""
+        began = time.monotonic()
         self._poll()
         self._answer()
         while self.status == "pause":
             time.sleep(0.1)
             self._poll(force=True)
             self._answer()
+        waited = time.monotonic() - began
+        if waited > 0.05:
+            self._held += waited  # told with the next epoch: it is not time of training
         return not self.stopped
 
     def learning_rate(self):

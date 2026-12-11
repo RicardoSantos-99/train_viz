@@ -118,12 +118,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         %{type: type} = m when type in [:epoch, :generation] ->
           n = m[:epoch] || m[:generation] || state.epoch
           state = ensure_started(state, t)
+          held = state.held + round(1000 * (m[:held] || 0))
 
           %{
             state
             | epoch: n,
               completed: n + 1,
-              epoch_times: Enum.take([t | state.epoch_times], 6),
+              # As if the training had never been paused, for the time left.
+              epoch_times: Enum.take([t - held | state.epoch_times], 6),
+              held: held,
               step: m[:step] || state.step
           }
           |> metrics(measurements)
@@ -156,6 +159,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         completed: 0,
         step: 0,
         epoch_times: [],
+        held: 0,
         rate: nil,
         rate_mark: nil,
         metrics: %{},

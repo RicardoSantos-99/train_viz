@@ -71,7 +71,7 @@ defmodule Tycho.Python do
             placebo fork variants branchable asked adopt decide spike median ratio window
             flight explained findings source key wait id level title detail hint row share
             norm target prediction input n median_loss layers name
-            modes min max)a
+            modes min max held)a
 
   @doc false
   def atoms, do: @atoms

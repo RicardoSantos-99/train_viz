@@ -29,10 +29,24 @@ defmodule Tycho do
   evaluated again.
 
   An `%Axon.ModelState{}` given as `:params` or `:gradients` goes out as the map of weights in
-  it, which is what every listener reads.
+  it, which is what every listener reads. An `:epoch` event of a training that was paused
+  since the one before goes out with `:held`, for how many seconds.
   """
   def emit(measurements, metadata) when is_map(measurements) and is_map(metadata) do
-    if Map.get(metadata, :type) == :start, do: Tycho.Control.reset(Map.get(metadata, :run))
+    metadata =
+      case metadata do
+        %{type: :start} ->
+          Tycho.Control.reset(Map.get(metadata, :run))
+          Tycho.Control.take_held()
+          metadata
+
+        %{type: :epoch} ->
+          if held = Tycho.Control.take_held(), do: Map.put(metadata, :held, held), else: metadata
+
+        _ ->
+          metadata
+      end
+
     relay(measurements, metadata |> weights(:params) |> weights(:gradients))
   end
 

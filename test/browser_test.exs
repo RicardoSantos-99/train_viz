@@ -559,7 +559,7 @@ defmodule Tycho.BrowserTest do
     for {name, model} <- models, do: Tycho.BrokenTraining.recovers(model, "broken #{name}")
 
     events = collect(Map.new(followed, fn {kind, w} -> {w.ref, kind} end))
-    for {kind, _} <- followed, do: Tycho.stop({:broken, kind})
+    for {kind, _, _} <- Tycho.BrokenTraining.widgets(models), do: Tycho.stop({:broken, kind})
     result = browse(dir, followed, first, last, events)
 
     assert result["errors"] == [], Enum.join(result["errors"], "\n\n")
@@ -623,7 +623,7 @@ defmodule Tycho.BrowserTest do
     train.(7, 2)
     events = collect(kinds)
     last = Map.new(followed, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
-    for {kind, _} <- followed, do: Tycho.stop({:again, kind})
+    for {kind, _, _} <- Tycho.BrokenTraining.widgets(models), do: Tycho.stop({:again, kind})
     result = browse(dir, followed, first, last, events)
     assert result["errors"] == [], Enum.join(result["errors"], "\n\n")
 

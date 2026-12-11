@@ -164,10 +164,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
       {pid, ref} =
         spawn_monitor(fn ->
-          state = Predict.model_state(params)
-
           shown =
             try do
+              state = Predict.model_state(params)
               out = if is_function(fun, 2), do: fun.(state, epoch), else: fun.(state)
               show(out, image)
             rescue
@@ -197,8 +196,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
     def show(%Nx.Tensor{} = t, image) do
       case Image.option(t, image) do
-        nil -> %{kind: "text", items: [inspect(t)]}
-        images -> %{kind: "images", images: images}
+        nil ->
+          %{kind: "text", items: [inspect(t)]}
+
+        images ->
+          Tycho.Args.finite!(t, "the pixels of these images")
+          %{kind: "images", images: images}
       end
     end
 

@@ -447,6 +447,9 @@ class RunTest(unittest.TestCase):
             {"learning_rate": 0.05, "noise": 0.5}, {"learning_rate": 0.05, "noise": 0.5},
             {"learning_rate": 0.02, "noise": 0.5}, {"learning_rate": 0.02, "noise": 0.5},
         ])
+        # It waited a second there, and says so with its next epoch.
+        held = [m.get("held") for m in evs if m["type"] == "epoch" and m["run"] == "base"]
+        self.assertGreater(max(h or 0 for h in held), 0.9, held)
         # The experiment asked during the pause ran before epoch 5 of the training.
         names = [m["run"] for m in evs if m["type"] == "epoch"]
         self.assertLess(max(i for i, n in enumerate(names) if "what if 5:" in n),

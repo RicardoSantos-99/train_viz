@@ -129,6 +129,7 @@ defmodule Tycho.Terminal do
       first_step: nil,
       last_step: nil,
       done_epochs: 0,
+      held: 0,
       losses: [],
       history: [],
       modes: %{},
@@ -184,7 +185,8 @@ defmodule Tycho.Terminal do
 
   defp handle(:epoch, run, m, meta, now, config, _name) do
     epoch = meta[:epoch]
-    took = now - run.epoch_started
+    held = round(1000 * (meta[:held] || 0))
+    took = now - run.epoch_started - held
     numbers = numbers(m, config)
     loss = Map.get(numbers, "loss")
     losses = if is_number(loss), do: run.losses ++ [loss], else: run.losses
@@ -196,6 +198,7 @@ defmodule Tycho.Terminal do
       run
       | epoch_started: now,
         done_epochs: run.done_epochs + 1,
+        held: run.held + held,
         losses: losses,
         steps_per_epoch: steps_per_epoch,
         history: run.history ++ [{epoch, numbers}]
@@ -314,7 +317,7 @@ defmodule Tycho.Terminal do
 
   defp eta(%{epochs: total, done_epochs: done} = run, now) when is_integer(total) and done > 0 do
     left = total - done
-    if left > 0, do: round((now - run.started) / done * left)
+    if left > 0, do: round((now - run.started - run.held) / done * left)
   end
 
   defp eta(_, _), do: nil

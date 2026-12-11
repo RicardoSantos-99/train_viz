@@ -24,6 +24,12 @@ defmodule Tycho.SamplesTest do
              Samples.show(Nx.iota({2, 3, 4}))
 
     assert %{kind: "images", images: %{w: 2, h: 2}} = Samples.show(Nx.iota({3, 4}), {2, 2})
+
+    # What a generator that diverged gives.
+    assert_raise ArgumentError, ~r/pixels of these images are not all numbers/, fn ->
+      Samples.show(Nx.broadcast(Nx.tensor(:nan, type: :f32), {2, 3, 4}))
+    end
+
     assert %{kind: "text", items: [t]} = Samples.show(%{a: 1})
     assert t =~ "a: 1"
   end

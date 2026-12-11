@@ -160,6 +160,34 @@ defmodule Tycho.PerformanceTest do
       refute Enum.any?(collect([]), &Map.has_key?(&1, :timing))
     end
 
+    test "a pause is not a wait for data" do
+      x = Nx.iota({40, 4}, type: :f32)
+      data = Enum.zip(Nx.to_batched(x, 10), Nx.to_batched(Nx.broadcast(0.5, {40, 1}), 10))
+      run = "perf_paused"
+      id = {:pause, make_ref()}
+
+      # Asked in the middle of epoch 1, and given back 300 ms later.
+      Tycho.listen(id, fn _, meta ->
+        if meta.type == :step and meta.step == 6 do
+          Tycho.Control.request(run, :pause)
+          spawn(fn -> Process.sleep(300) && Tycho.Control.request(run, :resume) end)
+        end
+      end)
+
+      Axon.input("x", shape: {nil, 4})
+      |> Axon.dense(1)
+      |> Axon.Loop.trainer(:mean_squared_error, :sgd, log: 0, seed: 0)
+      |> Tycho.Axon.attach(every: 1, run: run)
+      |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 3)
+
+      Tycho.stop(id)
+
+      assert [e0, e1, e2] = Enum.filter(collect([]), &(&1.type == :epoch))
+      assert e1.held >= 0.25
+      refute Map.has_key?(e0, :held) or Map.has_key?(e2, :held)
+      assert e1.timing.data < 0.1 and e1.timing.seconds < 0.2
+    end
+
     defp collect(acc) do
       receive do
         {:meta, meta} -> collect([meta | acc])

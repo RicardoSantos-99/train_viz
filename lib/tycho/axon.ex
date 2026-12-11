@@ -502,7 +502,13 @@ if Code.ensure_loaded?(Axon) do
           {:halt_loop, state}
 
         :pause ->
-          Process.sleep(@hold)
+          held = Tycho.Control.hold(@hold)
+
+          # A pause is not a wait for data.
+          update_timing(counter, fn m ->
+            %{m | last_end: m.last_end && m.last_end + held, epoch_start: m.epoch_start + held}
+          end)
+
           control(state, counter, run, boundary?)
       end
     end

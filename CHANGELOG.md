@@ -103,6 +103,13 @@ it, and those that were wrong too often were fixed.
   them, and took a NaN returned by the function for a failure.
 * `Tycho.Remote.tail/2` with `from: :end` followed nothing at all when it began while an event
   was being written.
+* **A pause counted as training**: after one of a minute, `Tycho.Kino.Performance` said that the
+  training was waiting for data, and the time left in `Tycho.Kino.Progress` and
+  `Tycho.Terminal` was far too long for the next epochs. The next epoch event now says how
+  long it was paused (`meta.held`).
+* Images with one NaN pixel kept Examples, Confusion and Embeddings from opening, with "not a
+  number" for all explanation; it is now drawn as the darkest. `Tycho.Kino.Samples` says in words
+  that a generator gave NaN.
 * A spike of the loss from an input so large that the square of its gradient does not fit in
   32 bits could not be taken apart by `Tycho.Flight`.
 * After a loss above some 10⁹, the steps that followed were reported with impossible losses (a

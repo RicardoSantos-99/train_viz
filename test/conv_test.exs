@@ -27,6 +27,15 @@ defmodule Tycho.ConvTest do
     assert Image.encode(Nx.reshape(x, {3, 4, 5})).data == img.data
     assert Image.encode(Nx.reshape(x, {3, 20}), {4, 5}).data == img.data
 
+    # A pixel that is not a number is drawn as the lowest, and changes no other.
+    for odd <- [:nan, :infinity, :neg_infinity] do
+      broken = Nx.tensor([[[0.0, odd, 2.0, 4.0]]], type: :f32)
+      assert [data] = Image.encode(broken).data
+      assert Base.decode64!(data) == <<0, 0, 128, 255>>
+      nothing = Nx.broadcast(Nx.tensor(odd, type: :f32), {1, 1, 4})
+      assert Image.encode(nothing).data == [Base.encode64(<<0, 0, 0, 0>>)]
+    end
+
     # The darkest value of all of x is 0, the brightest 255.
     all = img.data |> Enum.map(&Base.decode64!/1) |> Enum.join() |> :binary.bin_to_list()
     assert Enum.min(all) == 0 and Enum.max(all) == 255

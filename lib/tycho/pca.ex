@@ -21,6 +21,10 @@ defmodule Tycho.PCA do
     {n, d} = Nx.shape(x)
     centered = Nx.subtract(x, Nx.mean(x, axes: [0]))
     total = centered |> Nx.pow(2) |> Nx.sum() |> Nx.to_number()
+
+    unless is_number(total),
+      do: raise(ArgumentError, "the values are too large to measure: did the training diverge?")
+
     rank = Enum.min([k, d, max(n - 1, 1)])
 
     {scores, explained} =

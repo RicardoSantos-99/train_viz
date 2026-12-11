@@ -31,6 +31,20 @@ defmodule Tycho.Kino.ProgressTest do
     assert %{status: "stopped", elapsed: 5000, eta: nil, step: 50} = v
   end
 
+  test "a pause is not how long an epoch takes" do
+    s = Progress.fresh(10) |> Progress.apply_event(0, %{}, %{type: :start, run: "a"})
+
+    epoch = fn s, t, n, m ->
+      Progress.apply_event(s, t, %{}, Map.merge(%{type: :epoch, epoch: n}, m))
+    end
+
+    # Paused for a minute in the first epoch, and again in the third; 2 s of training each.
+    s = epoch.(s, 62_000, 0, %{held: 60.0})
+    assert Progress.view(s, 62_000).eta == 9 * 2000
+    s = s |> epoch.(64_000, 1, %{}) |> epoch.(126_000, 2, %{held: 60.0})
+    assert %{eta: 14_000, elapsed: 126_000} = Progress.view(s, 126_000)
+  end
+
   test "generations count as epochs and a fixed total wins" do
     s = Progress.fresh(100)
     s = Progress.apply_event(s, 0, %{"best" => 1.0}, %{type: :generation, generation: 4})
