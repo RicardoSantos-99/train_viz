@@ -110,7 +110,12 @@ defmodule Tycho.HealthTest do
     assert [%{id: "diverging", since: "step 10", active: false, detail: detail}] =
              Health.alerts(s)
 
-    assert detail == "It is 8.00e+03, more than 100× the 5.1000 it started at."
+    assert detail ==
+             "It was 8.00e+03 at step 10, more than 100× the 5.1000 it started at, and is 90.0000 now."
+
+    # One batch with a wrong number in it, and the network came out of it.
+    assert Health.alerts(run.([1.1, 900.0, 0.9, 0.8, 0.7], %{first_loss: 1.2})) == []
+    assert [%{since: "step 20"}] = Health.alerts(run.([1.1, 900.0, 2.0], %{first_loss: 1.2}))
     assert "diverging" in ids(run.([1.0e14, 1.0e14], %{first_loss: 5.1}))
 
     # What is left of the network says what did it, and not "try ReLU".
@@ -241,6 +246,192 @@ defmodule Tycho.HealthTest do
     assert with_accuracy.([0.6, 0.7, 0.7, 0.69, 0.68]).hint =~ "Stop earlier"
   end
 
+  test "a validation loss that rises no more than its rows explain is not overfitting" do
+    # Ten parts of the validation rows, at the best epoch and now.
+    run = fn now ->
+      rows = [{0.9, 0.9}, {0.7, 0.5}, {0.6, 0.52}, {0.5, 0.52}, {0.4, 0.55}]
+
+      rows
+      |> Enum.with_index()
+      |> Enum.reduce(Health.new(), fn {{t, v}, e}, s ->
+        parts = if e == 4, do: now, else: List.duplicate(v, 10)
+
+        Health.observe(s, %{"loss" => t, "validation_loss" => v}, %{
+          type: :epoch,
+          epoch: e,
+          validation_parts: parts
+        })
+      end)
+      |> Health.alerts()
+    end
+
+    # A little worse in all of them: it is the network.
+    assert [%{id: "overfitting", level: "warning", hint: hint}] =
+             run.([0.55, 0.56, 0.54, 0.55, 0.57, 0.53, 0.55, 0.54, 0.56, 0.55])
+
+    refute hint =~ "validation rows or less"
+
+    # Much worse in one and the same in the others: it is that part.
+    assert [%{id: "validation_up", level: "info", title: title, detail: detail}] =
+             run.([1.0 | List.duplicate(0.5, 9)])
+
+    assert title == "The validation loss went up, perhaps by chance"
+    assert detail =~ "best at epoch 1 (0.5000) and is 0.5500 now (+10%)"
+
+    # Without the parts of one epoch there is nothing to compare: the rise of 2% decides.
+    assert [%{id: "overfitting"}] = run.(nil)
+    assert [%{id: "overfitting"}] = run.([0.55, 0.55])
+    assert [%{id: "overfitting"}] = run.([:nan | List.duplicate(0.55, 9)])
+  end
+
+  test "a loop that sends only its epochs" do
+    run = fn losses ->
+      Health.new()
+      |> epochs(for {l, e} <- Enum.with_index(losses), do: {e, %{"loss" => l}})
+    end
+
+    assert [%{id: "diverging", since: "epoch 2", detail: detail}] =
+             Health.alerts(run.([1.0, 0.8, 900.0]))
+
+    assert detail == "It is 900.0000, more than 100× the 1.0000 it started at."
+    assert ids(run.([1.0, 0.8, 7.0])) == []
+    assert ids(run.([1.0, 0.8, 7.0, 8.0])) == ["diverging"]
+    assert ids(run.([1.0, 0.8, 7.0, 8.0, 0.9])) == []
+    # It is up, and not only flat.
+    assert [
+             %{
+               id: "plateau",
+               title: "The training loss went up",
+               hint: "Usually a learning rate" <> _
+             }
+           ] =
+             Health.alerts(run.([1.0, 1.1, 1.2, 1.4, 1.7, 2.0]))
+
+    # Nothing said of where it was.
+    s = Health.new() |> Health.observe(%{"loss" => :nan}, %{type: :epoch})
+    assert [%{since: "an epoch"}] = Health.alerts(s)
+    s = Health.new() |> Health.observe(%{"loss" => :nan}, %{type: :step})
+    assert [%{since: "a step"}] = Health.alerts(s)
+  end
+
+  test "a plateau is told by the lowest of five epochs" do
+    run = fn losses ->
+      for({l, e} <- Enum.with_index(losses), do: {e, %{"loss" => l}})
+      |> then(&epochs(Health.new(), &1))
+      |> Health.alerts()
+    end
+
+    # One epoch above its neighbors, in a loss that falls.
+    assert run.([1.0, 0.8, 0.7, 0.6, 0.55, 0.5, 0.71]) == []
+
+    assert [%{id: "plateau", active: true, detail: detail}] =
+             run.([1.0, 0.5] ++ List.duplicate(0.51, 5))
+
+    assert detail ==
+             "The lowest of the last 5 epochs is 0.5100, and before them it had been at 0.5000."
+
+    # Too slow to be seen against the first batches, which had harder rows.
+    s = Health.new() |> steps([1.2, 1.15, 1.2, 1.1, 1.2])
+    slow = for e <- 0..6, do: {e, %{"loss" => 1.0 - 0.006 * e}}
+    assert [%{id: "plateau", level: "warning", title: title}] = Health.alerts(epochs(s, slow))
+    assert title == "The training loss hardly moves"
+    # Most of it was learned before the first epoch was over.
+    s = Health.new() |> steps([2.3, 2.2, 2.3, 2.1, 2.3])
+    assert ids(epochs(s, slow)) == []
+  end
+
+  test "a loss by another name is not taken for health" do
+    s = Health.new() |> Health.observe(%{"nll" => 1.0}, %{type: :step, step: 1})
+    assert Health.alerts(s) == []
+
+    s = Enum.reduce(2..25, s, &Health.observe(&2, %{"nll" => 1.0}, %{type: :step, step: &1}))
+    assert [%{id: "no_loss", level: "info", detail: detail, hint: hint}] = Health.alerts(s)
+    assert detail == ~s|No measurement is called "loss" (there is nll).|
+    assert hint =~ ~s|loss: "nll"|
+
+    named = Health.new(loss: "nll") |> Health.observe(%{"nll" => 1.0}, %{type: :epoch, epoch: 0})
+    assert Health.alerts(named) == []
+    # Nothing here is a loss.
+    s = Health.new() |> Health.observe(%{"fitness" => 1.0}, %{type: :epoch, epoch: 0})
+    assert Health.alerts(s) == []
+
+    # And if that one is NaN, it may well be the loss.
+    s = Health.new() |> Health.observe(%{"nll" => :nan}, %{type: :step, step: 1})
+    assert [%{id: "nan_metric", level: "warning", hint: hint}] = Health.alerts(s)
+    assert hint =~ ~s|loss: "nll"|
+  end
+
+  test "measurements that are no numbers" do
+    s = Health.new()
+    nan = Nx.tensor(:nan)
+
+    s = Health.observe(s, %{"loss" => Nx.tensor(0.5), "note" => "x"}, %{type: :step, step: 1})
+    s = Health.observe(s, %{"loss" => 0.4, "ok" => true, "best" => nil}, %{type: :step, step: 2})
+    assert Health.alerts(s) == []
+    assert ids(Health.observe(s, %{"loss" => nan}, %{type: :step, step: 3})) == ["nan"]
+  end
+
+  test "weights kept another way have no layers, and stop nothing" do
+    k = Nx.tensor([[1.0, 2.0]])
+
+    for params <- [{k, k}, %{"w" => k}, %{layer: {k, k}}, k, []] do
+      meta = %{type: :epoch, epoch: 0, params: params, gradients: params}
+      assert Health.alerts(Health.observe(Health.new(), %{"loss" => 1.0}, meta)) == []
+    end
+  end
+
+  test "an alert that comes back is there since it came back" do
+    up = [8.0, 8.0, 8.0]
+    s = Health.new() |> steps([1.0, 1.0, 1.0, 1.0, 1.0] ++ up ++ [0.9] ++ up)
+
+    assert [%{id: "diverging", active: true, since: "step 12 (epoch 0)", count: 1}] =
+             Health.alerts(s)
+  end
+
+  test "options and inputs that would check nothing" do
+    topo = Tycho.Topology.new(3, [{2, :relu}, {1, :linear}])
+    assert_raise ArgumentError, ~r/did you mean :model/, fn -> Health.new(modle: topo) end
+
+    assert_raise ArgumentError, ~r/takes rows of 3 values, got a tensor of shape \{5, 2\}/, fn ->
+      Health.new(model: topo, inputs: Nx.iota({5, 2}))
+    end
+
+    assert %{samples: %Nx.Tensor{shape: {2, 3}}} =
+             Health.new(model: topo, inputs: [[1, 2, 3], [4, 5, 6]])
+
+    assert %{samples: %Nx.Tensor{shape: {2, 3}}} =
+             Health.new(model: topo, inputs: %{"x" => Nx.iota({2, 3})})
+
+    # On a handful of rows, half of a healthy layer can be silent.
+    params = %{
+      "dense_0" => %{"kernel" => Nx.broadcast(-1.0, {3, 2}), "bias" => Nx.tensor([0.0, 0.0])},
+      "dense_1" => %{"kernel" => Nx.broadcast(1.0, {2, 1}), "bias" => Nx.tensor([0.0])}
+    }
+
+    dead = fn rows ->
+      Health.new(model: topo, inputs: Nx.broadcast(1.0, {rows, 3}))
+      |> Health.observe(%{}, %{type: :epoch, epoch: 0, params: params})
+      |> Health.alerts()
+    end
+
+    assert [%{id: "some_dead", level: "info", detail: detail}] = dead.(5)
+    assert detail =~ "dense_0 2/2 (100%) output zero on all the 5 rows of inputs. Those are few"
+    assert [%{id: "dead", level: "warning"}] = dead.(20)
+  end
+
+  test "the panel only takes alerts that exist for halt_on:" do
+    assert_raise ArgumentError, ~r/no alert called "nam"/, fn ->
+      Tycho.Kino.Health.new(halt_on: [:nan, :nam], id: :health_typo)
+    end
+
+    # The list is the one of the rules: each is raised somewhere, and in the table.
+    code = File.read!("lib/tycho/health.ex")
+    raised = for [_, id] <- Regex.scan(~r/raise_alert\(\s*(?:state,\s*)?"(\w+)"/, code), do: id
+    told = for [_, id] <- Regex.scan(~r/^  \| `(\w+)`/m, code), do: id
+    assert Enum.sort(Enum.uniq(raised)) == Enum.sort(Health.ids())
+    assert Enum.sort(told) == Enum.sort(Health.ids())
+  end
+
   test "gradients, weights and dead neurons" do
     topo = Tycho.Topology.new(1, [{2, :relu}, {1, :sigmoid}])
 
@@ -251,7 +442,7 @@ defmodule Tycho.HealthTest do
       }
     end
 
-    s = Health.new(model: topo, inputs: Nx.tensor([[1.0], [2.0]]))
+    s = Health.new(model: topo, inputs: Nx.add(Nx.iota({20, 1}), 1))
 
     s =
       Health.observe(s, %{}, %{

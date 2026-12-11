@@ -29,7 +29,8 @@ defmodule Tycho do
   evaluated again.
 
   An `%Axon.ModelState{}` given as `:params` or `:gradients` goes out as the map of weights in
-  it, which is what every listener reads. An `:epoch` event of a training that was paused
+  it, which is what every listener reads; a measurement given as a tensor of one number goes
+  out as that number. An `:epoch` event of a training that was paused
   since the one before goes out with `:held`, for how many seconds.
   """
   def emit(measurements, metadata) when is_map(measurements) and is_map(metadata) do
@@ -47,7 +48,18 @@ defmodule Tycho do
           metadata
       end
 
-    relay(measurements, metadata |> weights(:params) |> weights(:gradients))
+    relay(numbers(measurements), metadata |> weights(:params) |> weights(:gradients))
+  end
+
+  defp numbers(measurements) do
+    if Enum.any?(measurements, &match?({_, %Nx.Tensor{shape: {}}}, &1)) do
+      Map.new(measurements, fn
+        {k, %Nx.Tensor{shape: {}} = t} -> {k, Nx.to_number(t)}
+        other -> other
+      end)
+    else
+      measurements
+    end
   end
 
   defp weights(metadata, key) do

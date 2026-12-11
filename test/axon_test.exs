@@ -69,6 +69,47 @@ defmodule Tycho.AxonTest do
     assert Map.has_key?(m, "loss")
   end
 
+  test "the validation loss by parts of its rows" do
+    n = 64
+    x = Nx.iota({n, 2}) |> Nx.divide(n)
+    y = Nx.iota({n, 1}) |> Nx.remainder(2) |> Nx.as_type(:f32)
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(1)
+
+    run = fn validation, loss ->
+      model
+      |> Axon.Loop.trainer(:mean_squared_error, :sgd, log: 0, seed: 0)
+      |> Tycho.Axon.attach(model: model, loss: loss, validation: validation)
+      |> Axon.Loop.run([{x, y}], Axon.ModelState.empty(), epochs: 1)
+
+      assert_received {:event, m, %{type: :epoch, epoch: 0} = meta}
+      {m["validation_loss"], meta}
+    end
+
+    {_, %{validation_parts: parts, params: params}} = run.({x, y}, :mean_squared_error)
+    off = Nx.subtract(Axon.predict(model, params, x), y) |> Nx.pow(2) |> Nx.to_flat_list()
+    # The first, the eleventh, the twenty-first... of the rows, six in each.
+    for {part, i} <- Enum.with_index(parts) do
+      rows = for k <- 0..5, do: Enum.at(off, i + 10 * k)
+      assert_in_delta part, Enum.sum(rows) / 6, 1.0e-5
+    end
+
+    assert length(parts) == 10
+
+    # Too few rows to tell, and a loss that does not come out as a number for some of them.
+    {_, meta} = run.({x[0..48], y[0..48]}, :mean_squared_error)
+    refute is_map_key(meta, :validation_parts)
+
+    whole = fn y, p ->
+      if Nx.axis_size(y, 0) < n,
+        do: raise("the rows go together"),
+        else: Nx.mean(Nx.subtract(y, p))
+    end
+
+    {loss, meta} = run.({x, y}, whole)
+    assert is_float(loss)
+    refute is_map_key(meta, :validation_parts)
+  end
+
   test "custom validation metrics and missing options" do
     assert [{"acc", _}, {"precision", _}] =
              Tycho.Axon.metric_fns([{"acc", fn _, _ -> 1 end}, {:precision, []}], %{})

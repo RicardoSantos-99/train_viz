@@ -102,10 +102,21 @@ defmodule Tycho.Topology do
   @doc false
   # The layers of `params` that have a `"kernel"` (dense, convolution...), as
   # `[{name, %{"kernel" => t, ...}}]`, and the recurrent ones, all whose kernels (those of the
-  # input and those of the state, one per gate) come as a single flat one. In the given `order` of names or, without one, in
-  # natural order (`dense_2` before `dense_10`).
-  def kernel_layers(params, order \\ nil) do
-    layers = for {name, %{} = p} <- params, p = with_kernel(p), do: {to_string(name), p}
+  # input and those of the state, one per gate) come as a single flat one. In the given `order`
+  # of names or, without one, in natural order (`dense_2` before `dense_10`). Weights kept
+  # another way (a tuple, a tensor by name) have no layers to tell apart: none.
+  def kernel_layers(params, order \\ nil)
+
+  def kernel_layers(%{__struct__: Axon.ModelState, data: data}, order),
+    do: kernel_layers(data, order)
+
+  def kernel_layers(params, _order) when not is_map(params) or is_struct(params), do: []
+
+  def kernel_layers(params, order) do
+    layers =
+      for {name, %{} = p} when not is_struct(p) <- params,
+          p = with_kernel(p),
+          do: {to_string(name), p}
 
     case order do
       nil ->

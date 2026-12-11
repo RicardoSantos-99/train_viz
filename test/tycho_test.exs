@@ -20,6 +20,16 @@ defmodule TychoTest do
     Tycho.stop(:state_test)
   end
 
+  test "emit/2 gives a measurement that comes as a tensor of one number as that number" do
+    me = self()
+    Tycho.listen(:numbers_test, fn m, _ -> send(me, {:got, m}) end)
+    Tycho.emit(%{"loss" => Nx.tensor(0.5), "step" => 3}, %{type: :step, step: 1})
+    assert_received {:got, %{"loss" => 0.5, "step" => 3}}
+    Tycho.emit(%{"loss" => Nx.tensor(:nan)}, %{type: :step, step: 2})
+    assert_received {:got, %{"loss" => :nan}}
+    Tycho.stop(:numbers_test)
+  end
+
   test "one listener per id and run: other runs live side by side, the same one is replaced" do
     me = self()
     to = fn tag -> fn _m, meta -> send(me, {tag, meta.run}) end end

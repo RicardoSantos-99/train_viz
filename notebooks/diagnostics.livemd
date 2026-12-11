@@ -30,10 +30,16 @@ model =
 
 # A fixed sample to measure the gradients at the end of each epoch.
 sample = {x[0..255], y[0..255]}
+# The same weights to start from in every training below. Another seed tells another story:
+# try some.
+seed = 5
 
 train = fn lr, run ->
   model
-  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: lr), log: 0)
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.adam(learning_rate: lr),
+    log: 0,
+    seed: seed
+  )
   |> Axon.Loop.metric(:accuracy)
   |> Tycho.Axon.attach(
     every: 4,
@@ -58,7 +64,9 @@ How to read it:
   in good training; the problem is when the count keeps going up.
 
 On top, the **health panel** reads the same events and lists the usual problems as they
-appear. In a healthy run it should stay green.
+appear. In a healthy run it should stay green, or have a note in blue and no more: with
+other seeds, 4 of the 16 neurons of a layer are dead from the start, and the layer works as
+a narrower one.
 
 ```elixir
 Kino.Layout.grid([
@@ -79,9 +87,10 @@ they exceed 25% of the layer): ReLU units that started outputting zero for every
 and no longer learn (the gradient going through them is zero). Accuracy gets stuck well
 below the healthy run.
 
-The health panel puts names on it: dead neurons from the first epochs, then vanishing
+The health panel puts names on it: dead neurons from the first epoch, then vanishing
 gradients, a loss that stops improving and layers that no longer change, each with when it
-started and what to try.
+started and what to try. The dead neurons are there with any seed. The rest depends on how
+many are left: with a few alive, the network still learns something.
 
 ```elixir
 Kino.Layout.grid([
@@ -98,9 +107,9 @@ train.(1.0, :high)
 ## Stopping a training that went wrong
 
 `halt_on:` makes the health panel stop the training (through `Tycho.Control`) as soon
-as one of the listed problems shows up. Here SGD with a learning rate of 20: the first
-epoch already kills most ReLUs, the panel says so and the loop ends there instead of
-running 20 epochs for nothing.
+as one of the listed problems shows up. Here SGD with a learning rate of 20: in the first
+epoch the loss blows up (with other seeds, most of the ReLUs die), the panel says so and the
+loop ends there instead of running 20 epochs for nothing.
 
 ```elixir
 Tycho.Kino.Health.new(
@@ -115,7 +124,10 @@ Tycho.Kino.Health.new(
 ```elixir
 state =
   model
-  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 20.0), log: 0)
+  |> Axon.Loop.trainer(:binary_cross_entropy, Polaris.Optimizers.sgd(learning_rate: 20.0),
+    log: 0,
+    seed: seed
+  )
   |> Tycho.Axon.attach(every: 4, run: :broken, model: model, loss: :binary_cross_entropy, gradients: sample)
   |> Axon.Loop.run(data, Axon.ModelState.empty(), epochs: 20)
 

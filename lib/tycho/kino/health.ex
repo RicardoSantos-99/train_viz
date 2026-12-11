@@ -38,7 +38,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       id = Keyword.get(opts, :id, :tycho_health)
-      halt_on = opts |> Keyword.get(:halt_on, []) |> Enum.map(&to_string/1)
+      halt_on = halt_on!(opts[:halt_on])
 
       widget =
         Kino.JS.Live.new(__MODULE__, %{
@@ -59,6 +59,21 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       )
 
       widget
+    end
+
+    # A name that is none of them would never stop anything, and not say it.
+    defp halt_on!(ids) do
+      ids = ids |> List.wrap() |> Enum.map(&to_string/1)
+
+      case ids -- Tycho.Health.ids() do
+        [] ->
+          ids
+
+        unknown ->
+          raise ArgumentError,
+                "halt_on: there is no alert called #{Enum.map_join(unknown, ", ", &inspect/1)}. " <>
+                  "The alerts: #{Enum.join(Tycho.Health.ids(), ", ")}"
+      end
     end
 
     @impl true

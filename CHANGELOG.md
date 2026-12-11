@@ -17,6 +17,21 @@ it, and those that were wrong too often were fixed.
 * **Exploding gradients** of a target in the thousands, or of a deep network that starts to
   learn; **vanishing gradients** and **frozen layers** of layers frozen on purpose; **spikes**
   and a **noisy loss** in long healthy trainings with small batches.
+* **Overfitting** when the validation loss rises by chance. In 345 ordinary trainings with 100 to
+  1000 validation rows it was said of 192, and the first time it was, thousands of other rows
+  said that the network was no worse in 23% of them. `Tycho.Axon.attach/2` now sends the
+  validation loss of ten parts of the rows, and the rise has to show across them: 7%. What is
+  left in doubt is a note, `validation_up`, which says to wait.
+* **Diverging**, critical, from one batch with a wrong number in it: the reading after an enormous
+  one now says whether the network came out of it. **The loss stopped improving** compared two
+  epochs, and one a little higher was enough: it is now the lowest of the last five against the
+  lowest until then, and a loss that goes up is told as that, with its own advice. **The loss
+  bounces** was said of losses that fell from one epoch to the next: in 4% to 6% of ordinary
+  trainings, and now in 2%.
+* **Dead ReLU neurons**, a warning, from a handful of `inputs:`, where half of a healthy layer is
+  silent: under 20 rows it is a note that asks for more.
+* **Since when**: an alert that went away and came back said it had been there since the first
+  time.
 * **Overconfident, underconfident or off in places** was said of nine in ten perfectly
   calibrated models with 300 examples, as with so few no ECE is near 0. `Tycho.Calibration`
   now takes chance into account (`chance`), says when there are too few examples to tell
@@ -71,9 +86,16 @@ it, and those that were wrong too often were fixed.
 
 * **A learning rate far too high**: the loss reached 10³² and all that was said was vanishing
   gradients, as it had blown up before the first reading. `Tycho.Axon.attach/2` sends the loss
-  of the first batch, and `diverging` compares with it.
+  of the first batch, and `diverging` compares with it. And in a training that sends only its
+  epochs, nothing was ever said of a loss that blew up.
 * **A loss that is still where it started** after 6 epochs is a warning, with what to look at,
-  and no longer "stopped improving".
+  and no longer "stopped improving". So is one that hardly moves, with a learning rate far too
+  low: it passed in silence when the first batches had harder rows.
+* **A loss with another name**, such as `nll`, left `Tycho.Kino.Health` all green, whatever it
+  did. It now says that the loss is not being checked, and how to name it (`loss:`).
+* `Tycho.Kino.Health` took a `halt_on:` with a name that does not exist, `inputs:` of another
+  width and, in `Tycho.Health.new/1`, options that are not there: they did nothing, and now
+  raise.
 * **Why it became NaN**: the advice says whether the loss was climbing before (the learning
   rate) or not (the data).
 * In `Tycho.Data`: **labels counted from 1** with names from 0 (each name was that of the class
@@ -107,7 +129,8 @@ it, and those that were wrong too often were fixed.
   `Tycho.Landscape` leaves those epochs out of the path and names them (`broken`).
   `Tycho.Kino.Progress` showed the last loss that was a number, as if all was well.
 * `%Axon.ModelState{}` given as `params:` to `Tycho.emit/2`, in a loop without `Tycho.Axon`,
-  broke Health and Diagnosis.
+  broke Health and Diagnosis, as did weights kept in a tuple or as tensors by name. A loss given as
+  a tensor of one number was "NaN", critical: it goes out as the number.
 * A full disk stops the recording, with a message, and not the recorder with a crash.
 * **Python**: a full disk raised in `run.step()` and ended the training. The processes of a
   distributed training all wrote to the same file, one over the other: the first one writes.

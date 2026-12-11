@@ -112,7 +112,10 @@ if Code.ensure_loaded?(Axon) do
 
     With `:validation` and labels that are classes, epoch events carry `meta.baseline`,
     `%{rows, accuracy}`: how often always saying the most common class is right on them.
-    `Tycho.Health` compares the validation accuracy with it.
+    `Tycho.Health` compares the validation accuracy with it. From 50 rows on they also carry
+    `meta.validation_parts`, the validation loss of ten parts of the rows (the first, the
+    eleventh, the twenty-first... make one): it tells with them a rise of that loss from what
+    the choice of the rows explains.
 
     Step events carry `meta.first_loss`, the loss of the first batch (with 8 rows or more),
     and epoch events `meta.frozen`, the layers that are frozen, when there are any. `Tycho.Health` uses both.
@@ -795,8 +798,12 @@ if Code.ensure_loaded?(Axon) do
           end
         end)
 
-      {t_validation, validation} =
-        timed(fn -> if extras.validation, do: extras.validation.measure.(state), else: %{} end)
+      {t_validation, {validation, parts}} =
+        timed(fn ->
+          if extras.validation, do: extras.validation.measure.(state), else: {%{}, nil}
+        end)
+
+      meta = if parts, do: Map.put(meta, :validation_parts, parts), else: meta
 
       meta =
         case extras.validation do
@@ -970,17 +977,42 @@ if Code.ensure_loaded?(Axon) do
           {x, y} = join(data)
           {_init, predict} = Axon.build(model)
           metrics = Keyword.get(opts, :metrics, :auto)
+          by_parts = Nx.Defn.jit(&loss_by_parts(loss, &1, &2))
 
           measure = fn %{step_state: step_state, metrics: train_metrics} ->
             pred = predict_batched(predict, model_state(step_state), x)
 
-            metric_fns(metrics, train_metrics)
-            |> Map.new(fn {label, fun} -> {"validation_" <> label, number(fun.(y, pred))} end)
-            |> Map.put("validation_loss", number(loss.(y, pred)))
+            measured =
+              metric_fns(metrics, train_metrics)
+              |> Map.new(fn {label, fun} -> {"validation_" <> label, number(fun.(y, pred))} end)
+              |> Map.put("validation_loss", number(loss.(y, pred)))
+
+            {measured, parts(by_parts, y, pred)}
           end
 
           %{measure: measure, baseline: baseline(y)}
       end
+    end
+
+    @parts 10
+    @rows_of_parts 50
+
+    defp parts(by_parts, %Nx.Tensor{} = y, %Nx.Tensor{} = pred) do
+      n = if Nx.rank(y) > 0, do: Nx.axis_size(y, 0), else: 0
+
+      if n >= @rows_of_parts and Nx.rank(pred) > 0 and Nx.axis_size(pred, 0) == n,
+        do: by_parts.(y, pred) |> Nx.to_flat_list()
+    rescue
+      # A loss that cannot be compiled, or that takes the rows all together.
+      _ -> nil
+    end
+
+    defp parts(_, _, _), do: nil
+
+    defp loss_by_parts(loss, y, pred) do
+      size = div(Nx.axis_size(y, 0), @parts)
+      part = &Nx.slice_along_axis(&1, &2, (size - 1) * @parts + 1, strides: @parts)
+      Nx.stack(for i <- 0..(@parts - 1), do: loss.(part.(y, i), part.(pred, i)))
     end
 
     @doc false

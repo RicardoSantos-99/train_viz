@@ -14,8 +14,13 @@ Tycho.Kino.Health.new(model: model, inputs: x, halt_on: [:nan, :diverging])
 A list of problems as they appear, each with when it started, what was seen and what to
 try: NaN, divergence, spikes, a noisy loss, a plateau, overfitting, exploding or
 vanishing gradients, dead ReLUs, updates too big for the weights, layers that stopped
-changing. `halt_on:` stops the training (through `Tycho.Control`) as soon as one of
+changing. (Those of the picture are of a learning rate of 1.0, in the [diagnostics
+notebook](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/diagnostics.livemd).)
+`halt_on:` stops the training (through `Tycho.Control`) as soon as one of
 those alerts appears, so a broken run does not waste the afternoon.
+
+An alert says what the numbers look like, and a healthy training can look bad for a few epochs.
+One that went away stays in the list, marked as resolved. What to act on is what stays.
 
 Some checks need more from the adapter:
 
@@ -36,6 +41,29 @@ those layers train.
 
 `gradients:` computes the loss gradients on that fixed sample at the end of every
 epoch: keep it to a few hundred rows. The rules themselves are in `Tycho.Health`.
+
+The loss is the measurement called `"loss"`. If yours has another name, say it: `loss: "nll"`.
+
+### Overfitting, or the rows of the validation set
+
+A validation set is a sample. With a few hundred rows its loss goes up and down from one epoch
+to the next, the lowest point is in part luck, and after it the loss is higher for that alone. In
+345 ordinary trainings on four real tables, with 100 to 1000 validation rows, the loss went up
+2% from its best in more than half, and nearly one time in four the network was as good or better
+on thousands of other rows.
+
+So the adapter measures the validation loss on ten parts of the rows as well, always the same
+ones, and the panel looks at whether the rise shows across them:
+
+* it does: **Overfitting**, a warning. In those trainings it was wrong one time in six with 100
+  validation rows, one in twenty-five with 300 and one in fifty with 1000. Keep the epoch of the
+  best validation loss;
+* it may be a few rows: **The validation loss went up, perhaps by chance**, a note. Seven times in
+  ten it was overfitting there too, so wait some epochs: if it is, it goes on.
+
+With fewer than 50 rows, or in a training that does not go through `Tycho.Axon.attach/2`, there are
+no parts, and any rise of 2% is told as overfitting. A loop of your own can send them
+(`validation_parts`, in `Tycho.Health`).
 
 ### Accuracy with a rare class
 
@@ -115,7 +143,7 @@ those are: of 512 neurons, 156 can be dead on 500 rows and 119 on 20,000, where 
 cases that wake the others are. The count says on how many rows it is; `samples:` sets them
 (500 by default, evenly spaced; `:all` for all). Health looks at all the `inputs:` it is
 given: a note from a quarter of a layer dead, a warning from half, or from the share in
-`dead:` (with the note from half of it).
+`dead:` (with the note from half of it). Under 20 rows it is only a note.
 
 ## Many layers
 
