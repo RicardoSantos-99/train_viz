@@ -178,14 +178,17 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp labels(_y, _rows, nil), do: nil
 
     defp labels(y, rows, names) do
-      case Tycho.Embeddings.labels(y, true) do
-        {:classes, all} ->
-          all = List.to_tuple(all)
-          Enum.map(rows, &Map.get(names, elem(all, &1), to_string(elem(all, &1))))
+      # Only these rows: a NaN in another one, or in one of them, leaves the rest their names.
+      {:classes, picked} =
+        case Tycho.Embeddings.labels(Nx.take(y, Nx.tensor(rows)), true) do
+          {:values, values} -> {:classes, values}
+          classes -> classes
+        end
 
-        _ ->
-          nil
-      end
+      Enum.map(picked, fn
+        c when is_number(c) -> Map.get(names, round(c), to_string(round(c)))
+        c -> to_string(c)
+      end)
     end
   end
 end

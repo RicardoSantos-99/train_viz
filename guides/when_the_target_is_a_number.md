@@ -24,7 +24,7 @@ Tycho.Kino.Data.new(x_train, y_train, test: {x_val, y_val}, features: names)
   records every value above a limit as the limit. The model cannot learn past it;
 * a long tail (skewness above 1.5): predicting the log often trains better;
 * each feature's correlation with the target, Pearson and Spearman (any relation that
-  only goes up or down). One near ±1 is flagged as critical: a feature computed from the
+  only goes up or down). One near ±1 is flagged, a warning from 0.95 on and critical from 0.975 on: a feature computed from the
   target, or measured after it, gives it away and will not be there when predicting.
 
 A target with a few integer values (a rating from 1 to 5) looks like classes here, where there

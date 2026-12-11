@@ -23,7 +23,19 @@ it, and those that were wrong too often were fixed.
   (`within_chance`), and suggests a temperature only when it is beyond chance too.
 * **Test rows also in the training set**, critical, and duplicated rows, in tables with so few
   different values that equal rows are other people. `Tycho.Data` estimates how many chance
-  makes (`by_chance`) and makes a note of them.
+  makes (`by_chance`) and makes a note of them. When the training rows repeat by chance too, they
+  are the measure (`expected`), and what goes beyond it is said: in nine real tables without a
+  copy, split at random, in none of 108 splits, and with a tenth of the test rows copied in 105.
+* **Values never seen in training** of an age, or of any count, by the few that chance leaves
+  out: for a table of 300 people, in one random split out of three. It now takes off what the
+  training rows with a value of their own explain.
+* **Features that give the class away**, critical, from a handful of rows of a rare class: an AUC
+  of 0.977 came out as 0.99 in nearly half of the samples with 14 frauds. It now counts its
+  error. **Features that give the target away** is critical from a correlation of 0.975 on, a
+  warning before ("almost give"), and takes 15 rows.
+* **Pixels not scaled** was said of standardized images.
+* **The same patient on both sides** of rows without one: NaN is nobody. And the label 5 of a
+  tensor and the "5" of a file are now the same one.
 * **Probably mislabeled** was said of up to 27% of the examples where every label was right and
   the classes overlap (customers who leave, patients who get better). It now takes a label that
   in most epochs had less than 20%: about 2% there, and where the classes are well apart 85%
@@ -64,6 +76,12 @@ it, and those that were wrong too often were fixed.
   and no longer "stopped improving".
 * **Why it became NaN**: the advice says whether the loss was climbing before (the learning
   rate) or not (the data).
+* In `Tycho.Data`: **labels counted from 1** with names from 0 (each name was that of the class
+  before), **test images on another scale** (one side divided by 255), or much lighter or darker,
+  ids in a float table that were never seen in training, a column that is **constant in the
+  training set only**, or that becomes constant in f32 (a time in seconds), classes that are
+  missing from the test set beyond chance, class labels that are NaN, and columns that repeat
+  another with NaN in the same rows.
 * A numeric target read as classes (`2.0`, `3.0` rooms): the findings on the classes say how to
   tell it otherwise.
 
@@ -97,6 +115,12 @@ it, and those that were wrong too often were fixed.
 
 **Other fixes**
 
+* `Tycho.Data.check/3` took a time that grew with the square of the columns and the rows: a million
+  rows of 5 features took 156 seconds, and now 10. Its widget drew all the columns of a table of
+  4000, and lost the labels of every row when one was NaN.
+* Wrong arguments of `Tycho.Data.check/3` (`samples: 0`, `classes:` as a map, complex numbers) say
+  what was expected. The test rows were compared in the type of `x`, so decimals were cut when
+  that holds whole numbers: they are now compared in the type that keeps them.
 * `Tycho.LRFinder` stopped at step 11 when the loss starts close to 0, where 4 times the
   lowest one is reached by chance.
 * `Tycho.Seeds` said "too few seeds, run more" of a configuration that diverges with nearly all of

@@ -33,10 +33,12 @@ do about it. The tabs below hold the details:
 | Finding | Why it matters | What to do |
 |---|---|---|
 | The same person (game, machine...) in train and test | the model can learn to recognize who it is instead of what is asked | split by person: [below](#the-same-person-on-both-sides) |
-| Test rows also in training | the test score overstates how the model does on new data | remove them from one side |
+| Test rows also in training | the test score overstates how the model does on new data | remove them from one side: [when they are copies](#equal-rows-that-nobody-copied) |
+| Test images on another scale | one side was divided by 255, or standardized, and the other was not | prepare both with the same function |
+| Labels that no name was given for | counted from 1, each name is that of another class, and the last class has no output | subtract 1 from them |
 | Test images almost the same as a training one | a photo resized, cropped or taken twice is not new to the model | keep each pair on one side: [below](#almost-the-same-image) |
 | Images that come in groups | the frames of a video, or copies altered before the split: the test set has been seen | split by video, and augment after the split |
-| A feature that gives the class away | it may be measured after the fact, and not be there when predicting | ask when it is known; drop it, or take a rule on it as the score to beat |
+| A feature that gives the class or the target away | it may be measured after the fact, and not be there when predicting | ask when it is known; drop it, or take a rule on it as the score to beat |
 | Other shares of the classes in the test set | the probabilities and the threshold learned are off there, and the two accuracies cannot be compared | look at the recall of each class; check the split |
 | NaN or infinite values, in the training set, the test set or the target | one NaN in a batch makes the loss NaN | fill (the training mean, a flag column) or drop |
 | One class only, or a target that never changes | there is nothing to learn | was the file sorted, and only its start read? |
@@ -48,9 +50,10 @@ do about it. The tabs below hold the details:
 | Duplicated rows | copies weigh more in the loss | usually harmless; many of them mean a join or append went wrong |
 | Values of an id never seen in training | a user or a movie the network knows nothing of | measure those rows apart: [below](#ids-it-has-never-seen) |
 | Columns that repeat another | what the network gives to one is shared between the two, and each looks half as important | drop one |
-| Constant features | no information | drop them |
+| Constant features | no information; if the test set has other values there, they move the prediction at random | drop them |
+| Features that stop changing in f32 | a time in seconds since 1970 has more digits than f32 keeps | subtract the first before converting |
 | More columns than rows | a network can tell the training rows apart by chance alone | fewer columns, a strong weight decay, and a test set that is not touched |
-| Pixels not scaled | networks train better on inputs around 0 to 1 | divide by the maximum |
+| Pixels not scaled | networks train better on inputs around 0 to 1 | divide by 255, in the test set as well |
 
 `Tycho.Data.check/3` returns the same report as a map, without Kino: useful in a
 script, or in a test that should fail when the data goes bad.
@@ -60,6 +63,10 @@ Statistics, histograms, outliers and mean images come from a sample of the rows
 leakage and class counts always cover every row. On the binary backend all of MNIST,
 train and test, takes two or three seconds. Duplicates are exact copies, byte for byte; images
 also have [near copies](#almost-the-same-image).
+
+A value is extreme from 6 standard deviations on. Among fewer than 38 rows none can be that far,
+however wrong, as it widens the standard deviation itself; nor can a code for "not known", such
+as -999, in more than one row in 37. Those show in the histograms.
 
 Whole numbers are read as classes up to 20 different ones, and as a numeric target beyond
 that. With names (`classes:`) or `task: :classification` they are classes however many.
@@ -74,9 +81,16 @@ many equal rows chance makes in the table at hand, and when that explains them t
 note, *Test rows equal to a training one*, and not a leak. One column that hardly repeats,
 such as an amount in cents, and chance explains none: they are copies.
 
-In a table like that census it cannot tell the two apart. With one test row in ten copied on
-purpose there was the same note, with a larger number in it. If no two rows should be of the
-same person, keep the column that says who it is, and give it as `group:`.
+In a table like that census the training set says how many to expect: of its own rows, 21.3%
+have an equal one. With one test row in ten copied on purpose, there are too many:
+
+> **Test rows also in the training set.** 4245 of the 15060 test rows (28.2%) have the same
+> values as a training row. Chance makes about 3214 of them, as often as within the training
+> set.
+
+Few copies hide among the others: of ten draws with 5% of the test rows copied it was told in
+all, and of ten with 3% in none. If no two rows should be of the same person, keep the column that
+says who it is, and give it as `group:`.
 
 ## The same person on both sides
 
@@ -165,6 +179,9 @@ the size of the groups: *Most test images have many training images almost the s
 video, and say which rows go together with `group:`. The same happens to a set that was
 augmented before the split.
 
+Very small images have little to compare. In digits of 8 by 8 pixels it found every copy made
+brighter or mirrored, 71 of 400 with the least noise they can have, and none moved by one pixel.
+
 It takes at least 500 images, and compares 50 million pairs at most, in a few seconds: on a
 larger set it looks at some of the test images, and says how many. `near: true` looks at all of
 them, also without such a backend, where it takes minutes or hours; `near: false` does not
@@ -184,6 +201,10 @@ shows it: the loss falls, train and test agree. The check does:
 
 It cannot know when a column is measured. You can: would it be there, with that value, at
 the moment the model has to answer?
+
+With a numeric target the finding goes by the correlation: from 0.95 on a feature *almost gives
+the target away*, and from 0.975 on it *gives* it. If it is known in time, as the demand of an
+hour before is, nothing is wrong, and it is the score to beat.
 
 With a rare class no rule gets more rows right than always saying the most common one, and the
 finding goes by the order alone: how often a row of one class has a higher value than a row of
@@ -205,8 +226,10 @@ always answering the mean one of 1.26. With the split by date the same network h
 against 1.25. Measure those rows apart. If new ids will come in use, train one that stands for
 all of them, or give the network something else it can know of them.
 
-It is said from 5% of the test rows on, for columns of whole numbers whose values repeat (5
-rows each, on average), and for the words of a text.
+It is said from 5% of the test rows on, for the words of a text and for columns of whole numbers
+whose values repeat (5 rows each, on average), in tables of up to 50 columns. Some new values
+come by chance, as the oldest person in the test set does. The training set tells how many: as
+many as its own rows with a value that no other row has. Only what goes beyond that is said.
 
 ## Series
 

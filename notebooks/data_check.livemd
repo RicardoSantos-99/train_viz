@@ -162,8 +162,9 @@ Most serious first:
   *Features* to see its histogram, piled up on the left.
 * **Features on very different scales.** Income is in tens of thousands, debt a
   fraction: the first layer's sums are all income. Even with the NaN filled in, the same
-  network trained on these raw scales still answers "repaid" to everyone, its loss in
-  the hundreds.
+  network trained on these raw scales still answers "repaid" to everyone, or to all but a
+  few (6 of the 630 test rows, at most, in twelve starts). Its loss stops at 2.6, where
+  saying "16%" to everyone would give 0.44.
 * **Unbalanced classes**, about 5 to 1: with that, "always repaid" is already 83 to 86%
   right, which is why the accuracy above looked fine.
 * **country** never changes: it can be dropped.
@@ -280,7 +281,7 @@ Tycho.Kino.Data.new(mnist_x, mnist_y,
 ```
 
 A clean dataset looks like this: no NaN, no two images identical, none of the test
-images copied from training, each digit between 9% and 11.3% of both sets.
+images copied from training, each digit between 8.9% and 11.4% of both sets.
 The one note is that the pixels go from 0 to 255: divide by 255 before training, as
 `convolutions.livemd` does.
 

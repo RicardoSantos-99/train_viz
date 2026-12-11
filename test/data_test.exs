@@ -219,6 +219,186 @@ defmodule Tycho.DataTest do
     assert "pixel_range" in Enum.map(r.findings, & &1.id)
   end
 
+  describe "what one side has and the other does not" do
+    setup do
+      {x, key} = Nx.Random.normal(Nx.Random.key(3), shape: {500, 3})
+      {xt, _} = Nx.Random.normal(key, shape: {120, 3})
+      %{x: x, xt: xt}
+    end
+
+    test "a file in the order of its classes, cut in two", %{x: x, xt: xt} do
+      y = Nx.tensor(for i <- 0..499, do: if(i < 300, do: 0, else: 1))
+      f = find(Data.check(x, y, test: {xt, Nx.broadcast(1, {120})}), "class_shift")
+      assert f.level == "warning" and f.hint =~ "in the order of its classes"
+      assert f.detail =~ "Class 0 is 60.0% of the training rows and 0.0% of the test's"
+      # Two rows of one class are chance.
+      refute find(Data.check(x, y, test: {xt[0..1], Nx.tensor([1, 1])}), "class_shift")
+    end
+
+    test "a feature that only changes in the test set", %{x: x, xt: xt} do
+      more = &Nx.concatenate([&1, Nx.broadcast(&2, {Nx.axis_size(&1, 0), 1})], axis: 1)
+      same = find(Data.check(more.(x, 0.0), test: more.(xt, 0.0)), "constant")
+      assert same.level == "info" and same.hint =~ "can be dropped"
+      f = find(Data.check(more.(x, 0.0), test: more.(xt, 1.0)), "constant")
+      assert f.level == "warning"
+      assert f.detail =~ "feature 3 always has the same value in the training set, and it has"
+    end
+
+    test "decimals are not cut when training has whole numbers", %{xt: xt} do
+      {whole, _} = Nx.Random.randint(Nx.Random.key(1), 0, 5, shape: {500, 3})
+      test = Nx.abs(xt)
+      r = Data.check(whole, test: test)
+      mean = Nx.to_number(Nx.mean(test[[.., 0]]))
+      assert_in_delta hd(r.features).test_mean, mean, 1.0e-4
+      # 2 and 2.0 are the same, and 0.1 is, in f32 and in f64.
+      assert Data.check(whole, test: Nx.as_type(whole, :f32)).leakage.rows == 500
+      f64 = Nx.tensor([[0.1], [0.2], [0.3]], type: :f64)
+      assert Data.check(Nx.as_type(f64, :f32), test: f64).leakage.rows == 3
+      assert Data.check(f64, test: Nx.as_type(f64, :f32)).leakage.rows == 3
+    end
+
+    test "the targets of the test set are read as those of training", %{x: x, xt: xt} do
+      ages = Nx.tensor(for(i <- 0..499, do: 20 + rem(i * 37, 60)), type: :f32)
+      few = Nx.tensor(for(i <- 0..19, do: 70 + rem(i, 9)), type: :f32)
+      r = Data.check(x, ages, test: {xt[0..19], few})
+      assert r.target.test.n == 20 and find(r, "target_shift")
+
+      y = Nx.remainder(Nx.iota({500}), 2)
+      yt = Nx.tensor([:nan | for(i <- 1..119, do: rem(i, 2) / 1)])
+      r = Data.check(x, y, test: {xt, yt})
+      assert Enum.map(r.classes, & &1.test) == [59, 60]
+      assert find(r, "target_nan").detail == "Those of 1 of the 120 test rows."
+    end
+  end
+
+  test "labels that are NaN, that start at 1, and that have no name" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(3), shape: {300, 3})
+    nan = Nx.tensor([:nan, :nan | for(i <- 2..299, do: rem(i, 3) / 1)])
+
+    for opts <- [[], [task: :classification], [classes: ~w(a b c)]] do
+      r = Data.check(x, nan, opts)
+      assert Enum.map(r.classes, & &1.train) == [99, 99, 100]
+      assert find(r, "target_nan").detail == "Those of 2 of the 300 training rows."
+    end
+
+    none = Data.check(x, Nx.broadcast(Nx.tensor(:nan), {300}), task: :classification)
+    assert find(none, "target_nan").detail =~ "300 of the 300"
+    assert find(Data.check(x, x[[.., 0]], task: :classification), "several_outputs")
+
+    from_1 = Nx.add(Nx.remainder(Nx.iota({300}), 3), 1)
+    r = Data.check(x, from_1, classes: ~w(a b c))
+    assert %{level: "critical", detail: detail, hint: hint} = find(r, "labels")
+
+    assert detail ==
+             "classes: gives 3 names, from label 0 to 2, and the labels go from 1 to 3: 3 has no name."
+
+    assert hint =~ "Subtract 1 from y"
+    assert Enum.map(r.classes, & &1.name) == ["a", "b", "c", "3"]
+
+    signs = Nx.select(Nx.greater(x[[.., 0]], 0), 1, -1)
+    r = Data.check(x, signs, classes: ~w(no yes))
+    assert find(r, "labels") && Enum.map(r.classes, & &1.name) == ["-1", "no", "yes"]
+    refute find(Data.check(x, Nx.subtract(from_1, 1), classes: ~w(a b c)), "labels")
+  end
+
+  test "constant is said of every row, and of the values as they are" do
+    # A flag that is on in a row the sample leaves out.
+    {x, _} = Nx.Random.normal(Nx.Random.key(3), shape: {1000, 2})
+    flag = Nx.indexed_put(Nx.broadcast(0.0, {1000, 1}), Nx.tensor([[7, 0]]), Nx.tensor([1.0]))
+    never = Nx.broadcast(3.0, {1000, 1})
+    r = Data.check(Nx.concatenate([x, flag, never], axis: 1), samples: 50)
+    assert find(r, "constant").detail == "feature 3 always has the same value."
+
+    # A minute, in seconds since 1970: f32 goes by steps of 128.
+    times = Nx.tensor(for(i <- 0..999, do: [1.7339e9 + i * 0.06, i / 1]), type: :f64)
+    f = find(Data.check(times, features: ~w(time i)), "constant")
+    assert f.title == "Features that stop changing in f32" and f.detail =~ "time has"
+    late = Nx.tensor(for(i <- 0..999, do: [1.7339e9 + i, i / 1]), type: :f64)
+    refute find(Data.check(late), "constant")
+  end
+
+  test "one equal pair in a table of rounded measures is no copy" do
+    # Four lengths in tenths, as of the flowers of Fisher, where one pair is alike.
+    :rand.seed(:exsss, {1, 2, 3})
+    sizes = [{5.8, 0.4}, {3.0, 0.3}, {4.3, 0.4}, {1.3, 0.2}]
+    flower = fn -> for {m, s} <- sizes, do: Float.round(m + s * :rand.normal(), 1) end
+
+    found =
+      for _ <- 1..40, do: Data.check(Nx.tensor(for(_ <- 1..150, do: flower.()))).duplicates
+
+    some = Enum.filter(found, &(&1.rows > 0))
+    assert length(some) > 5 and Enum.count(some, & &1.by_chance) >= length(some) - 1
+
+    # With decimals that tell them apart, one pair is.
+    {x, _} = Nx.Random.normal(Nx.Random.key(3), shape: {150, 4})
+    refute Data.check(Nx.concatenate([x, x[0..0]])).duplicates.by_chance
+  end
+
+  test "images: scaled in one way or another, and not the same on the two sides" do
+    {x, key} = Nx.Random.uniform(Nx.Random.key(5), shape: {120, 12, 12, 1})
+    {xt, _} = Nx.Random.uniform(key, shape: {40, 12, 12, 1})
+    standard = &Nx.divide(Nx.subtract(&1, 0.5), 0.29)
+    signs = &Nx.subtract(Nx.multiply(&1, 2), 1)
+    bytes = &Nx.as_type(Nx.multiply(&1, 255), :u8)
+
+    for same <- [& &1, standard, signs],
+        do: assert(ids(Data.check(same.(x), test: same.(xt))) == [])
+
+    f = find(Data.check(bytes.(x), test: bytes.(xt)), "pixel_range")
+    assert f.detail == "Pixel values go from 0 to 254." and f.hint =~ "divide by 255, in the test"
+
+    for {a, b} <- [{bytes, & &1}, {& &1, bytes}, {bytes, standard}, {standard, & &1}] do
+      assert %{level: "critical", title: "The test images are on another scale"} =
+               find(Data.check(a.(x), test: b.(xt)), "drift")
+    end
+
+    # From -1 to 1 and from 0 to 1; and a night.
+    assert find(Data.check(signs.(x), test: xt), "drift").detail =~ "lighter"
+    dark = find(Data.check(x, test: Nx.multiply(xt, 0.5)), "drift")
+    assert dark.level == "warning" and dark.detail =~ "The test images are darker"
+    # One dark image in five is chance.
+    one = Nx.indexed_put(xt[0..4], Nx.tensor([[0, 0, 0, 0]]), Nx.tensor([0.1]))
+    refute find(Data.check(x, test: one), "drift")
+  end
+
+  test "a target that follows a feature closely, and columns by chance" do
+    {x, key} = Nx.Random.normal(Nx.Random.key(5), shape: {400, 2})
+    {noise, _} = Nx.Random.normal(key, shape: {400})
+    y = fn share -> Nx.add(x[[.., 0]], Nx.multiply(noise, share)) end
+    f = find(Data.check(x, y.(0.25)), "target_leak")
+    assert f.level == "warning" and f.title == "Features that almost give the target away"
+    assert f.detail =~ "feature 0 (Pearson 0.9" and f.detail =~ "follows the target closely"
+    assert f.hint =~ "the score to beat"
+    assert find(Data.check(x, y.(0.1)), "target_leak").level == "critical"
+    refute find(Data.check(x, y.(0.5)), "target_leak")
+
+    # Of 12 rows and thousands of columns, one follows anything.
+    {wide, key} = Nx.Random.normal(Nx.Random.key(6), shape: {12, 20_000})
+    {y, _} = Nx.Random.normal(key, shape: {12})
+    refute find(Data.check(wide, y), "target_leak")
+  end
+
+  test "columns alike with NaN in the same rows" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(5), shape: {200, 2})
+    x = Nx.indexed_put(x, Nx.tensor([[3, 0], [9, 0]]), Nx.tensor([:nan, :nan], type: :f32))
+    twice = Nx.concatenate([x, x[[.., 0..0]]], axis: 1)
+    assert Data.check(twice).same_columns == [{"feature 2", "feature 0"}]
+    other = Nx.indexed_put(twice, Nx.tensor([[4, 2]]), Nx.tensor([:nan], type: :f32))
+    assert Data.check(other).same_columns == []
+  end
+
+  test "as long as it has to take, in rows and in columns" do
+    # A list looked up once a row (or column) took 156 s for a million rows with classes, and
+    # 74 s for 20,000 columns.
+    {x, _} = Nx.Random.uniform(Nx.Random.key(5), shape: {120_000, 2})
+    y = Nx.remainder(Nx.iota({120_000}), 2)
+    {us, _} = :timer.tc(fn -> Data.check(x, y) end)
+    assert us < 20_000_000
+    {wide, _} = Nx.Random.uniform(Nx.Random.key(5), shape: {20, 12_000})
+    {us, _} = :timer.tc(fn -> Data.check(wide, test: wide) end)
+    assert us < 10_000_000
+  end
+
   test "integer data and plain labels" do
     x = Nx.tensor([[1, 2], [1, 2], [3, 4], [5, 6]], type: :u8)
     r = Data.check(x)
@@ -375,6 +555,20 @@ defmodule Tycho.DataTest do
     assert Enum.map([3, 20, 60], level) == ["info", "warning", "critical"]
   end
 
+  test "a rare class: no certainty from a few rows of it" do
+    # The last 14 of 5000 rows are of the rare class, one of them far down the order.
+    n = 5000
+    y = for i <- 1..n, do: if(i > n - 14, do: 1, else: 0)
+    order = for i <- 1..n, do: if(i == n - 5, do: 4500.5, else: i / 1)
+    level = fn x, y -> Enum.find(Data.check(x, y).findings, &(&1.id == "target_leak")).level end
+    {noise, _} = Nx.Random.normal(Nx.Random.key(3), shape: {n})
+    r = Data.check(Nx.stack([Nx.tensor(order), noise], axis: 1), Nx.tensor(y))
+    assert hd(r.separations).auc >= 0.99
+    assert level.(Nx.stack([Nx.tensor(order), noise], axis: 1), Nx.tensor(y)) == "warning"
+    # All of them in order: nothing is loose there.
+    assert level.(Nx.stack([Nx.iota({n}), noise], axis: 1), Nx.tensor(y)) == "critical"
+  end
+
   describe "widget" do
     import Kino.Test
 
@@ -408,6 +602,41 @@ defmodule Tycho.DataTest do
       assert view.image and view.means.images.w == 5 and length(view.means.classes) == 4
       assert length(view.train.images.data) == length(view.train.rows)
       assert length(view.train.labels) == length(view.train.rows)
+    end
+
+    test "a NaN among the labels leaves the other rows their names" do
+      {x, _} = Nx.Random.normal(Nx.Random.key(4), shape: {60, 3})
+      x = Nx.indexed_put(x, Nx.tensor([[0, 0], [1, 0]]), Nx.tensor([50.0, 60.0]))
+      y = Nx.tensor([:nan | for(i <- 1..59, do: rem(i, 2) / 1)])
+      widget = Tycho.Kino.Data.new(x, y, classes: ~w(no yes))
+      assert_broadcast_event(widget, "report", %{status: "done"} = view, 5000)
+      named = Map.new(Enum.zip(view.train.rows, view.train.labels))
+      assert named[0] == "nan" and named[1] == "yes"
+
+      assert Enum.all?(Map.delete(named, 0), fn {row, name} ->
+               name == Enum.at(~w(no yes), rem(row, 2))
+             end)
+    end
+
+    test "copies beyond those of chance reach the browser, and so does what only the test has" do
+      :rand.seed(:exsss, {1, 2, 3})
+
+      row = fn ->
+        [Enum.random(20..70), Enum.random(0..1), Enum.random(1..5), Enum.random(1..40), 2]
+      end
+
+      rows = for _ <- 1..3000, do: row.()
+      test = Enum.take(rows, 120) ++ for(_ <- 1..800, do: row.())
+      test = Enum.map(test, &List.replace_at(&1, 4, 3))
+      report = Data.check(Nx.tensor(rows)[[.., 0..3]], nil, test: Nx.tensor(test)[[.., 0..3]])
+      leak = Enum.find(report.findings, &(&1.id == "leakage"))
+      assert report.leakage.expected > 100 and leak.detail =~ "Chance makes about"
+
+      widget = Tycho.Kino.Data.new(Nx.tensor(rows), nil, test: Nx.tensor(test))
+      assert_broadcast_event(widget, "report", %{status: "done"} = view, 5000)
+      assert %{constant: true, test_min: 3.0, test_max: 3.0} = List.last(view.features)
+      # JSON has no tuples.
+      refute Enum.any?(view.features, fn f -> Enum.any?(Map.values(f), &is_tuple/1) end)
     end
 
     test "wrong arguments raise in the cell; an error in the check is shown" do
@@ -456,10 +685,30 @@ defmodule Tycho.DataTest do
     assert f.level == "warning" and f.title == "Values of user never seen in training"
     assert f.detail =~ "100 of the 200 test rows (50.0%)" and f.hint =~ "embedding"
 
-    # Amounts that hardly repeat are new in every row, and say nothing; nor do floats.
+    # Amounts that hardly repeat are new in every row, and say nothing.
     amounts = &(Nx.iota({200, 1}) |> Nx.multiply(7) |> Nx.add(&1))
     assert Data.check(amounts.(0), test: amounts.(1)).unseen == []
-    assert Data.check(Nx.as_type(train, :f32), test: Nx.as_type(ids.(30..49), :f32)).unseen == []
+
+    # In a table of floats, for the columns beside it, an id is an id still; 4.5 is none.
+    floats = &Nx.as_type(&1, :f32)
+
+    assert [%{name: "feature 0", rows: 100, values: 10}] =
+             Data.check(floats.(train), test: floats.(ids.(30..49))).unseen
+
+    assert Data.check(floats.(train), test: Nx.divide(ids.(30..49), 2)).unseen == []
+
+    # The ages of 80 people hold some that 300 others do not: as many as the training set has
+    # of a single person. And most payments are 0, the others all different.
+    :rand.seed(:exsss, {1, 2, 3})
+    ages = fn n -> for(_ <- 1..n, do: [round(40 + 12 * :rand.normal())]) |> Nx.tensor() end
+
+    paid = fn n ->
+      for(_ <- 1..n, do: [max(0, :rand.uniform(6000) - 5000)]) |> Nx.tensor()
+    end
+
+    for of <- [ages, paid],
+        _ <- 1..30,
+        do: assert(Data.check(of.(300), test: of.(80)).unseen == [])
 
     # Of a text, the words of all the positions together.
     text = fn from -> Nx.iota({200, 5}) |> Nx.remainder(300) |> Nx.add(from) end
@@ -623,6 +872,17 @@ defmodule Tycho.DataTargetTest do
                Data.check(x, nil, group: Enum.to_list(1..60)).findings,
                &(&1.id == "grouped")
              )
+    end
+
+    test "5 and 5.0 and \"5\" are the same, and NaN is nobody" do
+      {x, _} = Nx.Random.normal(Nx.Random.key(3), shape: {40, 2})
+      who = for i <- 0..39, do: div(i, 4)
+      shared = fn a, b -> Data.check(x, test: x, group: a, test_group: b).groups.shared end
+      assert shared.(who, Nx.tensor(who, type: :f32)) == 10
+      assert shared.(who, Enum.map(who, &to_string/1)) == 10
+      assert shared.(who, Enum.map(who, &(&1 + 0.5))) == 0
+      nan = Nx.tensor([:nan, :nan | Enum.drop(who, 2)], type: :f32)
+      assert shared.(nan, Nx.broadcast(Nx.tensor(:nan), {40})) == 0
     end
 
     test "what does not fit is refused" do
