@@ -58,9 +58,6 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       names = opts[:classes]
       class = opts[:class]
 
-      unless class == nil or (is_integer(class) and class >= 0),
-        do: raise(ArgumentError, "class: must be a class index, got: #{inspect(class)}")
-
       widget =
         Kino.JS.Live.new(__MODULE__, %{
           client: %{

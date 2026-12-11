@@ -34,7 +34,7 @@ defmodule Tycho.Calibration do
   ## With few examples
 
   A bin of 10 predictions at 90% has 8 or 10 right as often as 9, so the ECE of a perfectly
-  calibrated model is not 0: about 0.05 on 300 examples. `chance` says how large it is for
+  calibrated model is not 0: about 0.05 on 200 examples. `chance` says how large it is for
   these very probabilities when they are all true, and `findings` only call a model
   overconfident, underconfident or off when it is beyond what chance does. When it is not,
   and the ECE is not small either, they say that there are too few examples to tell
@@ -50,7 +50,8 @@ defmodule Tycho.Calibration do
   A network trained long keeps lowering its training loss by making its probabilities
   more extreme, even when no more predictions become right. On the validation set, the
   accuracy holds while the NLL climbs back: the confidence has outgrown the
-  correctness. `findings` points out the epoch where it starts.
+  correctness. `findings` points out the epoch where it starts, once the rise shows across
+  ten parts of the rows; from a few rows only, it says that it may be so.
 
   ## A model with one answer
 
@@ -89,6 +90,8 @@ defmodule Tycho.Calibration do
   end
 
   @bins 15
+  @parts 10
+  @options ~w(bins class classes)a
   @floor 1.0e-12
   @max_classes 20
 
@@ -97,17 +100,21 @@ defmodule Tycho.Calibration do
   @doc """
   The calibration of probabilities (`{n, classes}`, rows summing to 1, or one column with
   the probability of class 1, as a sigmoid gives) against labels (class indices, a list or
-  a tensor, or one-hot rows). Logits are told apart, by not adding up to 1, and turned into
-  probabilities:
+  a tensor, or one-hot rows). Logits are told apart, by not being between 0 and 1, and turned
+  into probabilities. What is between 0 and 1 and does not add up to 1 (rounded, or a sigmoid
+  per class) is divided by the sum of its row:
 
-      %{n, accuracy, confidence, gap, ece, mce, nll, brier, bins, classes, answers, chance}
+      %{n, accuracy, confidence, gap, ece, mce, nll, nll_parts, brier, bins, classes,
+        answers, chance}
 
   `bins` is one map per bin, `%{from, to, count, right, confidence, accuracy}`
   (`confidence` and `accuracy` are `nil` in an empty bin); `classes` the ECE of each
   class's probability (`nil` past #{@max_classes} classes); `answers` one map per class,
   `%{class, examples, given, right, said}`: how many examples are of it, how many times it
   is the answer (the class with the highest probability), how many of those are right, and
-  the mean confidence of those (`nil` when it is never the answer). `chance` is
+  the mean confidence of those (`nil` when it is never the answer); `nll_parts` the NLL of
+  ten parts of the examples (the rows 1, 11, 21... are the first), from 20 examples on, to
+  tell what changes between two epochs from chance. `chance` is
   `%{ece, ece_sd, gap}`: the ECE of a perfectly calibrated model that gave these same
   probabilities, its standard deviation, and how often it would have a gap as large as this.
 
@@ -115,7 +122,12 @@ defmodule Tycho.Calibration do
   instead of the top label (see the moduledoc); `:classes`, the names of the classes.
   """
   def measure(probs, labels, opts \\ []) do
+    Tycho.Args.options!(opts, @options, "Tycho.Calibration.measure/3")
     {probs, labels} = given!(probs, labels)
+    measured(probs, labels, opts)
+  end
+
+  defp measured(probs, labels, opts) do
     {n, k} = Nx.shape(probs)
 
     unless length(labels) == n,
@@ -137,6 +149,7 @@ defmodule Tycho.Calibration do
     label = labels |> Nx.tensor(type: :s32) |> Nx.new_axis(1)
     onehot = Nx.equal(Nx.iota({n, k}, axis: 1), label)
     own = probs |> Nx.take_along_axis(label, axis: 1) |> Nx.reshape({n})
+    losses = own |> Nx.max(@floor) |> Nx.log() |> Nx.negate()
     answer = Nx.argmax(probs, axis: 1)
     right = Nx.equal(answer, Nx.reshape(label, {n}))
     confidence = Nx.reduce_max(probs, axes: [1])
@@ -164,7 +177,8 @@ defmodule Tycho.Calibration do
       gap: mean_value - (hits |> Nx.mean() |> Nx.to_number()),
       ece: ece,
       mce: mce,
-      nll: own |> Nx.max(@floor) |> Nx.log() |> Nx.negate() |> Nx.mean() |> Nx.to_number(),
+      nll: losses |> Nx.mean() |> Nx.to_number(),
+      nll_parts: parts(losses, n),
       brier:
         probs
         |> Nx.subtract(onehot)
@@ -187,7 +201,27 @@ defmodule Tycho.Calibration do
     }
   end
 
-  defp names(names, k), do: for(c <- 0..(k - 1), do: name(names && Enum.at(names, c), c))
+  # The mean loss of the rows 1, 11, 21..., of 2, 12, 22..., and so on: what two epochs
+  # differ by in each part says what they differ by in other rows.
+  defp parts(losses, n) when n >= 2 * @parts do
+    rows = div(n, @parts)
+
+    losses
+    |> Nx.slice([0], [rows * @parts])
+    |> Nx.reshape({rows, @parts})
+    |> Nx.mean(axes: [0])
+    |> Nx.to_flat_list()
+  end
+
+  defp parts(_, _), do: nil
+
+  defp names(nil, k), do: for(c <- 0..(k - 1), do: name(nil, c))
+
+  defp names(names, k) when is_list(names),
+    do: for(c <- 0..(k - 1), do: name(Enum.at(names, c), c))
+
+  defp names(names, _k),
+    do: raise(ArgumentError, "classes: must be the list of their names, got: #{inspect(names)}")
 
   defp name(nil, c), do: "class #{c}"
   defp name(name, _c), do: to_string(name)
@@ -217,6 +251,7 @@ defmodule Tycho.Calibration do
 
   # What was given, as one column per class and a list of class indices.
   defp given!(probs, labels) do
+    if probs == [], do: raise(ArgumentError, "there are no predictions to measure")
     probs = Tycho.Args.tensor!(probs, "probs")
 
     unless Nx.rank(probs) in [1, 2],
@@ -293,7 +328,7 @@ defmodule Tycho.Calibration do
       ece: (bins |> Enum.map(&elem(&1, 1)) |> Enum.sum()) / n,
       # With hardly a miss expected, nothing is normal: one of them says nothing.
       ece_sd: if(spread >= 3, do: :math.sqrt(left) / n),
-      gap: min(1.0, 2 * min(by_chance(misses, expected), by_chance(n - misses, n - expected)))
+      gap: min(1.0, 2 * by_chance(misses, n, expected / n))
     }
   end
 
@@ -325,11 +360,15 @@ defmodule Tycho.Calibration do
 
       %{t, nll, nll_scaled, ece, ece_scaled, said}
 
-  `said` is the mean confidence of each answer with it. Options: `:bins`. See "Temperature scaling" in the moduledoc.
+  `said` is the mean confidence of each answer with it. It is looked for from 0.02 to 50, and
+  stops at an edge when there is none: near 0.02 when every answer is right, at 50 when the
+  probabilities say nothing of the answers. Options: those of `measure/3`. See "Temperature
+  scaling" in the moduledoc.
   """
   def temperature(probs, labels, opts \\ []) do
+    Tycho.Args.options!(opts, @options, "Tycho.Calibration.temperature/3")
     {probs, labels} = given!(probs, labels)
-    fit(probs, labels, opts, measure(probs, labels, opts))
+    fit(probs, labels, opts, measured(probs, labels, opts))
   end
 
   defp fit(probs, labels, opts, before) do
@@ -340,7 +379,7 @@ defmodule Tycho.Calibration do
     # NLL is convex in 1/T: a golden-section search over log(1/T) finds its minimum.
     nll = fn u -> nll(rows, :math.exp(u)) / n end
     beta = :math.exp(golden(nll, :math.log(0.02), :math.log(50.0)))
-    scaled = measure(scale(probs, 1 / beta), labels, [scaled: true] ++ opts)
+    scaled = probs |> scaled(1 / beta) |> measured(labels, [scaled: true] ++ opts)
 
     %{
       t: 1 / beta,
@@ -354,12 +393,18 @@ defmodule Tycho.Calibration do
 
   @doc """
   Probabilities (`{n, classes}`, or one column with that of class 1) with their logits
-  divided by `t`: what a model would output after temperature scaling.
+  divided by `t`: what a model would output after temperature scaling. Given logits, it
+  divides those; the result is always probabilities.
   """
-  def scale(%Nx.Tensor{} = probs, t) do
+  def scale(probs, t) do
+    unless is_number(t) and t > 0,
+      do: raise(ArgumentError, "the temperature must be a number above 0, got: #{inspect(t)}")
+
+    probs = Tycho.Args.tensor!(probs, "probs")
+
     case Nx.shape(probs) do
       {_, k} when k > 1 ->
-        scaled(probs, t)
+        probs |> Tycho.Predict.probabilities() |> scaled(t)
 
       shape ->
         probs |> Tycho.Predict.columns() |> scaled(t) |> then(& &1[[.., 1]]) |> Nx.reshape(shape)
@@ -412,9 +457,10 @@ defmodule Tycho.Calibration do
       Tycho.Calibration.observe(Axon.predict(model, state, x_test), y_test).findings
   """
   def observe(probs, labels, opts \\ []) do
+    Tycho.Args.options!(opts, @options, "Tycho.Calibration.observe/3")
     {probs, labels} = given!(probs, labels)
     probs = Nx.backend_copy(probs, Nx.BinaryBackend)
-    measured = measure(probs, labels, opts)
+    measured = measured(probs, labels, opts)
     observed = Map.put(measured, :temperature, fit(probs, labels, opts, measured))
     Map.put(observed, :findings, findings([], observed))
   end
@@ -447,17 +493,17 @@ defmodule Tycho.Calibration do
       epochs: Enum.map(metrics, & &1.epoch),
       metrics: metrics,
       last: last,
-      temperature: last && last.temperature,
-      findings: findings(metrics, last)
+      temperature: last && last[:temperature],
+      findings: findings(observations, last)
     }
   end
 
   @levels %{"warning" => 0, "info" => 1, "good" => 2}
 
   @doc false
-  def findings(_metrics, nil), do: []
+  def findings(_observations, nil), do: []
 
-  def findings(metrics, last) do
+  def findings(observations, last) do
     case answer_finding(last) do
       # Of a model that says the same of everyone, how sure it says it tells nothing. That
       # hardly any of them was of another class does.
@@ -475,7 +521,7 @@ defmodule Tycho.Calibration do
           answers_off_finding(off, last, sound?),
           # Not at its word, then: the answers it is off on would be taken at it as well.
           if(off == [] or not sound?, do: gap),
-          rising_finding(metrics),
+          rising_finding(observations, sound?),
           few_finding(last),
           if(not worse?(off, last), do: temperature_finding(last, sound?))
         ]
@@ -543,8 +589,8 @@ defmodule Tycho.Calibration do
           "no_better",
           "info",
           "Right no more often than always saying #{common.class}",
-          "The accuracy is #{pct(accuracy)}, and #{always}. Its probabilities may still " <>
-            "tell the examples apart: look at them, not at the answers."
+          "The accuracy is #{pct(accuracy)}, and #{always}.#{close(answers, common, n)} Its " <>
+            "probabilities may still tell the examples apart: look at them, not at the answers."
         )
 
       true ->
@@ -553,6 +599,18 @@ defmodule Tycho.Calibration do
   end
 
   defp answer_finding(_), do: nil
+
+  # The two differ on the examples where one is right and the other is not: what is said of
+  # them is worth what that difference is to their number.
+  defp close(answers, common, n) do
+    lost = common.examples - common.right
+    won = (answers |> Enum.map(& &1.right) |> Enum.sum()) - common.right
+    chance = 2 * :math.sqrt(won + lost)
+
+    if lost - won < chance,
+      do: " On #{n} examples, up to #{pct(chance / n)} either way is chance.",
+      else: ""
+  end
 
   defp few_names(list) do
     names =
@@ -575,18 +633,33 @@ defmodule Tycho.Calibration do
         a.given >= @few,
         by = said - a.right / a.given,
         abs(by) >= @off and abs(by - gap) >= @off,
-        2 * length(answers) * by_chance(a.given - a.right, a.given * (1 - said)) < 0.01,
+        2 * length(answers) * by_chance(a.given - a.right, a.given, 1 - said) < 0.01,
         do: Map.put(a, :off, by)
   end
 
   defp answers_off(_), do: []
 
-  # At most how often a model as right as it says would be wrong this many times or more (or
-  # less), when it expects `expected` (Chernoff, for a sum of independent trials).
-  defp by_chance(wrong, expected) do
-    expected = max(expected, 1.0e-9)
-    more = if wrong > 0, do: wrong * :math.log(wrong / expected), else: 0.0
-    :math.exp(max(wrong - expected - more, -700.0))
+  # How often a model as right as it says would be wrong this many times of `n` or more (or
+  # less, when that is the side it is on), each with the mean probability `p`: the tail of a
+  # binomial. Probabilities that differ from one another spread less than that.
+  defp by_chance(wrong, n, p) do
+    p = p |> max(1.0e-12) |> min(1 - 1.0e-12)
+    if wrong >= n * p, do: tail(wrong, n, p), else: tail(n - wrong, n, 1 - p)
+  end
+
+  defp tail(0, _n, _p), do: 1.0
+
+  defp tail(k, n, p) do
+    ways = for i <- 1..min(k, n - k)//1, reduce: 0.0, do: (s -> s + :math.log((n - i + 1) / i))
+    first = :math.exp(max(ways + k * :math.log(p) + (n - k) * :math.log(1 - p), -700.0))
+    min(tail(k, n, p / (1 - p), first, first), 1.0)
+  end
+
+  defp tail(n, n, _odds, _term, sum), do: sum
+
+  defp tail(k, n, odds, term, sum) do
+    term = term * (n - k) / (k + 1) * odds
+    if term < sum * 1.0e-12, do: sum, else: tail(k + 1, n, odds, term, sum + term)
   end
 
   # A rare class is hardly in an even sample of the rows.
@@ -729,48 +802,119 @@ defmodule Tycho.Calibration do
     end
   end
 
-  # The NLL at its lowest before the end, then up by over 10%, and mostly from the
-  # confidence: the accuracy held, or temperature scaling takes back half of the rise.
-  defp rising_finding(metrics) when length(metrics) >= 3 do
-    {best, at} = metrics |> Enum.with_index() |> Enum.min_by(fn {m, _} -> m.nll end)
-    last = List.last(metrics)
-    rise = last.nll - best.nll
+  # The NLL at its lowest before the end, then up by over 10%, and from the confidence: the
+  # accuracy held, or temperature scaling takes back half of the rise, and the temperature it
+  # takes is no lower than it was.
+  defp rising_finding(observations, sound?) when length(observations) >= 3 do
+    {best, at} = observations |> Enum.with_index() |> Enum.min_by(fn {o, _} -> o.nll end)
+    last = List.last(observations)
+    scaled = last[:temperature][:nll_scaled]
 
     held = last.accuracy >= best.accuracy - 0.01
-    recovered = is_number(last[:nll_scaled]) and last.nll - last.nll_scaled >= rise / 2
+    recovered = is_number(scaled) and last.nll - scaled >= (last.nll - best.nll) / 2
 
-    if at < length(metrics) - 1 and last.nll > best.nll * 1.1 and (held or recovered) do
-      scaled =
-        if is_number(last[:nll_scaled]),
-          do: " With temperature scaling it would be #{num(last.nll_scaled)}.",
-          else: ""
+    if at < length(observations) - 1 and last.nll > best.nll * 1.1 and (held or recovered) and
+         surer?(best, last) do
+      best = Map.put(best, :skipped, skipped?(observations, at))
 
-      finding(
-        "confidence_outgrew",
-        "warning",
-        "Confidence outgrew correctness from #{epoch_name(best.epoch)}",
-        "The validation NLL was lowest at #{epoch_name(best.epoch)} (#{num(best.nll)}) and " <>
-          "is #{num(last.nll)} now, while the accuracy went from #{pct(best.accuracy)} " <>
-          "to #{pct(last.accuracy)}: the training made the probabilities more extreme " <>
-          "more than it made the answers wrong.#{scaled} " <>
-          if(last.accuracy > best.accuracy + 0.005,
-            do:
-              "Temperature scaling keeps the answers with more honest probabilities; " <>
-                "stopping there would give up the accuracy won since.",
-            else:
-              "Stopping there, or temperature scaling, keeps the answers with more honest " <>
-                "probabilities."
-          )
-      )
+      case {risen?(best, last), sound?} do
+        {true, _} -> outgrew_finding(best, last, scaled, sound?)
+        # A handful of rows did it, in a model that is right as often as it says.
+        {false, true} -> nil
+        {false, false} -> maybe_outgrew_finding(best, last)
+      end
     end
   end
 
-  defp rising_finding(_metrics), do: nil
+  defp rising_finding(_observations, _sound?), do: nil
+
+  # Were there epochs on either side of this one that were not measured? A widget behind a
+  # fast training leaves some out, and the lowest may be one of them.
+  defp skipped?(observations, at) do
+    around = observations |> Enum.slice(max(at - 1, 0)..(at + 1)) |> Enum.map(& &1[:epoch])
+
+    Enum.all?(around, &is_integer/1) and
+      List.last(around) - hd(around) >= length(around)
+  end
+
+  defp surer?(%{temperature: %{t: before}}, %{temperature: %{t: t}}),
+    do: t > 1 and t >= 0.98 * before
+
+  defp surer?(_, _), do: true
+
+  # The loss of most parts of the rows went up, by more than they differ in it: one row that
+  # costs much more than it did is in one part only.
+  defp risen?(%{nll_parts: [_ | _] = before}, %{nll_parts: [_ | _] = now}) do
+    rises = Enum.zip_with(now, before, &(&1 - &2))
+    mean = Enum.sum(rises) / @parts
+    spread = Enum.sum(Enum.map(rises, &((&1 - mean) ** 2))) / (@parts - 1)
+    mean > 2 * :math.sqrt(spread / @parts)
+  end
+
+  defp risen?(_, _), do: false
+
+  defp outgrew_finding(best, last, scaled, sound?) do
+    scaled =
+      if is_number(scaled),
+        do: " With temperature scaling it would be #{num(scaled)}.",
+        else: ""
+
+    wrong = last.n - (last.answers |> Enum.map(& &1.right) |> Enum.sum())
+
+    finding(
+      "confidence_outgrew",
+      if(sound?, do: "info", else: "warning"),
+      "Confidence outgrew correctness from #{around(best)}",
+      rose(best, last) <>
+        if(sound?,
+          do:
+            "its confidence still holds on average, and what it costs is in the #{wrong} it " <>
+              "gets wrong, of which it is surer.",
+          else:
+            "the training made the probabilities more extreme more than it made the answers " <>
+              "wrong."
+        ) <>
+        scaled <>
+        if(last.accuracy > best.accuracy + 0.005,
+          do:
+            " Temperature scaling keeps the answers with more honest probabilities; " <>
+              "stopping there would give up the accuracy won since.",
+          else:
+            " Stopping there, or temperature scaling, keeps the answers with more honest " <>
+              "probabilities."
+        )
+    )
+  end
+
+  defp maybe_outgrew_finding(best, last) do
+    "confidence_outgrew"
+    |> finding(
+      "info",
+      "Confidence may have outgrown correctness from #{around(best)}",
+      rose(best, last) <>
+        "a few of the #{last.n} examples made most of that rise, and others could say otherwise."
+    )
+    |> Map.put(:hint, "Wait for the next epochs, or measure it on more examples.")
+  end
+
+  defp rose(best, last),
+    do:
+      "The validation NLL was lowest at #{epoch_name(best.epoch)} (#{num(best.nll)})" <>
+        if(best.skipped, do: ", of the epochs measured,", else: "") <>
+        " and is #{num(last.nll)} now, while the accuracy went from #{pct(best.accuracy)} " <>
+        "to #{pct(last.accuracy)}: "
 
   # It is fitted to lower the NLL, and the ECE does not always follow: a model can be
   # calibrated on average and still pay for a few mistakes it was sure of.
-  defp temperature_finding(%{temperature: %{t: t}} = last, sound?) when t > 1.2 or t < 0.83,
-    do: if(beyond_chance?(last), do: temperature_finding(last.temperature, sound?))
+  defp temperature_finding(%{temperature: %{t: t} = s} = last, sound?) when t > 1.2 or t < 0.83 do
+    cond do
+      not beyond_chance?(last) -> nil
+      # Nothing it gets wrong to fit it on: the lower the better, down to 0.
+      last.accuracy >= 1 -> nil
+      t > 1 and says_nothing?(last) -> says_nothing_finding(s, length(last.answers))
+      true -> temperature_finding(s, sound?)
+    end
+  end
 
   defp temperature_finding(%{temperature: _}, _), do: nil
 
@@ -798,8 +942,13 @@ defmodule Tycho.Calibration do
           "temperature",
           "info",
           "#{name} would make its mistakes cost less",
-          "#{by} brings #{nll}, #{same}. It does not calibrate it: the ECE goes from " <>
-            "#{num(s.ece)} to #{num(s.ece_scaled)}."
+          "#{by} brings #{nll}, #{same}. " <>
+            if(sound? and s.ece_scaled < 0.03,
+              do: "On average it is as calibrated with it (ECE #{num(s.ece_scaled)}).",
+              else:
+                "It does not calibrate it: the ECE goes from #{num(s.ece)} to " <>
+                  "#{num(s.ece_scaled)}."
+            )
         )
 
       true ->
@@ -808,6 +957,23 @@ defmodule Tycho.Calibration do
   end
 
   defp temperature_finding(_, _), do: nil
+
+  # At its best temperature it is worth no more than the same probability for every class.
+  defp says_nothing?(%{temperature: s, n: n, answers: answers}),
+    do: 2 * n * (:math.log(length(answers)) - s.nll_scaled) <= 9
+
+  defp says_nothing?(_), do: false
+
+  defp says_nothing_finding(s, k) do
+    finding(
+      "temperature",
+      "info",
+      "No temperature would help: its probabilities tell nothing",
+      "The best one (#{if s.t > 49, do: "50 or more", else: Float.round(s.t, 1)}) brings NLL " <>
+        "from #{num(s.nll)} to #{num(s.nll_scaled)}, and the same probability for each of the " <>
+        "#{k} classes gives #{num(:math.log(k))}."
+    )
+  end
 
   # With few examples some temperature always lowers the NLL a little: 2n times what it
   # lowers goes beyond 9 by chance three times in a thousand (a likelihood ratio).
@@ -818,6 +984,9 @@ defmodule Tycho.Calibration do
 
   defp finding(id, level, title, detail),
     do: %{id: id, level: level, title: title, detail: detail}
+
+  defp around(%{skipped: true, epoch: e}), do: "about #{epoch_name(e)}"
+  defp around(%{epoch: e}), do: epoch_name(e)
 
   defp epoch_name(nil), do: "the start"
   defp epoch_name(e), do: "epoch #{e}"
@@ -850,22 +1019,25 @@ defmodule Tycho.Calibration do
       fn _measurements, meta ->
         case meta do
           %{type: :start} ->
+            Tycho.Follow.start(id)
             Agent.update(agent, fn _ -> [] end)
 
-          %{type: :epoch, params: params} ->
-            obs =
-              params
-              |> predict.(x)
-              |> observe(labels, measure_opts)
-              |> Map.merge(%{epoch: meta[:epoch], few: few})
+          %{type: :epoch, params: params} when params != nil ->
+            Tycho.Follow.epoch(id, "Tycho.Calibration", meta, fn ->
+              obs =
+                params
+                |> predict.(x)
+                |> observe(labels, measure_opts)
+                |> Map.merge(%{epoch: meta[:epoch], few: few})
 
-            all = Agent.get_and_update(agent, &{Enum.reverse([obs | &1]), [obs | &1]})
+              all = Agent.get_and_update(agent, &{Enum.reverse([obs | &1]), [obs | &1]})
 
-            Tycho.Diagnosis.report(:calibration, analyze(all).findings,
-              run: meta[:run],
-              epoch: meta[:epoch],
-              key: id
-            )
+              Tycho.Diagnosis.report(:calibration, analyze(all).findings,
+                run: meta[:run],
+                epoch: meta[:epoch],
+                key: id
+              )
+            end)
 
           _ ->
             :ok
@@ -887,8 +1059,24 @@ defmodule Tycho.Calibration do
 
     {[x, taken], indices} = Tycho.Args.sample([x, y], Keyword.get(opts, :samples, 2000))
     labels = Tycho.Examples.labels!(taken, who)
-    Tycho.Predict.check_classes!(labels, Tycho.Predict.outputs(model, x), who)
+    outputs = Tycho.Predict.outputs(model, x)
+    Tycho.Predict.check_classes!(labels, outputs, who)
+    names(opts[:classes], 2)
+    class!(opts[:class], outputs)
     {x, labels, indices, few(Tycho.Examples.labels!(y, who), labels, opts[:classes])}
+  end
+
+  defp class!(nil, _outputs), do: :ok
+
+  defp class!(c, outputs) do
+    k = outputs && max(outputs, 2)
+
+    unless is_integer(c) and c >= 0 and (k == nil or c < k),
+      do:
+        raise(
+          ArgumentError,
+          "class: must be a class index#{if k, do: " below #{k}"}, got: #{inspect(c)}"
+        )
   end
 
   # The classes with enough examples to judge, of which too few are followed.

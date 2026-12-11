@@ -36,6 +36,16 @@ it, and those that were wrong too often were fixed.
   calibrated models with 300 examples, as with so few no ECE is near 0. `Tycho.Calibration`
   now takes chance into account (`chance`), says when there are too few examples to tell
   (`within_chance`), and suggests a temperature only when it is beyond chance too.
+* **Confidence outgrew correctness** when the validation loss rose by chance, or from a handful of
+  rows in a model that is right as often as it says. In 480 ordinary trainings, each measured
+  on 100, 300, 1000 and 2000 rows, it was said 356 times: in 8% of them the loss had not gone up
+  on thousands of other rows, and in 21% the confidence had not moved away from the accuracy. The
+  rise has to show across ten parts of the rows now (`nll_parts`), with a temperature above 1:
+  230 times, none where the loss had not gone up. What is left in doubt is a note, and a widget
+  that skipped epochs says "from about epoch 8".
+* **Temperature 0.02 would fix most of it**, of a model that was right every time, and **temperature
+  50**, of one whose probabilities tell nothing. The first says nothing now, and the second
+  that no temperature would help.
 * **Test rows also in the training set**, critical, and duplicated rows, in tables with so few
   different values that equal rows are other people. `Tycho.Data` estimates how many chance
   makes (`by_chance`) and makes a note of them. When the training rows repeat by chance too, they
@@ -91,6 +101,14 @@ it, and those that were wrong too often were fixed.
 * **A loss that is still where it started** after 6 epochs is a warning, with what to look at,
   and no longer "stopped improving". So is one that hardly moves, with a learning rate far too
   low: it passed in silence when the first batches had harder rows.
+* **Too sure when it answers** one of the classes, **overconfident** and **underconfident** waited for
+  more than they needed: chance was counted by a bound, and is now counted exactly. With 2000 rows,
+  an answer whose confidence is 10 points or more off is told in 124 of 136 trainings, where it was 99.
+  In 5,760 sets of answers that are right exactly as often as they say, something was called off in 44.
+* **Probabilities rounded to two places**, which do not add up to 1, were taken for logits: an honest
+  model was "underconfident", with 48% of confidence where it said 74%. So were those of a sigmoid per
+  class. What is between 0 and 1 in every row is now a share of its row, in `Tycho.Calibration`,
+  `Tycho.Threshold`, `Tycho.Slices` and the widgets. Percentages raise, and say so.
 * **A loss with another name**, such as `nll`, left `Tycho.Kino.Health` all green, whatever it
   did. It now says that the loss is not being checked, and how to name it (`loss:`).
 * `Tycho.Kino.Health` took a `halt_on:` with a name that does not exist, `inputs:` of another
@@ -122,6 +140,10 @@ it, and those that were wrong too often were fixed.
   with the epochs of the training before it. The histograms compared the weights with those
   that the other training started from, Compare added up the epochs of both and Curves drew
   one curve over the other. They start over, as the others did.
+* **One epoch of NaN ended the following for good**: `Tycho.Calibration.track/4` and
+  `Tycho.Slices.track/4` lost their listener, and the next training was not seen. The epoch is
+  left out, with a warning, and the next ones are followed; `Tycho.Regression.track/4` and
+  `Tycho.Examples.track/4` do the same with weights of another model.
 * **When the weights or the loss become NaN or infinite**, Compare, Examples and Boundary stopped
   following the training, Health and Diagnosis did when it came back from it, and Histograms
   and the attribution of a number stopped drawing. What breaks says so in words (instead of
@@ -144,6 +166,13 @@ it, and those that were wrong too often were fixed.
 * Wrong arguments of `Tycho.Data.check/3` (`samples: 0`, `classes:` as a map, complex numbers) say
   what was expected. The test rows were compared in the type of `x`, so decimals were cut when
   that holds whole numbers: they are now compared in the type that keeps them.
+* Wrong arguments of `Tycho.Calibration` (an option that is not there, a label of -1, names as a map,
+  a temperature of 0, no rows) and `samples: 0` of every tracker and widget raise, in words.
+  `Tycho.Calibration.scale/2` takes logits, which it read as probabilities.
+* With one logit per row, a confident mistake (a logit of 17 or more) counted in the NLL as a
+  probability of 0, 27.6, whatever it was.
+* The findings of `Tycho.Kino.Calibration` are those of the last epoch, and it says so when the slider
+  is on another.
 * `Tycho.LRFinder` stopped at step 11 when the loss starts close to 0, where 4 times the
   lowest one is reached by chance.
 * `Tycho.Seeds` said "too few seeds, run more" of a configuration that diverges with nearly all of

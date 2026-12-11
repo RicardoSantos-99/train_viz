@@ -336,11 +336,14 @@ defmodule Tycho.Examples do
       fn _measurements, meta ->
         case meta do
           %{type: :start} ->
+            Tycho.Follow.start(id)
             Agent.update(agent, fn _ -> [] end)
 
-          %{type: :epoch, params: params} ->
-            obs = predict.(params, x) |> observe(labels) |> Map.put(:epoch, Map.get(meta, :epoch))
-            Agent.update(agent, &[obs | &1])
+          %{type: :epoch, params: params} when params != nil ->
+            Tycho.Follow.epoch(id, "Tycho.Examples", meta, fn ->
+              obs = params |> predict.(x) |> observe(labels) |> Map.put(:epoch, meta[:epoch])
+              Agent.update(agent, &[obs | &1])
+            end)
 
           _ ->
             :ok

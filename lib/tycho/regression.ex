@@ -353,12 +353,15 @@ defmodule Tycho.Regression do
       fn _measurements, meta ->
         case meta do
           %{type: :start} ->
+            Tycho.Follow.start(id)
             Agent.update(agent, fn _ -> [] end)
 
-          %{type: :epoch, params: params} ->
-            obs = params |> observe.(x) |> Map.put(:epoch, meta[:epoch])
-            all = Agent.get_and_update(agent, &{Enum.reverse([obs | &1]), [obs | &1]})
-            report(all, fn -> Residuals.findings(all, setup) end, meta[:run], id)
+          %{type: :epoch, params: params} when params != nil ->
+            Tycho.Follow.epoch(id, "Tycho.Regression", meta, fn ->
+              obs = params |> observe.(x) |> Map.put(:epoch, meta[:epoch])
+              all = Agent.get_and_update(agent, &{Enum.reverse([obs | &1]), [obs | &1]})
+              report(all, fn -> Residuals.findings(all, setup) end, meta[:run], id)
+            end)
 
           _ ->
             :ok

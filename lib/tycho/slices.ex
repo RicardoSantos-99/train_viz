@@ -1915,26 +1915,29 @@ defmodule Tycho.Slices do
       fn _measurements, meta ->
         case meta do
           %{type: :start} ->
+            Tycho.Follow.start(id)
             Agent.update(agent, fn _ -> [] end)
 
-          %{type: :epoch, params: params} ->
-            errors = params |> predict.(xs) |> measure(setup)
-            obs = errors |> observe(setup) |> Map.put(:epoch, meta[:epoch])
-            entry = {obs, errors, pack(errors)}
-            # Only the last epoch keeps its errors as a list, for the search.
-            all =
-              Agent.get_and_update(agent, fn entries ->
-                entries = [entry | Enum.map(entries, &put_elem(&1, 1, nil))]
-                {Enum.reverse(entries), entries}
-              end)
+          %{type: :epoch, params: params} when params != nil ->
+            Tycho.Follow.epoch(id, "Tycho.Slices", meta, fn ->
+              errors = params |> predict.(xs) |> measure(setup)
+              obs = errors |> observe(setup) |> Map.put(:epoch, meta[:epoch])
+              entry = {obs, errors, pack(errors)}
+              # Only the last epoch keeps its errors as a list, for the search.
+              all =
+                Agent.get_and_update(agent, fn entries ->
+                  entries = [entry | Enum.map(entries, &put_elem(&1, 1, nil))]
+                  {Enum.reverse(entries), entries}
+                end)
 
-            Tycho.Diagnosis.report(
-              :slices,
-              all |> Enum.map(&elem(&1, 0)) |> analyze(setup) |> Map.get(:findings),
-              run: meta[:run],
-              epoch: meta[:epoch],
-              key: id
-            )
+              Tycho.Diagnosis.report(
+                :slices,
+                all |> Enum.map(&elem(&1, 0)) |> analyze(setup) |> Map.get(:findings),
+                run: meta[:run],
+                epoch: meta[:epoch],
+                key: id
+              )
+            end)
 
           _ ->
             :ok

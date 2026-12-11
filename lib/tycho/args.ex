@@ -187,6 +187,13 @@ defmodule Tycho.Args do
   `{[x, y], indices}`. Sorted data (by class, by time) keeps every part.
   """
   def sample([first | _] = tensors, count) do
+    unless (is_integer(count) and count > 0) or count in [nil, :all, :infinity],
+      do:
+        raise(
+          ArgumentError,
+          "samples: must be a number of rows, or :all, got: #{inspect(count)}"
+        )
+
     n = Nx.axis_size(first, 0)
     idx = evenly(n, count)
 

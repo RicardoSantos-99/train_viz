@@ -79,7 +79,8 @@ targets = Nx.equal(Nx.new_axis(y_train, 1), Nx.iota({1, 3}))
 state =
   model
   |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 1.0e-2),
-    log: 0
+    log: 0,
+    seed: 1
   )
   |> Tycho.Axon.attach(run: "calibration")
   |> Axon.Loop.run(
@@ -94,23 +95,23 @@ state =
 ## What the widget shows
 
 * **Confidence and accuracy by epoch**: the accuracy is near its best (about 87%, what
-  these overlapping classes allow) after a few epochs, then slips by two or three
+  these overlapping classes allow) after a few epochs, then slips by about three
   points as the network learns the noise of its 300 examples. The mean confidence goes
-  the other way: it climbs past 94%. The space between the two lines is the
+  the other way: it climbs to 94%. The space between the two lines is the
   overconfidence.
-* **NLL by epoch**: the validation loss is lowest after a few epochs, then climbs to two
-  or three times that. The findings say from which epoch ("Confidence outgrew
+* **NLL by epoch**: the validation loss is lowest after a few epochs (0.33), then climbs to
+  about three times that. The findings say from which epoch ("Confidence outgrew
   correctness") and why it is mostly confidence: temperature scaling would take the
-  NLL nearly back to its lowest, which it could not do if the answers themselves had
-  become wrong. This is what overfitting usually looks like in a classifier's
-  validation loss: fewer wrong answers than overly sure ones.
+  NLL most of the way back (to 0.40), which it could not do if it were the answers that
+  had become wrong. This is what overfitting usually looks like in a classifier's
+  validation loss: a few more wrong answers, and many that are too sure.
 * **The reliability diagram** at the last epoch: most predictions sit in the last bin,
-  above 93%, and every bar from 0.5 up stops under the diagonal. The red between a bar
+  above 93%, and the bars from 0.7 up stop well under the diagonal. The red between a bar
   and the diagonal is the overconfidence there. Move the slider back to the first
   epochs: the bars are closer to the diagonal.
 * **The dashed lines** are ECE and NLL after temperature scaling, fitted at every epoch:
-  they stay low. The confidence can be fixed afterwards; the answers were fine all
-  along.
+  they stay far lower. The confidence can be fixed afterwards. The three points of
+  accuracy cannot: for those, stop earlier.
 
 Pick one class in the selector: the reliability of its probability alone, as for a
 binary classifier.
@@ -153,7 +154,8 @@ Kino.DataTable.new(rows,
 ```
 
 The accuracy is the same to the last digit: no answer changed. The mean confidence
-comes down to about the accuracy, and ECE and NLL fall to a fraction of what they were.
+comes down to about the accuracy, the ECE falls to a quarter of what it was, and the NLL to
+about a third.
 
 The other fix is to stop earlier: at the epoch the findings name, the probabilities were
 still honest. Early stopping on the validation *loss* (not the accuracy) does it.

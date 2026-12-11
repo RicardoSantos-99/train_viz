@@ -20,9 +20,10 @@ defmodule Tycho.Predict do
   #
   # The result is always `{samples, classes}` with rows that sum to 1: a single output is
   # read as P(class 1) (sigmoid applied if it is not already in [0, 1]); several outputs
-  # get a softmax unless they already are probabilities.
+  # get a softmax unless they already are between 0 and 1, and then are divided by their sum.
 
   @batch 1024
+  @percent "the probabilities of each row add up to 100: they are percentages. Divide them by 100"
 
   def build(model, rows \\ nil) do
     run = run(model, rows)
@@ -102,8 +103,14 @@ defmodule Tycho.Predict do
   # otherwise count as an error like any other.
   def check_classes!(labels, k, who) when is_integer(k) do
     top = Enum.max(labels, fn -> 0 end)
+    low = Enum.min(labels, fn -> 0 end)
 
     cond do
+      low < 0 ->
+        raise ArgumentError,
+              "#{who}: a label is #{low}: the classes are counted from 0. Rows without a " <>
+                "label are to be left out"
+
       k == 1 and top > 1 ->
         raise ArgumentError,
               "#{who}: the model gives one number per row and a target is #{top}: this is a " <>
@@ -284,31 +291,51 @@ defmodule Tycho.Predict do
 
     case Nx.axis_size(out, 1) do
       1 ->
+        # Of a logit, 1 - p would be 0 from 17 on.
+        other =
+          if probs?(kind, out, false),
+            do: Nx.subtract(1, out),
+            else: out |> Nx.negate() |> Nx.sigmoid()
+
         p = if probs?(kind, out, false), do: out, else: Nx.sigmoid(out)
-        Nx.concatenate([Nx.subtract(1, p), p], axis: 1)
+        Nx.concatenate([other, p], axis: 1)
 
       _ ->
         cond do
-          probs?(kind, out, true) ->
-            out
-
-          kind == :auto and masked?(out) ->
-            Nx.divide(out, Nx.sum(out, axes: [1], keep_axes: true))
-
-          true ->
-            Tycho.Topology.activate(out, "softmax")
+          kind == :logits -> Tycho.Topology.activate(out, "softmax")
+          probs?(kind, out, true) and (kind == :auto or ones?(out)) -> out
+          kind == :probs or shares?(out) -> shares(out)
+          percent?(out) -> raise ArgumentError, @percent
+          true -> Tycho.Topology.activate(out, "softmax")
         end
     end
   end
 
-  # Probabilities with some taken away (the moves a game does not allow) and not divided
-  # by what is left: no row adds up to more than 1, and none to 0.
-  defp masked?(out) do
-    sums = Nx.sum(out, axes: [1])
+  # Scores between 0 and 1 in all the rows are no logits: probabilities with some taken away
+  # (the moves a game does not allow), rounded to two places, or of a sigmoid per class.
+  # Each is then its share of the row.
+  defp shares?(out), do: in_unit?(out) and Nx.to_number(Nx.reduce_min(sums(out))) > 0
 
-    in_unit?(out) and Nx.to_number(Nx.reduce_min(sums)) > 0 and
-      Nx.to_number(Nx.reduce_max(sums)) <= 1 + 1.0e-3
+  defp shares(out) do
+    Nx.divide(out, out |> Nx.sum(axes: [1], keep_axes: true) |> Nx.max(1.0e-30))
   end
+
+  defp percent?(out) do
+    low = Nx.to_number(Nx.reduce_min(out))
+    is_number(low) and low >= 0 and near?(sums(out), 100, 1.5)
+  end
+
+  defp ones?(out), do: near?(sums(out), 1, 1.0e-3)
+  defp sums(out), do: Nx.sum(out, axes: [1])
+
+  defp near?(t, value, off),
+    do:
+      t
+      |> Nx.subtract(value)
+      |> Nx.abs()
+      |> Nx.less_equal(off)
+      |> Nx.all()
+      |> Nx.to_number() == 1
 
   @doc false
   # Is this output probabilities already? With several columns, rows that add up to 1.
@@ -316,9 +343,7 @@ defmodule Tycho.Predict do
   def probs?(:logits, _, _), do: false
   def probs?(:auto, out, false), do: in_unit?(out)
 
-  def probs?(:auto, out, true),
-    do:
-      in_unit?(out) and Nx.to_number(Nx.all_close(Nx.sum(out, axes: [1]), 1.0, atol: 1.0e-3)) == 1
+  def probs?(:auto, out, true), do: in_unit?(out) and ones?(out)
 
   # Infinite scores (a forbidden move) and NaN come as atoms, larger than any number.
   defp in_unit?(t) do

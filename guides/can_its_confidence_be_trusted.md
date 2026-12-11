@@ -29,7 +29,7 @@ weights in the epoch events of `Tycho.Axon.attach/2`), with a slider and ▶:
 * **confidence and accuracy by epoch**: the space between the two lines is the gap;
 * **ECE and NLL by epoch**, solid, and dashed what they would be after temperature
   scaling (below);
-* the metrics at the epoch, and the findings in words.
+* the metrics at the epoch, and the findings of the last one in words.
 
 The selector next to the slider switches from the predicted class's confidence to the
 probability of one class. For a binary classifier, class 1 gives the usual diagram: of
@@ -51,7 +51,8 @@ probs = Axon.predict(model, state, x_test)
 Tycho.Calibration.observe(probs, y_test).findings
 ```
 
-The probabilities are one column per class, or the single one of a sigmoid.
+The probabilities are one column per class, or the single one of a sigmoid. Logits are fine too:
+they are told apart by not being between 0 and 1.
 
 ## What the numbers mean
 
@@ -74,7 +75,13 @@ The probabilities are one column per class, or the single one of a sigmoid.
 On the validation set, a long training often goes like this: the accuracy rises, then
 flattens; the NLL falls, then climbs back. From that point the training keeps lowering
 its own loss by making its probabilities more extreme, not by being right more often.
-The widget says from which epoch ("Confidence outgrew correctness from epoch 31").
+The widget says from which epoch ("Confidence outgrew correctness from epoch 4").
+
+It is told when the NLL is 10% above its lowest and the rise shows across ten parts of the rows.
+When a few rows made most of it, it is a note that says "may have". In 480 trainings on public data
+it was told 230 times (each was measured on 100, 300, 1000 and 2000 rows), and the NLL of thousands
+of other rows had gone up in all of them. In a model that is still right as often as it says, what
+rises is the cost of the few answers it gets wrong, and the finding says that.
 
 Stopping there (early stopping on the validation loss, not on the accuracy) keeps
 honest probabilities. So does what follows, which costs no accuracy: when the accuracy was
@@ -106,7 +113,14 @@ logits); dividing the logits of the model's last layer by `T` is the same.
 
 It says "would fix most of it" when the ECE would at least halve, and "part of it" from a
 fifth less. When only the mistakes would cost less (a lower NLL at about the same ECE), it
-says that.
+says that. When the best one would make every class as likely, it says that no temperature would
+help: the probabilities tell nothing of the answers. In those 480 trainings "most of it" was
+true for other rows as well in 94% of the 431 times it was said: their ECE at least halved.
+
+Wrong labels in the validation set look like overconfidence, and a temperature fitted on them makes
+an honest model too modest. With 15% of the labels drawn at random, 16 networks with their
+confidence within 2 points of their accuracy were all called overconfident, by 6 points. Look at
+the labels first when a model seems too sure (`Tycho.Kino.Examples`).
 
 When `T` does not fix it (the reliability bars far from the diagonal in a shape a
 single number cannot bend), the miscalibration differs between kinds of examples:
@@ -125,8 +139,8 @@ right 10.2% of the 645 times. So the confidence is also compared answer by answe
 > 645 times.
 
 It is told of an answer given 10 times or more, 5 points or more from how often it is right,
-and by more than chance gives. In 2,760 models that are right exactly as often as they say, it
-was never told.
+and by more than chance gives. In 5,760 sets of answers that are right exactly as often as they
+say, it was told of 8.
 
 With a weight in the loss (or with copies of the rare rows) this is what to expect: the
 network learned the probabilities of the weighted data, where a fraud is as common as the
@@ -139,7 +153,8 @@ Nx.divide(p, Nx.add(p, Nx.multiply(w, Nx.subtract(1, p))))
 ```
 
 With weights of 10, 50 and 545, the mean probability of fraud came to 0.16%, 0.16% and 0.18%,
-and 0.16% of the payments are. The order of the payments does not change, so neither do the
+and 0.16% of the payments are. It takes back the weight and no more than that: the network of 545
+then says 95.8% when it answers "fraud", and is right 84.7% of the 72 times. The order of the payments does not change, so neither do the
 ones found with a [threshold](#from-which-probability-on) that moves along.
 
 Two other things it says of rare classes:

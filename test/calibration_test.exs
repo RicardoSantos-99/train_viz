@@ -109,6 +109,39 @@ defmodule Tycho.CalibrationTest do
              Nx.to_flat_list(Nx.argmax(sharp, axis: 1))
   end
 
+  # An epoch as `observe/3` gives it: the NLL, and what a temperature makes of it.
+  defp epoch(e, accuracy, nll, scaled, opts \\ []) do
+    gap = Keyword.get(opts, :gap, 0.1)
+
+    %{
+      epoch: e,
+      n: 1000,
+      accuracy: accuracy,
+      confidence: accuracy + gap,
+      gap: gap,
+      ece: abs(gap),
+      nll: nll,
+      nll_parts: Keyword.get(opts, :parts, List.duplicate(nll, 10)),
+      answers: [
+        %{class: "a", examples: 500, given: 500, right: round(500 * accuracy), said: nil},
+        %{class: "b", examples: 500, given: 500, right: round(500 * accuracy), said: nil}
+      ],
+      temperature: %{
+        t: Keyword.get(opts, :t, 1.0 + e),
+        nll: nll,
+        nll_scaled: scaled,
+        ece: abs(gap),
+        ece_scaled: 0.01,
+        said: [nil, nil]
+      }
+    }
+  end
+
+  defp outgrew(epochs),
+    do: Enum.find(Calibration.analyze(epochs).findings, &(&1.id == "confidence_outgrew"))
+
+  defp ids(epochs), do: Enum.map(Calibration.analyze(epochs).findings, & &1.id)
+
   test "findings: overconfidence growing over the epochs, and a calibrated model" do
     {probs, labels} = honest(1500)
 
@@ -131,12 +164,9 @@ defmodule Tycho.CalibrationTest do
 
     # The accuracy fell, but temperature scaling takes back most of the NLL's rise: still
     # confidence. Without that, a rise with falling accuracy is not called so.
-    m = fn e, acc, nll, scaled -> %{epoch: e, accuracy: acc, nll: nll, nll_scaled: scaled} end
-    metrics = [m.(0, 0.88, 0.40, 0.39), m.(1, 0.88, 0.33, 0.33), m.(2, 0.85, 0.80, 0.40)]
-    last = %{ece: 0.1, gap: 0.1, confidence: 0.95, accuracy: 0.85, temperature: nil}
-    assert "confidence_outgrew" in Enum.map(Calibration.findings(metrics, last), & &1.id)
-    metrics = List.replace_at(metrics, 2, m.(2, 0.85, 0.80, 0.75))
-    refute "confidence_outgrew" in Enum.map(Calibration.findings(metrics, last), & &1.id)
+    epochs = [epoch(0, 0.88, 0.40, 0.39), epoch(1, 0.88, 0.33, 0.33), epoch(2, 0.85, 0.80, 0.40)]
+    assert "confidence_outgrew" in ids(epochs)
+    refute "confidence_outgrew" in ids(List.replace_at(epochs, 2, epoch(2, 0.85, 0.80, 0.75)))
 
     calibrated = Calibration.analyze([Calibration.observe(probs, labels)])
     assert [%{id: "calibrated", level: "good"}] = calibrated.findings
@@ -290,14 +320,97 @@ defmodule Tycho.CalibrationTest do
   end
 
   test "findings: stopping early is no advice when the accuracy kept rising" do
-    m = fn e, acc, nll -> %{epoch: e, accuracy: acc, nll: nll, nll_scaled: 0.9} end
-    last = %{ece: 0.1, gap: 0.1, confidence: 0.95, accuracy: 0.8, temperature: nil}
-    say = &Enum.find(Calibration.findings(&1, last), fn f -> f.id == "confidence_outgrew" end)
-
-    won = say.([m.(0, 0.6, 1.4), m.(1, 0.72, 1.2), m.(2, 0.79, 1.5)])
+    m = fn e, acc, nll -> epoch(e, acc, nll, 0.9) end
+    won = outgrew([m.(0, 0.6, 1.4), m.(1, 0.72, 1.2), m.(2, 0.79, 1.5)])
     assert won.detail =~ "stopping there would give up the accuracy won since"
-    held = say.([m.(0, 0.6, 1.4), m.(1, 0.79, 1.2), m.(2, 0.79, 1.5)])
+    held = outgrew([m.(0, 0.6, 1.4), m.(1, 0.79, 1.2), m.(2, 0.79, 1.5)])
     assert held.detail =~ "Stopping there, or temperature scaling"
+  end
+
+  test "findings: a rise of the NLL that a few rows made, or that is not of the confidence" do
+    first = [epoch(0, 0.8, 0.50, 0.50), epoch(1, 0.8, 0.40, 0.40)]
+    assert outgrew(first ++ [epoch(2, 0.8, 0.60, 0.42)]).level == "warning"
+
+    # The same rise, from one part of the rows in ten: others could say otherwise.
+    few = [2.4 | List.duplicate(0.4, 9)]
+    maybe = outgrew(first ++ [epoch(2, 0.8, 0.60, 0.42, parts: few)])
+    assert maybe.level == "info"
+    assert maybe.title == "Confidence may have outgrown correctness from epoch 1"
+    assert maybe.detail =~ "a few of the 1000 examples made most of that rise"
+
+    # In a model that is right as often as it says, that is nothing to tell; when all the
+    # rows say it, it is told of the answers it gets wrong, and as a note.
+    assert outgrew(first ++ [epoch(2, 0.8, 0.60, 0.42, parts: few, gap: 0.01)]) == nil
+    sound = outgrew(first ++ [epoch(2, 0.8, 0.60, 0.42, gap: 0.01)])
+    assert sound.level == "info"
+    assert sound.detail =~ "its confidence still holds on average"
+    assert sound.detail =~ "in the 200 it gets wrong"
+
+    # A widget behind a fast training skips epochs: the lowest may be one of those.
+    few = [epoch(0, 0.8, 0.50, 0.50), epoch(8, 0.8, 0.40, 0.40), epoch(16, 0.8, 0.60, 0.42)]
+    assert outgrew(few).title =~ "from about epoch 8"
+    assert outgrew(few).detail =~ "lowest at epoch 8 (0.400), of the epochs measured, and is"
+
+    # Its probabilities became less extreme, or are not extreme enough: not that.
+    assert outgrew(first ++ [epoch(2, 0.8, 0.60, 0.42, t: 0.7)]) == nil
+
+    assert outgrew(
+             [epoch(0, 0.8, 0.4, 0.4, t: 3.0)] ++ tl(first) ++ [epoch(2, 0.8, 0.6, 0.42, t: 1.4)]
+           ) == nil
+  end
+
+  test "the parts of the NLL average to it, and are not given of a few rows" do
+    {probs, labels} = honest(200)
+    m = Calibration.measure(probs, labels)
+    assert length(m.nll_parts) == 10
+    assert_in_delta Enum.sum(m.nll_parts) / 10, m.nll, 1.0e-5
+
+    own = for {row, c} <- Enum.zip(Nx.to_list(probs), labels), do: -:math.log(Enum.at(row, c))
+    second = own |> Enum.drop(1) |> Enum.take_every(10)
+    assert_in_delta Enum.at(m.nll_parts, 1), Enum.sum(second) / 20, 1.0e-4
+    assert Calibration.measure(probs[0..18], Enum.take(labels, 19)).nll_parts == nil
+  end
+
+  test "findings: no temperature is advised when there is none to find" do
+    :rand.seed(:exsss, {5, 5, 5})
+
+    title = fn o ->
+      o.findings |> Enum.find(&(&1.id == "temperature")) |> then(&(&1 && &1.title))
+    end
+
+    # Right every time and 80% sure: the lower the better, down to 0.
+    rows = for i <- 0..299, do: if(rem(i, 2) == 0, do: [0.8, 0.2], else: [0.2, 0.8])
+    o = Calibration.observe(Nx.tensor(rows), for(i <- 0..299, do: rem(i, 2)))
+    assert o.accuracy == 1.0 and o.temperature.t < 0.1
+    assert Enum.map(o.findings, & &1.id) == ["underconfident"]
+
+    # Sure, and no more right than at chance: the best it can do is to say nothing.
+    rows = for _ <- 1..600, do: Enum.random([[0.95, 0.05], [0.05, 0.95]])
+    o = Calibration.observe(Nx.tensor(rows), for(_ <- 1..600, do: Enum.random([0, 1])))
+    assert title.(o) == "No temperature would help: its probabilities tell nothing"
+    assert Enum.find(o.findings, &(&1.id == "temperature")).detail =~ "2 classes gives 0.693"
+  end
+
+  test "findings: no better than the commonest, and how much of that is chance" do
+    # 56 of 100 are of class 0; the model gets 46 right.
+    say = fn scale ->
+      observe_answers([{0, 0.7, 50 * scale, 26 * scale}, {1, 0.7, 50 * scale, 20 * scale}])
+      |> Map.get(:findings)
+      |> Enum.find(&(&1.id == "no_better"))
+    end
+
+    assert say.(1).detail =~ "On 100 examples, up to 14.1% either way is chance."
+    refute say.(100).detail =~ "is chance"
+  end
+
+  test "how often chance does it: the tail of a binomial" do
+    # 4 wrong of 10 when it says 90%: 1.28% of the times, and that many either way, twice.
+    o = observe_answers([{0, 0.9, 10, 6}])
+    assert_in_delta o.chance.gap, 2 * 0.0127952, 1.0e-5
+    # As many as expected, none at all, and all of them.
+    assert observe_answers([{0, 0.9, 10, 9}]).chance.gap == 1.0
+    assert_in_delta observe_answers([{0, 0.9, 10, 10}]).chance.gap, 2 * 0.3486784, 1.0e-5
+    assert_in_delta observe_answers([{0, 0.9, 10, 0}]).chance.gap, 2.0e-10, 1.0e-11
   end
 
   # `count` answers of class `c` said with confidence `p`, `right` of them right.
@@ -377,6 +490,75 @@ defmodule Tycho.CalibrationTest do
     assert "one_answer" in ids
     Calibration.stop(t)
   end
+
+  test "what cannot be measured says so" do
+    probs = [[0.7, 0.3], [0.4, 0.6]]
+    say = fn message, fun -> assert_raise ArgumentError, message, fun end
+    say.(~r/no predictions/, fn -> Calibration.observe([], []) end)
+
+    say.(~r/a label is -1: the classes are counted from 0/, fn ->
+      Calibration.observe(probs, [0, -1])
+    end)
+
+    say.(~r/unknown option :bin .did you mean :bins/, fn ->
+      Calibration.observe(probs, [0, 1], bin: 5)
+    end)
+
+    say.(~r/unknown option/, fn -> Calibration.measure(probs, [0, 1], samples: 5) end)
+    say.(~r/unknown option/, fn -> Calibration.temperature(probs, [0, 1], scaled: true) end)
+
+    say.(~r/classes: must be the list/, fn ->
+      Calibration.observe(probs, [0, 1], classes: %{0 => "a"})
+    end)
+
+    for t <- [0, -1, nil], do: say.(~r/above 0/, fn -> Calibration.scale(probs, t) end)
+
+    # A measure without its temperature is an epoch all the same.
+    assert %{temperature: nil, findings: [_ | _]} =
+             Calibration.analyze([Calibration.measure(probs, [0, 1])])
+  end
+
+  test "an epoch that cannot be measured is left out, and the next ones are followed" do
+    import ExUnit.CaptureLog
+    x = Nx.tensor([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.0, 0.0]])
+    y = Nx.tensor([0, 1, 0, 1])
+    fun = fn params, x -> x |> Nx.dot(params["kernel"]) |> Nx.add(0.1) end
+    good = %{"kernel" => Nx.tensor([[2.0, -2.0], [-2.0, 2.0]])}
+    bad = %{"kernel" => Nx.broadcast(Nx.tensor(:nan, type: :f32), {2, 2})}
+    emit = &Tycho.emit(%{}, %{type: :epoch, run: "nan", epoch: &1, params: &2})
+
+    opts = [run: "nan"]
+    number = fn params, x -> fun.(params, x)[[.., 0..0]] end
+
+    # Of NaN, the regression keeps an epoch without numbers.
+    trackers = [
+      {Calibration, Calibration.track(fun, x, y, opts), [0, 4, 7]},
+      {Tycho.Slices, Tycho.Slices.track(fun, x, y, opts), [0, 4, 7]},
+      {Tycho.Regression, Tycho.Regression.track(number, x, Nx.as_type(y, :f32), opts),
+       [0, 1, 2, 3, 4, 7]},
+      {Tycho.Examples, Tycho.Examples.track(fun, x, y, opts), [0, 4, 7]}
+    ]
+
+    log =
+      capture_log(fn ->
+        emit.(0, good)
+        for e <- 1..3, do: emit.(e, bad)
+        emit.(4, good)
+        emit.(5, nil)
+        emit.(6, %{"other" => 1})
+        emit.(7, good)
+      end)
+
+    for {module, tracker, epochs} <- trackers do
+      assert module.result(tracker).epochs == epochs, inspect(module)
+      module.stop(tracker)
+    end
+
+    # Once a training, and not once an epoch.
+    assert log =~ "Tycho.Calibration: epoch 1 could not be measured, and is left out"
+    refute log =~ "epoch 2"
+    assert log =~ "Tycho.Regression: epoch 6 could not be measured"
+  end
 end
 
 defmodule Tycho.Kino.CalibrationTest do
@@ -453,5 +635,32 @@ defmodule Tycho.Kino.CalibrationTest do
     assert_in_delta a.ece, b.ece, 1.0e-4
     assert_in_delta a.nll, b.nll, 1.0e-4
     assert a.accuracy == b.accuracy
+
+    # Rounded to two places they do not add up to 1, and are still probabilities.
+    rounded = probs |> Nx.multiply(100) |> Nx.round() |> Nx.divide(100)
+    assert_in_delta Tycho.Calibration.observe(rounded, labels).confidence, b.confidence, 0.01
+
+    # A sigmoid per class: each is its share of the row.
+    each = Nx.tensor([[0.9, 0.6, 0.0], [0.2, 0.1, 0.1]])
+    assert_in_delta Tycho.Calibration.measure(each, [0, 0]).confidence, (0.6 + 0.5) / 2, 1.0e-6
+
+    assert_raise ArgumentError, ~r/percentages/, fn ->
+      Tycho.Calibration.measure(Nx.multiply(probs, 100), labels)
+    end
+
+    # One logit, very sure and wrong: its loss, and not that of a probability of 0.
+    assert_in_delta Tycho.Calibration.measure(Nx.tensor([[20.0], [-20.0]]), [0, 0]).nll,
+                    10,
+                    1.0e-4
+
+    assert_in_delta Nx.to_number(
+                      Nx.squeeze(Tycho.Calibration.scale(logits[[0..0, 0..2]], 2)[[0, 1]])
+                    ),
+                    logits[0]
+                    |> Nx.divide(2)
+                    |> Nx.exp()
+                    |> then(&Nx.divide(&1[1], Nx.sum(&1)))
+                    |> Nx.to_number(),
+                    1.0e-5
   end
 end
