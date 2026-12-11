@@ -237,12 +237,13 @@ says so, and the findings do:
 > accuracy (66.9%) is its share of the examples, the largest. The answers tell no example
 > from another.
 
-More often it is some of the classes. Trained for 10 epochs, a small network is right 67.1%
+More often it is some of the classes. Trained for 10 epochs, a small network is right 68.4%
 of the time and never answers melanoma, nor three other classes ("Never its answer"; a class
-counts from 10 examples on). Training longer brings some of them back, and a weight in the
-loss more of them, as a trade: over 30 epochs, with the square root of how rare each class is
-as its weight, the share of the melanomas it finds went from 13% to 56%, and that of wrong
-answers overall from 28.4% to 34.7% (3 trainings of each). Which of the two is the better
+counts from 10 examples on). Two more trainings of it found 3 and 7 of the 111 melanomas.
+Training longer brings some of them back, and a weight in the loss more of them, as a trade:
+over 30 epochs, with the square root of how rare each class is as its weight, the share of the
+melanomas it finds went from 13% to 56%, and that of wrong answers overall from 28.3% to 34.7%
+(3 trainings of each). Which of the two is the better
 model is not in the numbers: it is in what a missed melanoma costs, which is what
 `Tycho.Kino.Threshold` asks for, without training again.
 
