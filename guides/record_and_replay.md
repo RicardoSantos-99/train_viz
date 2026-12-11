@@ -51,12 +51,14 @@ Tycho.Runs.list("runs", status: :completed, tag: "baseline", hyperparams: [optim
 Listing reads only the headers and summaries, not the weights, so a folder of large
 recordings lists quickly. The status is `:completed`, `:halted` (early stopping or the
 Stop button), `:stopped` (the recorder stopped before the training ended), `:running`
-(being recorded in this node) or `:interrupted` (the file ends without an end: the node
-went down, or the training raised). Recordings made before these headers are read from
+(being recorded in this node) or `:interrupted` (the recording ends without an end: the
+node went down, the cell was stopped, or the training raised and was started again, which
+makes a run of its own). Recordings made before these headers are read from
 their events and list the same way.
 
 A note, tags and artifacts (checkpoints, reports, exported configurations, by path) can
-be added later; they are appended to the file, never rewriting it:
+be added later; they are appended to the file, never rewriting it (only a last event that was
+cut halfway, as when the node went down while writing it, is taken off first):
 
 ```elixir
 Tycho.Runs.annotate(run, note: "best so far", tags: ["baseline"])

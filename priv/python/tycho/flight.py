@@ -112,6 +112,9 @@ def explain(model, loss_fn, batch, classes=None):
 
             total = grad(sum(losses))
             length2 = dot(total, total)
+            if not math.isfinite(length2):
+                raise ValueError("the step's gradient is not finite, or too large to "
+                                 "measure: no example has a share of it")
             try:
                 dots = _along(model, named, loss_fn, x, y, total)
                 largest = sorted(range(len(losses)), key=lambda i: -abs(dots[i]))[:_NORMS]

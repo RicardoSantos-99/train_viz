@@ -1,5 +1,6 @@
 defmodule Tycho.RecorderTest do
   use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
   alias Tycho.Recorder
 
   @moduletag :tmp_dir
@@ -67,6 +68,69 @@ defmodule Tycho.RecorderTest do
       :timer.tc(fn -> Tycho.replay([Path.join(dir, "*.tycho")], only: "x", speed: 10) end)
 
     assert time < 50_000
+  end
+
+  defp record_epochs(path, run, epochs) do
+    rec = Tycho.record(path, run: run, until: :stop, git: false)
+
+    for e <- 0..(epochs - 1) do
+      params = %{"d" => %{"kernel" => Nx.iota({20, 20})}}
+      Tycho.emit(%{"loss" => 1.0 / (e + 1)}, %{type: :epoch, epoch: e, run: run, params: params})
+    end
+
+    :sys.get_state(rec)
+    rec
+  end
+
+  defp listed(dir), do: for(r <- Tycho.Runs.list(dir), do: {r.name, r.status, r.epochs})
+
+  test "a node that went down halfway through a write: the rest is kept", %{tmp_dir: dir} do
+    path = Path.join(dir, "cut.tycho")
+    rec = record_epochs(path, "first", 3)
+    Process.exit(rec, :kill)
+    whole = File.read!(path)
+
+    for cut <- [1, 30, 200] do
+      File.write!(path, binary_part(whole, 0, byte_size(whole) - cut))
+      assert listed(dir) == [{"first", :interrupted, 2}]
+
+      # What is written after it can be read, and so can what was there.
+      [run] = Tycho.Runs.list(dir)
+      Tycho.Runs.annotate(run, note: "kept")
+      path |> record_epochs("second", 3) |> Recorder.stop()
+      assert listed(dir) == [{"second", :stopped, 3}, {"first", :interrupted, 2}]
+      assert [_, %{note: "kept"}] = Tycho.Runs.list(dir)
+      assert length(Recorder.read(path)) == 5
+    end
+  end
+
+  test "a file that is not a recording, or is damaged, is not written to", %{tmp_dir: dir} do
+    notes = Path.join(dir, "notes.txt")
+    File.write!(notes, "what I learned today")
+    assert_raise ArgumentError, ~r/not a recording/, fn -> Tycho.record(notes) end
+    assert File.read!(notes) == "what I learned today"
+
+    # As a recording cut by 0.3.0 and then appended to: what comes before it is read.
+    path = Path.join(dir, "damaged.tycho")
+    path |> record_epochs("first", 3) |> Recorder.stop()
+    data = File.read!(path)
+    half = div(byte_size(data), 2)
+    File.write!(path, [binary_part(data, 0, half), data])
+    before = File.read!(path)
+    assert_raise ArgumentError, ~r/damaged at byte \d+/, fn -> Tycho.record(path) end
+    assert File.read!(path) == before
+
+    log = capture_log(fn -> assert [{"first", :interrupted, _}] = listed(dir) end)
+    assert log =~ "damaged.tycho is damaged at byte"
+  end
+
+  test "recording again to the same path closes the recorder before it", %{tmp_dir: dir} do
+    path = Path.join(dir, "again.tycho")
+    old = record_epochs(path, "a", 1)
+    new = record_epochs(path, "b", 1)
+    refute Process.alive?(old)
+    assert [{"b", :running, 1}, {"a", :stopped, 1}] = listed(dir)
+    Recorder.stop(new)
   end
 
   test "a missing file raises", %{tmp_dir: dir} do

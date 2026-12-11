@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 from tycho import Atom, Run, State, metric_name
 from tycho import etf, run as run_module, state as state_module
@@ -27,6 +28,123 @@ def load_tests(loader, tests, ignore):
     tests.addTests(doctest.DocTestSuite(run_module))
     tests.addTests(doctest.DocTestSuite(state_module))
     return tests
+
+
+def recorded(path):
+    """The events of a recording, with its headers."""
+    return [decode(data) for data in read_frames(path, 0)[0]]
+
+
+class Files(unittest.TestCase):
+    """What happens to the file when something goes wrong around it."""
+
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "run.tycho")
+
+    def content(self):
+        with open(self.path, "rb") as f:
+            return f.read()
+
+    def train(self, name="a", epochs=2):
+        run = Run(name, path=self.path, git=False, every=1).start(epochs=epochs)
+        for _ in range(epochs):
+            run.step(loss=1.0)
+            run.epoch(validation_loss=1.0)
+        return run
+
+    def test_a_last_frame_that_is_not_all_there(self):
+        self.train("first").done()
+        whole = self.content()
+        events = len(recorded(self.path))
+        for cut in (1, 4, 40):
+            with open(self.path, "wb") as f:
+                f.write(whole[:-cut])
+            self.train("second").done()
+            frames = recorded(self.path)
+            # All but the last event of the first one, then all of the second.
+            self.assertEqual(len(frames), 2 * events - 1)
+            self.assertEqual([f[2][A("run")] for f in frames if f[0] == "tycho_recording"],
+                             ["first", "second"])
+
+    def test_the_same_run_started_again(self):
+        run = self.train(epochs=3)  # it failed here, and the cell runs again
+        run.start(epochs=1)
+        run.step(loss=2.0)
+        run.epoch()
+        run.done()
+        frames = recorded(self.path)
+        last = max(i for i, f in enumerate(frames) if f[0] == "tycho_recording")
+        steps = [f[2][A("step")] for f in frames[last + 1:] if f[2][A("type")] == "step"]
+        self.assertEqual(steps, [1])
+        # One that goes on counts on.
+        run.start(epochs=1, epoch=1)
+        run.step(loss=2.0)
+        self.assertEqual(recorded(self.path)[-1][2][A("step")], 2)
+        run.done()
+
+    def test_a_file_that_is_something_else(self):
+        for content in (b"some notes", b"", b"\x00\x00\x00\x04\x83\x77\x01a"):
+            with open(self.path, "wb") as f:
+                f.write(content)
+            if content:
+                with self.assertRaisesRegex(ValueError, "not a recording"):
+                    self.train()
+                self.assertEqual(self.content(), content)
+            else:
+                self.train().done()
+
+    def test_a_full_disk_does_not_stop_the_training(self):
+        run = self.train()
+        sink = run._sinks[0]
+        file = sink.file
+
+        class Full:
+            """Takes a few bytes more, and then nothing."""
+
+            def write(self, data):
+                file.write(data[:7])
+                return 7
+
+            def close(self):
+                file.close()
+
+        kept = len(recorded(self.path))
+        sink.file = Full()
+        with self.assertWarnsRegex(RuntimeWarning, "stopped recording"):
+            self.assertTrue(run.step(loss=1.0))
+        self.assertTrue(run.epoch(validation_loss=1.0))
+        run.done()
+        self.assertEqual(etf.ending(self.path), (os.path.getsize(self.path),) * 2)
+        self.assertEqual(len(recorded(self.path)), kept)
+
+    def test_the_first_process_of_several_writes(self):
+        def train_as(**env):
+            with unittest.mock.patch.dict(os.environ, {k: str(v) for k, v in env.items()}):
+                run = self.train()
+                # Each reads the requests: one that stopped alone would leave the others
+                # waiting for it.
+                with open(self.path + ".control", "ab") as f:
+                    f.write(frame((A("tycho_control"), "a", A("stop"))))
+                self.assertFalse(run._sinks[0].poll(True)[0] is None)
+                run.done()
+
+        train_as(WORLD_SIZE=2, RANK=0)
+        events = len(recorded(self.path))
+        self.assertGreater(events, 4)
+        train_as(WORLD_SIZE=2, RANK=1)
+        train_as(LOCAL_RANK=1)
+        self.assertEqual(len(recorded(self.path)), events)
+
+        # Once torch.distributed is on, it knows.
+        class Distributed:
+            is_initialized = staticmethod(lambda: True)
+            get_rank = staticmethod(lambda: 3)
+
+        torch = type(sys)("torch")
+        torch.distributed = Distributed
+        with unittest.mock.patch.dict(sys.modules, {"torch": torch}):
+            self.assertFalse(run_module._is_first_process())
+        self.assertTrue(run_module._is_first_process())
 
 
 class Optimizer:

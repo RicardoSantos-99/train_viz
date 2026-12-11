@@ -112,6 +112,84 @@ defmodule Tycho.RunsTest do
     Recorder.stop(running)
   end
 
+  test "a training that was stopped halfway, and the next one", %{tmp_dir: dir} do
+    # By hand, as Tycho.Axon.attach/2 does: one recorder per training.
+    begin = fn -> Tycho.Recorder.begin({dir, [git: false]}, "adam", %{}) end
+
+    epochs = fn n ->
+      Tycho.emit(%{}, %{type: :start, run: "adam", epochs: 5})
+
+      for e <- 0..(n - 1),
+          do: Tycho.emit(%{"loss" => 1.0}, %{type: :epoch, epoch: e, run: "adam"})
+    end
+
+    listed = fn -> for r <- Enum.reverse(Runs.list(dir)), do: {r.status, r.epochs} end
+
+    gone = fn pid ->
+      with ref = Process.monitor(pid), do: assert_receive({:DOWN, ^ref, _, _, _})
+    end
+
+    # The cell was interrupted: its process is gone.
+    {pid, _} = spawn_monitor(fn -> begin.() && epochs.(3) && Process.sleep(:infinity) end)
+    Process.sleep(50)
+    assert listed.() == [{:running, 3}]
+    Process.exit(pid, :kill)
+    gone.(pid)
+    Process.sleep(50)
+    assert listed.() == [{:interrupted, 3}]
+
+    # It raised, in a process that lives on (a notebook's, IEx): known when it starts over.
+    raised = begin.()
+    epochs.(2)
+    new = begin.()
+    epochs.(5)
+    gone.(raised)
+
+    # Another one with the same name at the same time is not mixed in either.
+    Task.await(Task.async(fn -> epochs.(4) end))
+    Tycho.emit(%{}, %{type: :done, run: "adam", epoch: 4})
+    gone.(new)
+    assert listed.() == [{:interrupted, 3}, {:interrupted, 2}, {:completed, 5}]
+  end
+
+  test "trained again into the same recording, what counts is the last time", %{tmp_dir: dir} do
+    path = Path.join(dir, "same.tycho")
+    rec = Tycho.record(path, until: :stop, git: false)
+
+    train = fn lr, from, to ->
+      meta = %{run: "a", hyperparams: %{lr: lr}}
+      Tycho.emit(%{}, Map.merge(meta, %{type: :start, epoch: from, epochs: to}))
+
+      for e <- from..(to - 1) do
+        Tycho.emit(%{"loss" => lr}, Map.merge(meta, %{type: :step, step: e + 1, epoch: e}))
+        Tycho.emit(%{"loss" => lr}, Map.merge(meta, %{type: :epoch, epoch: e}))
+      end
+    end
+
+    seen = fn ->
+      :sys.get_state(rec)
+      [run] = Runs.list(path)
+      {Enum.map(run.history, &{&1.epoch, &1.metrics["loss"]}), run.hyperparams.lr, run.steps}
+    end
+
+    train.(0.1, 0, 4)
+    train.(0.2, 0, 2)
+    assert seen.() == {[{0, 0.2}, {1, 0.2}], 0.2, 2}
+
+    # One that goes on from where it was adds to it.
+    train.(0.3, 2, 3)
+    assert {[{0, 0.2}, {1, 0.2}, {2, 0.3}], _, 3} = seen.()
+    Tycho.Recorder.stop(rec)
+    assert {[{0, 0.2}, {1, 0.2}, {2, 0.3}], _, 3} = seen_after(path)
+    page = Tycho.Report.html(path, analyses: [])
+    assert page =~ ~s("steps":{"loss":[[1,0.2],[2,0.2],[3,0.3]]})
+  end
+
+  defp seen_after(path) do
+    [run] = Runs.list(path)
+    {Enum.map(run.history, &{&1.epoch, &1.metrics["loss"]}), run.hyperparams.lr, run.steps}
+  end
+
   test "recordings of format 1 (TrainViz, .tvr) are listed from their events", %{tmp_dir: dir} do
     # Tycho was named TrainViz before: its recordings, their tags and their .tvr files.
     File.mkdir_p!(Path.join(dir, "old"))

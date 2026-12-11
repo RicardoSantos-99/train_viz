@@ -38,11 +38,16 @@ defmodule Tycho.Recorder do
   Pause or Stop is pressed on a machine that reads the recording. Each one becomes a
   `Tycho.Control` request here.
 
+  A frame that is not all there, as when the node went down or the disk filled up while it
+  was written, can only be the last one: it is passed over, and taken off before anything
+  else is appended to the file.
+
   Tensors are stored on `Nx.BinaryBackend`. Recordings of format 1 (header only) are
   read as well; their summary is computed from the events.
   """
 
   use GenServer
+  require Logger
 
   @version 2
 
@@ -76,7 +81,10 @@ defmodule Tycho.Recorder do
       had uncommitted changes (default `true`; nothing is saved outside a repository).
 
   When the recorder stops, it writes a summary of each run (status, metrics by epoch,
-  what the events hold), read by `Tycho.Runs`.
+  what the events hold), read by `Tycho.Runs`. Recording again with the same `:id` (or to
+  the same path) stops the recorder that was there. If the file cannot be written any
+  more (a full disk), it says so in the log and stops, with what it has: the training
+  goes on.
   """
   def start(path, opts \\ []) do
     Tycho.Args.options!(
@@ -85,8 +93,21 @@ defmodule Tycho.Recorder do
       "Tycho.record/2"
     )
 
-    {:ok, pid} = GenServer.start(__MODULE__, {path, opts})
-    pid
+    open(path, opts, nil)
+  end
+
+  # `owner`: the process that trains, when the recording is of that training only.
+  defp open(path, opts, owner) do
+    mend!(path)
+    id = Keyword.get(opts, :id, {__MODULE__, Path.expand(path)})
+    # The one before it would stay open, and its run "running", with nothing more to come.
+    stop(:persistent_term.get({__MODULE__, :id, id}, nil))
+
+    case GenServer.start(__MODULE__, {path, id, opts, owner}) do
+      {:ok, pid} -> pid
+      {:error, {%{__exception__: true} = e, _stack}} -> raise e
+      {:error, reason} -> raise ArgumentError, "could not record to #{path}: #{inspect(reason)}"
+    end
   end
 
   @doc false
@@ -122,7 +143,7 @@ defmodule Tycho.Recorder do
         Path.join(path, "#{slug(run)}-#{stamp}.tycho")
       end
 
-    Tycho.record(path, [run: run, hyperparams: hyperparams] ++ opts)
+    open(path, [run: run, hyperparams: hyperparams] ++ opts, self())
   end
 
   defp slug(nil), do: "run"
@@ -135,6 +156,8 @@ defmodule Tycho.Recorder do
   end
 
   @doc "Stops the recorder, after writing everything it received."
+  def stop(nil), do: :ok
+
   def stop(recorder) do
     if Process.alive?(recorder), do: GenServer.stop(recorder)
     :ok
@@ -253,7 +276,11 @@ defmodule Tycho.Recorder do
           <<size::32>> ->
             case IO.binread(file, size) do
               data when byte_size(data) == size ->
-                case decode(data) do
+                case readable(data) && decode(data) do
+                  nil ->
+                    damaged(path, file, size)
+                    {:halt, {file, sessions}}
+
                   {:header, info} ->
                     {[{:header, Map.put_new(info, :id, "#{sessions}")}], {file, sessions + 1}}
 
@@ -271,6 +298,109 @@ defmodule Tycho.Recorder do
       end,
       fn {file, _} -> File.close(file) end
     )
+  end
+
+  defp readable(data) do
+    :erlang.binary_to_term(data)
+    true
+  rescue
+    ArgumentError -> nil
+  end
+
+  # Once per process and file: a listing reads it more than once.
+  defp damaged(path, file, size) do
+    {:ok, position} = :file.position(file, :cur)
+    from = position - size - 4
+
+    if Process.put({__MODULE__, :damaged, path}, from) != from do
+      Logger.warning("#{path} is damaged at byte #{from}: only what comes before it is read")
+    end
+  end
+
+  # Before appending: a last frame that is not all there would take in what comes after it,
+  # and the file could not be read from there on.
+  defp mend!(path, tries \\ 20) do
+    case ending(path) do
+      {:cut, offset, size} ->
+        # Someone else may be writing it now.
+        Process.sleep(50)
+
+        case ending(path) do
+          {:cut, ^offset, ^size} -> cut(path, offset)
+          _ when tries > 0 -> mend!(path, tries - 1)
+          _ -> :ok
+        end
+
+      {:damaged, offset} ->
+        raise ArgumentError,
+              "#{path} is damaged at byte #{offset}, and nothing can be read after it: " <>
+                "record to another file"
+
+      :other ->
+        raise ArgumentError, "#{path} is not a recording of Tycho: record to another file"
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc false
+  # Where its last whole frame ends: another may be on its way.
+  def written(path) do
+    case ending(path) do
+      {:cut, offset, _size} -> offset
+      nil -> 0
+      _ -> File.stat!(path).size
+    end
+  end
+
+  defp cut(path, offset) do
+    File.open!(path, [:read, :write, :binary, :raw], fn file ->
+      {:ok, _} = :file.position(file, offset)
+      :ok = :file.truncate(file)
+    end)
+  end
+
+  # How a file ends, by the lengths of its frames.
+  defp ending(path) do
+    case File.open(path, [:read, :binary, :raw]) do
+      {:ok, file} ->
+        try do
+          {:ok, size} = :file.position(file, :eof)
+
+          cond do
+            size == 0 -> :whole
+            header?(file) -> ending(file, 0, size)
+            true -> :other
+          end
+        after
+          File.close(file)
+        end
+
+      {:error, _} ->
+        nil
+    end
+  end
+
+  defp ending(_file, size, size), do: :whole
+  defp ending(_file, offset, size) when size - offset < 5, do: {:cut, offset, size}
+
+  # 131 is what every Erlang term starts with.
+  defp ending(file, offset, size) do
+    case :file.pread(file, offset, 5) do
+      {:ok, <<n::32, 131>>} when offset + 4 + n <= size -> ending(file, offset + 4 + n, size)
+      {:ok, <<_::32, 131>>} -> {:cut, offset, size}
+      _ -> {:damaged, offset}
+    end
+  end
+
+  defp header?(file) do
+    with {:ok, <<size::32, 131>>} <- :file.pread(file, 0, 5),
+         {:ok, data} when byte_size(data) == size <- :file.pread(file, 4, size) do
+      readable(data) == true and match?({:header, _}, decode(data))
+    else
+      _ -> false
+    end
   end
 
   @doc false
@@ -371,6 +501,7 @@ defmodule Tycho.Recorder do
 
   @doc false
   def append(path, term) do
+    mend!(path)
     File.open!(path, [:append, :binary, :raw], &write(&1, term))
     :ok
   end
@@ -408,12 +539,10 @@ defmodule Tycho.Recorder do
   ## Server
 
   @impl true
-  def init({path, opts}) do
+  def init({path, id, opts, owner}) do
     File.mkdir_p!(Path.dirname(path))
     file = File.open!(path, [:append, :binary, :raw])
     run = Keyword.get(opts, :run)
-    id = Keyword.get(opts, :id, {__MODULE__, Path.expand(path)})
-
     session = 8 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower)
 
     header = %{
@@ -432,8 +561,15 @@ defmodule Tycho.Recorder do
       git: if(Keyword.get(opts, :git, true), do: git())
     }
 
-    write(file, {:tycho_recording, @version, header})
+    with {:error, reason} <- write(file, {:tycho_recording, @version, header}) do
+      File.close(file)
+      mend!(path)
+      raise File.Error, reason: reason, path: path, action: "record to"
+    end
+
     :persistent_term.put({__MODULE__, session}, self())
+    :persistent_term.put({__MODULE__, :id, id}, self())
+    if owner, do: Process.monitor(owner)
 
     # Requests appended before this recording started are not for it.
     control = control_path(path)
@@ -457,6 +593,11 @@ defmodule Tycho.Recorder do
       fn
         # Its own events, read back by Tycho.Remote.tail/2 on this node: not again.
         _measurements, %{remote: ^me_path} ->
+          :ok
+
+        # Another training with the same name, at the same time.
+        _measurements, %{type: type}
+        when type in [:start, :step, :epoch, :done] and owner not in [nil, self()] ->
           :ok
 
         measurements, meta ->
@@ -491,7 +632,11 @@ defmodule Tycho.Recorder do
     {:ok,
      %{
        file: file,
+       path: path,
        id: id,
+       owner: owner,
+       started: false,
+       ended: nil,
        session: session,
        start: System.monotonic_time(:millisecond),
        summary: Tycho.Run.summary_new(),
@@ -507,6 +652,10 @@ defmodule Tycho.Recorder do
     Process.send_after(self(), :control, @control_poll)
     {:noreply, %{state | control_offset: offset}}
   end
+
+  # The training was stopped from outside (the cell was interrupted): no more events.
+  def handle_info({:DOWN, _ref, :process, owner, _reason}, %{owner: owner} = state),
+    do: {:stop, :normal, %{state | ended: :interrupted}}
 
   def handle_info(_msg, state), do: {:noreply, state}
 
@@ -535,32 +684,59 @@ defmodule Tycho.Recorder do
   end
 
   @impl true
+  # The process that trains starts over: this training raised, and said nothing. The new
+  # one has a recorder of its own.
+  def handle_cast({:event, {_, %{type: :start}, _}}, %{owner: owner, started: true} = state)
+      when owner != nil,
+      do: {:stop, :normal, %{state | ended: :interrupted}}
+
   def handle_cast({:event, event}, state) do
-    {:noreply, record(state, event)}
+    case record(state, event) do
+      {:ok, state} -> {:noreply, state}
+      {:error, state} -> {:stop, :normal, state}
+    end
   end
 
   @impl true
   def handle_call({:event, event, :last}, _from, state) do
-    {:stop, :normal, :ok, record(state, event)}
+    {_, state} = record(state, event)
+    {:stop, :normal, :ok, state}
   end
 
   @impl true
   def terminate(_reason, state) do
     Tycho.stop(state.id)
+    runs = Tycho.Run.summary_finish(state.summary)
 
-    write(
-      state.file,
-      {:tycho_summary, state.session, Tycho.Run.summary_finish(state.summary)}
-    )
+    runs =
+      Map.new(runs, fn {name, run} -> {name, %{run | status: run.status || state.ended}} end)
 
+    written = write(state.file, {:tycho_summary, state.session, runs})
     File.close(state.file)
+    if written != :ok, do: mend!(state.path)
     :persistent_term.erase({__MODULE__, state.session})
+
+    if :persistent_term.get({__MODULE__, :id, state.id}, nil) == self(),
+      do: :persistent_term.erase({__MODULE__, :id, state.id})
   end
 
   defp record(state, {measurements, meta, has}) do
     t = System.monotonic_time(:millisecond) - state.start
-    write(state.file, {t, measurements, meta})
-    %{state | summary: Tycho.Run.summary_add(state.summary, t, measurements, meta, has)}
+
+    case write(state.file, {t, measurements, meta}) do
+      :ok ->
+        summary = Tycho.Run.summary_add(state.summary, t, measurements, meta, has)
+        {:ok, %{state | summary: summary, started: state.started or meta[:type] == :start}}
+
+      {:error, reason} ->
+        Logger.error(
+          "Tycho stopped recording to #{state.path}: #{:file.format_error(reason)}. " <>
+            "The file keeps what it had, and the training goes on."
+        )
+
+        mend!(state.path)
+        {:error, state}
+    end
   end
 
   defp topology(nil), do: nil
@@ -611,7 +787,7 @@ defmodule Tycho.Recorder do
 
   defp write(file, term) do
     data = :erlang.term_to_binary(term, compressed: 6)
-    IO.binwrite(file, [<<byte_size(data)::32>>, data])
+    :file.write(file, [<<byte_size(data)::32>>, data])
   end
 
   @doc false

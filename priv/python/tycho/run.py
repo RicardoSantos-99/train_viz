@@ -9,9 +9,10 @@ import platform
 import subprocess
 import sys
 import time
+import warnings
 
 from . import flight as _flight
-from .etf import Atom, decode, encode, frame, read_frames
+from .etf import Atom, decode, encode, ending, frame, read_frames
 from .state import State, check as _check_state, random_state, seed_all, set_random_state
 
 __all__ = ["Run", "metric_name"]
@@ -42,7 +43,9 @@ class Run:
 
     `path` writes Tycho's recording format: a notebook follows it with
     `Tycho.Remote.tail/2`, and its Pause / Stop / learning rate come back through
-    `<path>.control`. `pid` (the pid of `Tycho.Python.listen/1`, inside Livebook)
+    `<path>.control`. Of the processes of a distributed training, the first one writes
+    (its loss is the one recorded); each reads the requests on its own, so a Stop or a
+    new learning rate may reach them some steps apart. `pid` (the pid of `Tycho.Python.listen/1`, inside Livebook)
     sends the events to Elixir through Pythonx. Both can be given.
 
     Options: `hyperparams` (a dict), `modes` (which way a metric of yours is better, when
@@ -152,6 +155,11 @@ class Run:
         self._epoch_step = 0
         if hyperparams:
             self.hyperparams.update(_plain(hyperparams))
+        if self._started is not None and int(epoch) == 0:
+            # Started again: from the first step.
+            self.steps = 0
+            self._interval, self._extra, self._epoch_losses = [], {}, []
+            self._ended_epoch = self._at_epoch_end = False
         self.current_epoch = int(epoch)
         self.optimizer = optimizer
         self.schedulers = [s for s in _as_list(scheduler) if s is not None]
@@ -648,9 +656,19 @@ class _File:
 
     def start(self, run):
         self.run = run.name
+        # Requests written before this run started are not for it.
+        try:
+            self.offset = os.path.getsize(self.control)
+        except OSError:
+            self.offset = 0
+        # The processes of one training (torchrun) all get here, with one file between
+        # them: the first one writes it, and each reads the requests.
+        if not _is_first_process():
+            return
         if self.file is None:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-            self.file = open(self.path, "ab")
+            self._mend()
+            self.file = open(self.path, "ab", buffering=0)
         header = {
             _A("id"): os.urandom(8).hex(),
             _A("started_at"): _datetime(datetime.datetime.now(datetime.timezone.utc)),
@@ -665,18 +683,38 @@ class _File:
             _A("versions"): _versions(),
             _A("git"): _git() if self.git else None,
         }
-        self.file.write(frame((_A("tycho_recording"), _FORMAT, header)))
-        self.file.flush()
-        # Requests written before this run started are not for it.
-        try:
-            self.offset = os.path.getsize(self.control)
-        except OSError:
-            self.offset = 0
+        self._write((_A("tycho_recording"), _FORMAT, header))
 
     def emit(self, event):
         if self.file is not None:
-            self.file.write(frame(event))
-            self.file.flush()
+            self._write(event)
+
+    def _write(self, term):
+        """A frame, whole or not at all. What the disk refuses (it is full, a share went
+        away) ends the recording and not the training, hours in."""
+        data = frame(term)
+        try:
+            if self.file.write(data) != len(data):
+                raise OSError("the disk is full")
+        except OSError as error:
+            warnings.warn("Tycho stopped recording to %s: %s. The file keeps what it had, and "
+                          "the training goes on." % (self.path, error), RuntimeWarning,
+                          stacklevel=2)
+            try:
+                self.close()
+                self._mend()
+            except (OSError, ValueError):
+                pass
+
+    def _mend(self):
+        """Takes off a last frame that is not all there: it would take in what is written
+        after it."""
+        whole, size = ending(self.path)
+        if whole < size:
+            time.sleep(0.05)  # someone else may be writing it now
+            if ending(self.path) == (whole, size):
+                with open(self.path, "r+b") as f:
+                    f.truncate(whole)
 
     def await_decision(self, n):
         """Waits until the follower of the recording (Tycho.Remote.tail) has decided
@@ -724,12 +762,30 @@ class _File:
                 self.decided = max(self.decided or 0, action[1])
 
     def close(self):
-        if self.file is not None:
-            self.file.close()
-            self.file = None
+        file, self.file = self.file, None
+        if file is not None:
+            file.close()
 
     def branch(self, run):
         return _BranchFile(self, run)
+
+
+def _is_first_process():
+    """Whether this process is the only one of its training, or the first of those that
+    torchrun, Accelerate or Lightning started for it."""
+    distributed = getattr(sys.modules.get("torch"), "distributed", None)
+    try:
+        if distributed is not None and distributed.is_initialized():
+            return distributed.get_rank() == 0
+    except Exception:
+        pass
+    try:
+        if int(os.environ.get("WORLD_SIZE", 1)) > 1:
+            return int(os.environ.get("RANK", os.environ.get("LOCAL_RANK", 0))) == 0
+    except ValueError:
+        pass
+    # Lightning starts the others itself, and tells them apart with this alone.
+    return os.environ.get("LOCAL_RANK", "0") in ("", "0")
 
 
 class _BranchFile(_File):

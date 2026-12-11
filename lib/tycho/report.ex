@@ -145,15 +145,22 @@ defmodule Tycho.Report do
   defp steps(run, max) do
     run.path
     |> Recorder.stream(session: run.session)
-    |> Stream.filter(fn {_, _, meta} -> meta[:type] == :step and meta[:run] == run.name end)
-    |> Enum.reduce(%{}, fn {_, m, meta}, acc ->
-      Enum.reduce(m, acc, fn
-        {k, v}, acc when is_number(v) ->
-          Map.update(acc, to_string(k), [[meta[:step], v]], &[[meta[:step], v] | &1])
+    |> Stream.filter(fn {_, _, meta} ->
+      meta[:type] in [:start, :step] and meta[:run] == run.name
+    end)
+    |> Enum.reduce(%{}, fn
+      # The run started again: its steps count from 0 again.
+      {_, _, %{type: :start} = meta}, acc ->
+        if (meta[:epoch] || 0) > 0, do: acc, else: %{}
 
-        _, acc ->
-          acc
-      end)
+      {_, m, meta}, acc ->
+        Enum.reduce(m, acc, fn
+          {k, v}, acc when is_number(v) ->
+            Map.update(acc, to_string(k), [[meta[:step], v]], &[[meta[:step], v] | &1])
+
+          _, acc ->
+            acc
+        end)
     end)
     |> Map.new(fn {k, points} -> {k, points |> Enum.reverse() |> thin(max)} end)
   end

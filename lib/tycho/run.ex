@@ -11,8 +11,9 @@ defmodule Tycho.Run do
     * `:path`, `:session`: where it is (a file can hold several recordings);
     * `:status`: `:completed`, `:halted` (stopped early: early stopping, the Stop
       button), `:stopped` (the recorder was stopped before the training ended),
-      `:running` (still being recorded, here) or `:interrupted` (the recording ends
-      without an end: the node went down, or the training raised);
+      `:running` (still being recorded, here), `:failed` (a `Tycho.Loop` that raised) or
+      `:interrupted` (the recording ends without an end: the node went down, the cell was
+      stopped, or the training raised and was started again);
     * `:started_at`, `:ended_at` (`DateTime`), `:duration_ms`;
     * `:epochs` (completed), `:epochs_planned`, `:steps`;
     * `:hyperparams`: given to `Tycho.Axon.attach/2` or `Tycho.record/2`;
@@ -85,6 +86,7 @@ defmodule Tycho.Run do
     name = Map.get(meta, :run)
     run = Map.get(acc, name, %{first: t, events: 0, history: [], has: MapSet.new()})
     numbers = for {k, v} <- measurements, is_number(v), into: %{}, do: {to_string(k), v}
+    run = if Map.get(meta, :type) == :start, do: again(run, Map.get(meta, :epoch)), else: run
 
     run =
       %{run | events: run.events + 1, has: Enum.into(has, run.has)}
@@ -95,6 +97,17 @@ defmodule Tycho.Run do
       |> by_type(Map.get(meta, :type), numbers, meta)
 
     Map.put(acc, name, run)
+  end
+
+  # It starts again under the same name: what counts is the new training, and, when it goes
+  # on from an epoch (a resumed state), the epochs before that one.
+  defp again(run, epoch) when is_integer(epoch) and epoch > 0 do
+    %{run | history: Enum.filter(run.history, &(is_integer(&1.epoch) and &1.epoch < epoch))}
+    |> Map.drop([:status, :done_epoch])
+  end
+
+  defp again(run, _epoch) do
+    %{first: run.first, events: run.events, history: [], has: MapSet.new()}
   end
 
   @doc false

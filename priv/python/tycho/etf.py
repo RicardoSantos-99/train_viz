@@ -8,7 +8,7 @@ import math
 import struct
 import zlib
 
-__all__ = ["Atom", "encode", "decode", "frame", "read_frames"]
+__all__ = ["Atom", "encode", "decode", "frame", "read_frames", "ending"]
 
 VERSION = 131
 
@@ -57,7 +57,8 @@ def _encode(t, out):
     elif isinstance(t, float):
         _float(t, out)
     elif isinstance(t, str):
-        _binary(t.encode("utf-8"), out)
+        # What UTF-8 has no bytes for (a file name that was not text) becomes "?".
+        _binary(t.encode("utf-8", "replace"), out)
     elif isinstance(t, (bytes, bytearray)):
         _binary(bytes(t), out)
     elif isinstance(t, tuple):
@@ -240,6 +241,52 @@ def frame(term):
     """A frame of a recording: a 4-byte big-endian length, then the term."""
     data = encode(term)
     return struct.pack(">I", len(data)) + data
+
+
+def ending(path):
+    """Where the whole frames of a recording end, by their lengths: `(offset, size)`, the
+    same number unless the last frame is not all there (the process that wrote it was
+    killed, or the disk was full). Raises ValueError for a file that is not a recording, or
+    is damaged before its end: nothing could be read after what is appended to it.
+
+    >>> import os, tempfile
+    >>> path = os.path.join(tempfile.mkdtemp(), "x.tycho")
+    >>> ending(path)
+    (0, 0)
+    >>> with open(path, "wb") as f:
+    ...     _ = f.write(frame((Atom("tycho_recording"), 2, {})) + frame((1, {}, {}))[:-1])
+    >>> whole, size = ending(path)
+    >>> size - whole == len(frame((1, {}, {}))) - 1
+    True
+    """
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        return 0, 0
+    with f:
+        size = f.seek(0, 2)
+        offset = 0
+        while offset < size:
+            f.seek(offset)
+            head = f.read(5)
+            (n,) = struct.unpack(">I", head[:4].ljust(4, b"\0"))
+            if offset == 0 and not _is_header(head, f.read(min(n, size) - 1) if n else b""):
+                raise ValueError("%s is not a recording of Tycho: record to another file" % path)
+            if len(head) == 5 and head[4] != VERSION:
+                raise ValueError("%s is damaged at byte %d, and nothing can be read after it: "
+                                 "record to another file" % (path, offset))
+            if len(head) < 5 or offset + 4 + n > size:
+                break
+            offset += 4 + n
+        return offset, size
+
+
+def _is_header(head, rest):
+    try:
+        tag = decode(head[4:] + rest)[0]
+    except Exception:
+        return False
+    return tag in ("tycho_recording", "train_viz_recording")
 
 
 def read_frames(path, offset):

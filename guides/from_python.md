@@ -148,6 +148,10 @@ Install the package there, from this repository:
 pip install "git+https://github.com/RicardoSantos-99/tycho#subdirectory=priv/python"
 ```
 
+In a distributed training (`torchrun`), give the same `path` in every process: the first one
+writes, and the loss recorded is its own. If the file cannot be written any more (a full disk),
+the recording ends with a warning and the training goes on.
+
 The notebook follows the recording as it grows, as any recording
 (`guides/training_elsewhere.md`):
 

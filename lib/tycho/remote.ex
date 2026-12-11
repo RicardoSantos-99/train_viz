@@ -355,9 +355,7 @@ defmodule Tycho.Remote do
   defp start_offset(path, :start), do: offset_or_zero(path, fn _ -> 0 end)
   defp start_offset(path, :last), do: Tycho.Recorder.last_session_offset(path)
 
-  defp start_offset(path, :end) do
-    offset_or_zero(path, fn %{size: size} -> size end)
-  end
+  defp start_offset(path, :end), do: Tycho.Recorder.written(path)
 
   defp offset_or_zero(path, fun) do
     case File.stat(path) do

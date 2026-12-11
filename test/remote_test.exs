@@ -106,6 +106,16 @@ defmodule Tycho.RemoteTest do
     refute_receive {:got, _, _}, 200
     Remote.stop(tail)
 
+    # Also when an event is being written right then.
+    data = :erlang.term_to_binary({99, %{"loss" => 0.125}, %{type: :epoch, run: "new", epoch: 2}})
+    {first, rest} = {binary_part(data, 0, 9), binary_part(data, 9, byte_size(data) - 9)}
+    File.write!(path, [<<byte_size(data)::32>>, first], [:append])
+    tail = Remote.tail(path, from: :end, run: "new", poll: 30)
+    refute_receive {:got, _, _}, 200
+    File.write!(path, rest, [:append])
+    assert_receive {:got, %{"loss" => 0.125}, %{epoch: 2}}, 2000
+    Remote.stop(tail)
+
     assert_raise ArgumentError, ~r/from: must be/, fn -> Remote.tail(path, from: :middle) end
     assert_raise ArgumentError, ~r/unknown option/, fn -> Remote.tail(path, colour: 1) end
   end
