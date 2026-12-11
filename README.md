@@ -313,7 +313,7 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   under the margin), never learned, forgotten, unstable (forgetting events), easy,
   learned. A data map (confidence × variability), one tab per category with each
   example's curve, and `indices/2` and `rows/2` to act on them. On spirals with 10% of the
-  labels flipped, eight or nine in ten of the suspects were flipped. Without an Axon
+  labels flipped, nearly all of the suspects were flipped; where the classes overlap, far fewer. Without an Axon
   model, it follows the predictions a training sends itself (`Tycho.Examples.emit/3`,
   or `run.examples` from Python).
 * `Tycho.Kino.Samples`: what the model produces, epoch by epoch, from a function of

@@ -160,11 +160,15 @@ found = Enum.count(suspects, &(&1 in flipped))
 }
 ```
 
-In our runs, eight or nine in ten of the suspects really were relabeled, and 28 to 32 of
-the 33 wrong labels were found (the numbers move a little with the random initial
-weights). The few
-false alarms are real points on the border between two arms; the few misses are wrong
-labels that landed near a border, where the wrong arm is not far off.
+In our runs, nearly every suspect really was relabeled (two false alarms at most), and 20 to
+23 of the 33 wrong labels were found (the numbers move a little with the random initial
+weights). The others are wrong labels near a border, where the wrong arm is not far off and
+the network is never sure: almost all of them are in *Never learned* and *Forgotten*, which
+hold little else here.
+
+That is because the arms are well apart. Where the classes overlap, as the customers who leave
+and those who stay, a right label can be as unlikely as a wrong one, and fewer of the
+suspects are mistakes: `Tycho.Examples` has the numbers.
 
 ```elixir
 result |> Tycho.Examples.rows(category: :mislabeled) |> Kino.DataTable.new(name: "Suspects")
@@ -184,7 +188,7 @@ train.(Nx.take(x, keep), Nx.take(y, keep), "suspects removed")
 ```
 
 Compare the dashed validation curves (clean data) in the Compare widget. The validation **loss** improves
-clearly, from about 0.13 to between 0.07 and 0.09 in our runs: without the wrong labels
+clearly, from about 0.15 to between 0.06 and 0.09 in our runs: without the wrong labels
 pulling against it, the network is more confident where it is right. The validation
 **accuracy** barely moves, both around 98 to 99%: this network is small, it hardly
 memorized the wrong labels (its training accuracy on the noisy labels stays around

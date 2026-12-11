@@ -151,6 +151,28 @@ defmodule Tycho.SeedsTest do
              ~r/^b is better than a by [\d.]+ to [\d.]+ points of accuracy \(95% interval of the mean gain; the seeds were not shared\)\.$/
   end
 
+  test "of ten configurations that are equally good, none is called better" do
+    :rand.seed(:exsss, {1, 2, 3})
+
+    winners = fn gain ->
+      runs =
+        for c <- 1..10, s <- 1..8 do
+          %{config: "c#{c}", seed: s, value: :rand.normal() - if(c == 2, do: gain, else: 0)}
+        end
+
+      Seeds.summarize(runs, metric: "loss", resamples: 300)
+    end
+
+    # On their own, 95% intervals leave out 0 in one of these in three.
+    none = for _ <- 1..20, do: Enum.any?(winners.(0).comparisons, & &1.better)
+    assert Enum.count(none, & &1) <= 3
+
+    r = winners.(6)
+    assert %{better: "c2", verdict: verdict} = hd(r.comparisons)
+    assert verdict =~ "(95% interval of the mean gain, for the 9 comparisons together)"
+    assert r.confidence == 0.95
+  end
+
   test "the sign test sees what the mean does not" do
     # b wins 15 seeds by a little and loses 5 by a lot.
     runs =

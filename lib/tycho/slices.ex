@@ -126,7 +126,8 @@ defmodule Tycho.Slices do
   ## Findings
 
     * a group that got worse while the average held or improved (`got_worse`);
-    * groups served much worse than the average at the last epoch (`served_worst`);
+    * groups served much worse than the average at the last epoch, and than chance puts the
+      worst of as many groups (`served_worst`);
     * the slices found (`concentrated`), or that none held on the rows kept to check
       (`not_confirmed`);
     * nothing that stands out (`even`).
@@ -1529,14 +1530,15 @@ defmodule Tycho.Slices do
       do: obs.uncertainty |> Enum.at(gi) |> Enum.at(j) |> hd()
   end
 
-  # Above the average by more than two standard errors of the group (its own spread). With
-  # units, by the permutation test, and not from one of them alone.
-  defp stands_out?(last, gi, j, g, [count, e, sd]) do
-    if g.units == nil,
-      do: e - last.error >= 2 * sd / :math.sqrt(count),
-      else:
-        Enum.at(g.units, j) > 1 and
-          last.uncertainty |> Enum.at(gi) |> Enum.at(j) |> List.last() >= 2
+  # Above the average by more than chance puts the worst of all these groups, one time in
+  # twenty: of 60 regions, some is always two standard errors above. With units, not from
+  # one of them alone.
+  defp stands_out?(last, gi, j, g, setup) do
+    groups = setup.groupings |> Enum.map(&length(&1.labels)) |> Enum.sum()
+    bound = max(2.0, Permutation.normal_quantile(-:math.log(0.05 / groups)))
+
+    (g.units == nil or Enum.at(g.units, j) > 1) and
+      last.uncertainty |> Enum.at(gi) |> Enum.at(j) |> List.last() >= bound
   end
 
   defp worst_findings(last, setup) do
@@ -1546,12 +1548,10 @@ defmodule Tycho.Slices do
         hits =
           for(
             {label, j} <- Enum.with_index(g.labels),
-            [count, e, _] = stat <- [stat(last, gi, j)],
+            [count, e, _] <- [stat(last, gi, j)],
             count >= 10,
-            typical > 0,
-            e - overall >= 0.5 * typical,
-            not setup.rate? or e - overall >= 0.02,
-            stands_out?(last, gi, j, g, stat),
+            far_worse?(e, last, setup),
+            stands_out?(last, gi, j, g, setup),
             do: %{label: label, count: count, error: e, units: g.units && Enum.at(g.units, j)}
           ),
         hits != [] do
@@ -1686,14 +1686,21 @@ defmodule Tycho.Slices do
         else: ""
 
     few? = setup.searched and too_few_units?(setup)
+    unsure = unsure(last, setup)
 
     %{
       id: "even",
-      level: if(few?, do: "info", else: "good"),
+      level: if(few? or unsure, do: "info", else: "good"),
       title: "No group stands out",
       detail:
         "No group given is served much worse than the average#{searched} " <>
-          "(#{setup.metric} #{value(setup, last.error)} overall)." <>
+          "(#{setup.metric} #{value(setup, last.error)} overall), beyond what chance does." <>
+          if(unsure,
+            do:
+              " The worst is #{unsure.label}: #{value(setup, unsure.error)} in " <>
+                "#{unsure.count} examples, too few to tell.",
+            else: ""
+          ) <>
           if(few?,
             do:
               " But with rows from #{setup.units.count} groups only (#{setup.units.name}), no " <>
@@ -1702,6 +1709,20 @@ defmodule Tycho.Slices do
           ) <> unsearched(setup)
     }
   end
+
+  # The worst of the groups that would be told of if they had more examples.
+  defp unsure(last, setup) do
+    for {g, gi} <- Enum.with_index(setup.groupings),
+        {label, j} <- Enum.with_index(g.labels),
+        [count, e, _] <- [stat(last, gi, j)],
+        count >= 10 and far_worse?(e, last, setup) do
+      %{label: "#{g.name} #{label}", count: count, error: e}
+    end
+    |> Enum.max_by(& &1.error, fn -> nil end)
+  end
+
+  defp far_worse?(e, %{error: overall, typical: typical}, setup),
+    do: typical > 0 and e - overall >= 0.5 * typical and (not setup.rate? or e - overall >= 0.02)
 
   @doc false
   def alone(%{pairs: true}), do: ""

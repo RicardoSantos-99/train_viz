@@ -16,11 +16,12 @@ default), the widget records the probability the network gives to each example's
 and sorts the examples into categories:
 
   * **probably mislabeled**: the network keeps preferring another class (a negative
-    *area under the margin*, Pleiss et al., 2020), confidently. When that happens to most
+    *area under the margin*, Pleiss et al., 2020), confidently, and in most epochs
+    gives the label less than 20%. When that happens to most
     examples of a class, their labels are hardly all wrong: the model has not learned the
     class, usually a rare one. They go to the next categories, and the widget names it;
-  * **never learned**: never right, without being sure of another class: border cases,
-    or a network too small for them;
+  * **never learned**: never right, without being sure of another class: border cases, wrong
+    labels near a border, or a network too small for them;
   * **forgotten**: right at some epoch, wrong at the end;
   * **unstable**: right at the end, but forgotten at least once on the way (a
     *forgetting event*, Toneva et al., 2019);
@@ -43,7 +44,11 @@ result = Tycho.Examples.result(tracker)
 Tycho.Examples.indices(result, :mislabeled)   # rows of x, most suspicious first
 ```
 
-The usual next step is to look at the suspects, fix or drop them, and train again.
+The usual next step is to look at the suspects, fix or drop them, and train again. Look
+first: a label that is right and unlikely is told from a wrong one only where the classes are
+well apart. With 3% of the labels flipped on purpose, 85% of the suspects were flipped on
+spirals, 46% where no model can be right more than 85% of the time, and 12% where that is 69%
+(a customer who leaves, a patient who gets better). `Tycho.Examples` has the table.
 
 ## Which classes
 

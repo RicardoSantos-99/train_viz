@@ -184,6 +184,16 @@ defmodule Tycho.ExamplesTest do
     Tycho.Examples.stop(tracker)
   end
 
+  test "where the classes overlap, a label less likely than the other is no mistake" do
+    # The model is right about all of them: 60% are of one class, and this one is of the other.
+    odd = List.duplicate(wrong(0.4, 0.6), 10)
+    flipped = List.duplicate(wrong(2.9, 0.95), 10)
+    specs = List.duplicate(List.duplicate(right(), 10), 8) ++ [odd, flipped]
+    result = Examples.analyze(observations(specs), List.duplicate(0, 10), Enum.to_list(0..9))
+    assert Examples.indices(result, :mislabeled) == [9]
+    assert Examples.indices(result, :never_learned) == [8]
+  end
+
   test "a class the model has not learned is not a class full of wrong labels" do
     # Class 1 (6 examples) always gets class 0, with confidence; so does one of class 0's
     # examples get class 1.

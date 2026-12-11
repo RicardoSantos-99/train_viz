@@ -161,6 +161,31 @@ defmodule Tycho.SlicesTest do
     assert lift > 2
   end
 
+  test "of 60 groups one is always the worst, and that is no finding" do
+    :rand.seed(:exsss, {1, 2, 3})
+    x = Nx.iota({1000, 1})
+    group = for i <- 0..999, do: rem(i, 60)
+
+    look = fn rate ->
+      errors = for g <- group, do: if(:rand.uniform() < rate.(g), do: 1, else: 0)
+      hd(Slices.from_errors(errors, x, by: [{"region", group}], discover: false).findings)
+    end
+
+    # Before, two in three of these named some region as served worst.
+    found = for _ <- 1..30, do: look.(fn _ -> 0.3 end)
+    assert Enum.count(found, &(&1.id == "served_worst")) <= 4
+
+    # It is named as the one that cannot be told.
+    unsure = Enum.find(found, &(&1.id == "even" and &1.level == "info"))
+
+    assert unsure.detail =~
+             ~r/The worst is region \d+: [\d.]+% in 1[67] examples, too few to tell/
+
+    # One that always fails is told.
+    always = look.(&if(&1 == 7, do: 1.0, else: 0.3))
+    assert always.id == "served_worst" and always.title =~ "Served worst by region: 7"
+  end
+
   test "groups given: features by quartile, by value or by cuts, labels, functions" do
     x = Nx.tensor(for i <- 0..99, do: [i * 1.0, rem(i, 2) * 1.0])
     y = Nx.tensor(for i <- 0..99, do: rem(i, 3))

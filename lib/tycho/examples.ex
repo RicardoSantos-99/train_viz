@@ -30,19 +30,37 @@ defmodule Tycho.Examples do
 
   Each example gets the first that applies:
 
-    * `:mislabeled`: probably mislabeled: a negative AUM, and at the end the model
-      either predicts another class with confidence (at least `:confident`, default 0.5:
-      a majority; with two classes every wrong prediction is) or got it right only by
-      memorizing it after a long time wrong. On spirals with 10% of the labels flipped,
-      eight or nine in ten of the examples it flags were flipped. Not said of a class
-      with a negative AUM in most examples (of at least 5): the labels are hardly all wrong,
-      the model has not learned the class, usually a rare one;
+    * `:mislabeled`: probably mislabeled: a negative AUM, a probability of its label
+      under 20% in most epochs, and at the end the model either predicts another
+      class with confidence (at least `:confident`, default 0.5: a majority; with two classes
+      every wrong prediction is) or got it right only by memorizing it after a long time
+      wrong. See "How far to trust it". Not said of a class with a negative AUM in most
+      examples (of at least 5): the labels are hardly all wrong, the model has not learned
+      the class, usually a rare one;
     * `:never_learned`: never right in any epoch;
     * `:forgotten`: right at some epoch, wrong at the end;
     * `:unstable`: right at the end, but forgotten at least once on the way;
     * `:easy`: right from the first epochs (the first `:easy` fraction, default 0.1)
       and never forgotten: candidates for pruning the dataset;
     * `:learned`: the rest.
+
+  ## How far to trust it
+
+  A wrong label and a right one that is unlikely look the same from here: of 100 customers who
+  look like those who stay, a few leave. Measured on labels flipped on purpose, training from
+  20 to 60 epochs:
+
+  | Classes                                       | Flipped | Of those flagged, flipped | Of the flipped, flagged |
+  | --------------------------------------------- | ------- | ------------------------- | ----------------------- |
+  | well apart (spirals)                          | 10%     | 98%                       | 84%                     |
+  | well apart (spirals)                          | 3%      | 85%                       | 89%                     |
+  | overlapping, 95% right at best                | 3%      | 87%                       | 49%                     |
+  | overlapping, 85% right at best                | 3%      | 46%                       | 35%                     |
+  | overlapping, 69% right at best                | 3%      | 12%                       | 9%                      |
+
+  With every label right, it flagged from 0.4% of the examples to 2%. So: look at them one by
+  one where the classes are well apart, and do not drop them without looking where they are
+  not.
 
   Classification only: `y` holds one-hot rows or class indices, as in
   `Tycho.Embeddings.labels/1`.
@@ -60,6 +78,10 @@ defmodule Tycho.Examples do
     @derive {Inspect, only: [:id]}
     defstruct [:agent, :id, :labels, :indices]
   end
+
+  # Less than this given to the label, in most epochs (those in which it was memorized at the
+  # end do not count for it). Where the classes overlap many a right label is at 0.4.
+  @unlikely 0.2
 
   @categories [:mislabeled, :never_learned, :forgotten, :unstable, :easy, :learned]
 
@@ -214,7 +236,9 @@ defmodule Tycho.Examples do
     mean_p = mean(p)
     final_confidence = List.last(confidence)
 
-    suspect? = n > 0 and aum < 0 and (last_right or final_confidence >= confident)
+    suspect? =
+      n > 0 and aum < 0 and median(p) < @unlikely and
+        (last_right or final_confidence >= confident)
 
     example = %{
       index: index,
@@ -246,6 +270,8 @@ defmodule Tycho.Examples do
 
   defp mean([]), do: 0.0
   defp mean(values), do: Enum.sum(values) / length(values)
+
+  defp median(values), do: values |> Enum.sort() |> Enum.at(div(length(values), 2))
 
   defp std([], _), do: 0.0
 

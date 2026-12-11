@@ -48,6 +48,14 @@ defmodule Tycho.Seeds do
   configuration can be anything the function knows what to do with: an optimizer, a
   map of hyperparameters, a model.
 
+  ## Many configurations
+
+  Of ten configurations that are equally good, one looks better or worse than the baseline one
+  time in three when each is judged on its own. The intervals of the comparisons are as much
+  wider as it takes to hold for all of them together 95% of the time, so each one more
+  configuration asks for a larger difference, or for more seeds. To choose among many, narrow
+  them down first (`Tycho.Search`) and compare the few that are left here, on new seeds.
+
   ## Options
 
     * `:seeds`: how many (`20`: the seeds 1 to 20) or which (`[7, 11, 42]`); default 10;
@@ -59,7 +67,8 @@ defmodule Tycho.Seeds do
       (as if stopped early at the best epoch: flatters every run alike);
     * `:baseline`: the configuration the others are compared with (default: the
       first);
-    * `:confidence`: of the intervals (default 0.95); `:resamples`: of the bootstrap
+    * `:confidence`: of the intervals (default 0.95; those of the comparisons hold for all of
+      them together, see "Many configurations"); `:resamples`: of the bootstrap
       (default 2000; from 5 seeds: below, the interval is Student's t);
     * `:max_concurrency`: runs at the same time (default 1);
     * `:id`: a name for this comparison, in its events and run names.
@@ -470,6 +479,8 @@ defmodule Tycho.Seeds do
 
   ## Statistics
 
+  @most_resamples 20_000
+
   @doc """
   Groups, comparisons and verdicts from a list of runs (`%{config, seed, value, ...}`, as
   in the result of `run/3`). `run/3` and `from_runs/2` call it; it is public for runs
@@ -504,6 +515,17 @@ defmodule Tycho.Seeds do
 
     scale = scale(metric, runs)
 
+    # Of ten that are equally good, one looks better than the baseline one time in three if
+    # each is judged on its own: the intervals hold for all the comparisons together
+    # (Bonferroni), and with more resamples, as they are read further out in the tails.
+    many = max(length(configs) - 1, 1)
+
+    stats = %{
+      stats
+      | confidence: 1 - (1 - confidence) / many,
+        resamples: min(resamples * many, max(resamples, @most_resamples))
+    }
+
     comparisons =
       for other <- configs, other != baseline do
         compare(
@@ -511,7 +533,7 @@ defmodule Tycho.Seeds do
           Enum.find(groups, &(&1.name == other)),
           Map.get(by_config, baseline, []),
           Map.get(by_config, other, []),
-          Map.merge(stats, %{metric: metric, scale: scale})
+          Map.merge(stats, %{metric: metric, scale: scale, told: confidence, many: many})
         )
       end
 
@@ -699,7 +721,11 @@ defmodule Tycho.Seeds do
     {lo, hi} = c.ci
     unit = unit(stats)
     of = " #{unit}#{stats.metric}"
-    pct = round(stats.confidence * 100)
+    pct = round(stats.told * 100)
+
+    interval =
+      "#{pct}% interval of the mean gain" <>
+        if(stats.many > 1, do: ", for the #{stats.many} comparisons together", else: "")
 
     main =
       case c.better do
@@ -727,7 +753,7 @@ defmodule Tycho.Seeds do
               else: ""
 
           "#{winner} is better than #{loser} #{how}by #{range(lo, hi, stats.scale)}#{of} " <>
-            "(#{pct}% interval of the mean gain#{if c.paired, do: "", else: "; the seeds were not shared"})." <>
+            "(#{interval}#{if c.paired, do: "", else: "; the seeds were not shared"})." <>
             disagree(c, stats)
       end
 
@@ -735,7 +761,7 @@ defmodule Tycho.Seeds do
   end
 
   # The mean can be carried by a few seeds: say so when the seeds do not agree.
-  defp disagree(%{paired: true, p: p} = c, stats) when p > 1 - stats.confidence do
+  defp disagree(%{paired: true, p: p} = c, stats) when p > 1 - stats.told do
     against = if c.better == c.other, do: c.losses, else: c.wins
 
     if against > 0,

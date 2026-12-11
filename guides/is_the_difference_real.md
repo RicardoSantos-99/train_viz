@@ -51,13 +51,20 @@ configuration shares the machine alike, and their times compare.
 Each configuration is compared with the first (or `baseline:`), on the last epoch's
 value of the metric (`value: :best` for the best epoch):
 
-* "adam 0.04 is better than sgd in 20 of 20 seeds, by 0.131 to 0.185 of
-  validation_loss (95% interval of the mean gain)": the interval of the mean gain
-  excludes zero;
+* "adam 0.04 is better than sgd in 20 of 20 seeds, by 0.127 to 0.189 of
+  validation_loss (95% interval of the mean gain, for the 2 comparisons together)": the
+  interval of the mean gain excludes zero;
 * "The difference between sgd and adam is within the seeds' noise: adam is better in 15
   of 20 seeds, and the mean gain is between −0.013 and 0.081": it does not. When the
   count of wins is lopsided anyway, the verdict adds what the sign test sees;
 * "Too few seeds to compare...": fewer than three seeds with a value in both.
+
+With many configurations some win by luck: of ten equally good ones, in one comparison out of
+three some would look better or worse than the baseline if each were judged on its own. So the
+intervals hold for all the comparisons together, and each one more asks for a larger
+difference, or for more seeds. A configuration 1 standard deviation better was found in half
+of the cases with 10 seeds when it was the only one, in 30% among four and in 13% among ten.
+To choose among many, narrow them down first, and compare the few left on new seeds.
 
 It also says which runs diverged or failed (left out of the numbers), when the mean
 rests on a few seeds against the others, and when one configuration takes noticeably

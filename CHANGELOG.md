@@ -18,12 +18,23 @@ it, and those that were wrong too often were fixed.
   learn; **vanishing gradients** and **frozen layers** of layers frozen on purpose; **spikes**
   and a **noisy loss** in long healthy trainings with small batches.
 * **Overconfident, underconfident or off in places** was said of nine in ten perfectly
-  calibrated models with 300 examples, as with so few no ECE is near 0. `Tycho.Calibration` now takes chance into account (`chance`), says when there are
-  too few examples to tell (`within_chance`), and suggests a temperature only when it is
-  beyond chance too.
+  calibrated models with 300 examples, as with so few no ECE is near 0. `Tycho.Calibration`
+  now takes chance into account (`chance`), says when there are too few examples to tell
+  (`within_chance`), and suggests a temperature only when it is beyond chance too.
 * **Test rows also in the training set**, critical, and duplicated rows, in tables with so few
   different values that equal rows are other people. `Tycho.Data` estimates how many chance
   makes (`by_chance`) and makes a note of them.
+* **Probably mislabeled** was said of up to 27% of the examples where every label was right and
+  the classes overlap (customers who leave, patients who get better). It now takes a label that
+  in most epochs had less than 20%: about 2% there, and where the classes are well apart 85%
+  to 98% of the ones it names were flipped on purpose. `Tycho.Examples` has a table of how
+  far to trust it.
+* **Better than the baseline**: of ten equally good configurations, `Tycho.Seeds` called some
+  better or worse in one comparison out of three. The intervals now hold for all of them
+  together, and the verdict says so.
+* **Served worst by** named a group by chance in up to 70% of the cases with 60 small groups:
+  it now takes into account how many there are, and when the worst one has too few examples to
+  tell, says that.
 * **Target values far from the others** in every normal target with many rows: the limit goes
   up with the rows. **Drift** because of a single huge value in a small test set.
 
