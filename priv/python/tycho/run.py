@@ -1067,9 +1067,14 @@ def _rows(x):
 
 def _label(v):
     """A class index from an index or a one-hot row."""
-    if isinstance(v, (list, tuple)):
-        return max(range(len(v)), key=lambda j: v[j])
-    return int(v)
+    if not isinstance(v, (list, tuple)):
+        return int(v)
+    if len(v) == 1:
+        return int(v[0])
+    if min(v) < 0 or abs(sum(v) - 1) > 0.01:
+        raise ValueError("labels: %d columns that are not one-hot (several labels a row, or "
+                         "several numbers): give one label at a time" % len(v))
+    return max(range(len(v)), key=lambda j: v[j])
 
 
 def _softmax(row):

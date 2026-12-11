@@ -247,6 +247,8 @@ defmodule Tycho.Flight do
       predicted = predict.(state, x)
       classes = opts[:classes] && Enum.map(opts[:classes], &to_string/1)
       classes? = match?(%Nx.Tensor{shape: {_, k}} when k > 1, predicted)
+      # Several labels or several numbers a row are not one answer.
+      one? = not match?(%Nx.Tensor{}, y) or Tycho.Args.targets(y) != :columns
       losses = per_example.(y, predicted) |> Nx.to_flat_list()
       n = length(losses)
       total = leaves(grad.(state, x, y))
@@ -262,8 +264,8 @@ defmodule Tycho.Flight do
             input: input(x, i),
             share: if(length2 > 0, do: dot(g, total) / length2, else: 0.0),
             norm: :math.sqrt(dot(g, g)),
-            target: y |> answer(i, classes) |> as_class(classes?, classes),
-            prediction: answer(predicted, i, classes)
+            target: if(one?, do: y |> answer(i, classes) |> as_class(classes?, classes)),
+            prediction: if(one?, do: answer(predicted, i, classes))
           }
         end
 

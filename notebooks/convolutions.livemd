@@ -178,10 +178,10 @@ digits written in a way the 6000 training images do not cover well.
 
 **The hard examples.** The same categories as in the
 [hard examples notebook](hard_examples.livemd), with the digits drawn. *Easy* holds over
-nine in ten of the 1000 followed. *Probably mislabeled* has a couple of dozen: most are
-digits a human would hesitate on too, and a few are real mistakes in MNIST itself. In
-our runs, row 2720 comes first: labeled 3, plainly a 7, and predicted 7 with 99%
-confidence from the first epoch.
+nine in ten of the 1000 followed. *Probably mislabeled* has fewer than ten: some are
+digits a human would hesitate on too, and some are real mistakes in MNIST itself. In
+our runs, row 2720 was always the first or the second: labeled 3, plainly a 7. The ones
+that are only hard are in *Forgotten* and *Unstable*, a dozen or two in each.
 
 **The embeddings.** In `input`, the raw pixels, only the ones stand apart (a single
 stroke is unlike any other digit); the rest overlap. In `relu_2`, the last layer before

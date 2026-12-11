@@ -140,21 +140,31 @@ defmodule Tycho.Embeddings do
   @doc """
   How points are colored: `{:classes, [index]}` for one-hot or integer labels (up to 20
   distinct, or any number with `classes?`: someone who names the classes says that there
-  are classes), `{:values, [number]}` otherwise.
+  are classes), `{:values, [number]}` otherwise. Of several values per row (several labels, or
+  an autoencoder's own input), the first: give `y[[.., 2]]` for another.
   """
   def labels(y, classes? \\ false)
 
-  def labels(%Nx.Tensor{shape: {_, k}} = y, _classes?) when k > 1,
-    do: {:classes, y |> Nx.argmax(axis: 1) |> Nx.to_list()}
-
   def labels(%Nx.Tensor{} = y, classes?) do
+    flat = Nx.reshape(y, {Nx.axis_size(y, 0), :auto})
+
+    case Tycho.Args.targets(y) do
+      :column -> column_labels(flat, classes?)
+      :classes -> {:classes, flat |> Nx.argmax(axis: 1) |> Nx.to_list()}
+      :columns -> {:values, numbers(Nx.to_list(flat[[.., 0]]))}
+    end
+  end
+
+  defp column_labels(y, classes?) do
     values = y |> Nx.flatten() |> Nx.to_list()
 
     if Enum.all?(values, &(is_number(&1) and &1 == round(&1))) and
          (classes? or length(Enum.uniq(values)) <= 20),
        do: {:classes, Enum.map(values, &round/1)},
-       else: {:values, Enum.map(values, &if(is_number(&1), do: &1 * 1.0, else: &1))}
+       else: {:values, numbers(values)}
   end
+
+  defp numbers(values), do: Enum.map(values, &if(is_number(&1), do: &1 * 1.0, else: &1))
 
   @doc """
   One frame: for each layer, the 2D and 3D projections (`p2`, `p3`, aligned with the

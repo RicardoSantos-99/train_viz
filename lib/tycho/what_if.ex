@@ -813,10 +813,10 @@ defmodule Tycho.WhatIf do
   end
 
   defp kind(y) do
-    case Nx.shape(y) do
-      {_} -> if Nx.Type.float?(Nx.type(y)) and not integral?(y), do: :number, else: :class
-      {_, 1} -> if Nx.Type.float?(Nx.type(y)) and not integral?(y), do: :number, else: :class
-      _ -> :class
+    case Tycho.Args.targets(y) do
+      :column -> if Nx.Type.float?(Nx.type(y)) and not integral?(y), do: :number, else: :class
+      :classes -> :class
+      :columns -> :number
     end
   end
 
@@ -826,14 +826,11 @@ defmodule Tycho.WhatIf do
   defp labels(:number, _y), do: nil
 
   defp labels(:class, y) do
-    case Nx.shape(y) do
-      {_, k} when k > 1 -> Nx.argmax(y, axis: 1)
-      _ -> y |> Nx.reshape({:auto}) |> Nx.as_type(:s64)
-    end
+    y |> Tycho.Examples.labels!("Tycho.WhatIf.examples/6") |> Nx.tensor(type: :s64)
   end
 
   # Higher is better: the probability of the right class (an answer is right when it
-  # is above every other class's), or minus the squared error.
+  # is above every other class's), or minus the squared error (its mean, of several).
   defp score(:class, model, state, x, y) do
     probs = Tycho.Predict.build(model).(state, x)
     right = labels(:class, y)
@@ -844,8 +841,9 @@ defmodule Tycho.WhatIf do
   end
 
   defp score(:number, model, state, x, y) do
-    out = Tycho.Predict.run(model).(state, x) |> Nx.as_type(:f32) |> Nx.reshape({:auto})
-    Nx.negate(Nx.pow(Nx.subtract(out, Nx.reshape(y, {:auto})), 2))
+    rows = {Nx.axis_size(y, 0), :auto}
+    out = Tycho.Predict.run(model).(state, x) |> Nx.as_type(:f32) |> Nx.reshape(rows)
+    out |> Nx.subtract(Nx.reshape(y, rows)) |> Nx.pow(2) |> Nx.mean(axes: [1]) |> Nx.negate()
   end
 
   @doc false

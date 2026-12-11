@@ -153,6 +153,11 @@ class RunTest(unittest.TestCase):
             run.examples([2], probs=[[0.5, 0.5]])
         with self.assertRaisesRegex(ValueError, "index"):
             run.examples([0], probs=[[0.5, 0.5]], index=[1, 2])
+        # One column is the index; several that are not one-hot are no class.
+        self.assertEqual(run.examples([[1], [0]], probs=[[0.5, 0.5]] * 2)["label"], [1, 0])
+        for bad in [[1, 1, 0], [0.3, -2.0, 1.5], [0, 0, 0]]:
+            with self.assertRaisesRegex(ValueError, "3 columns that are not one-hot"):
+                run.examples([bad], probs=[[0.2, 0.3, 0.5]])
 
     def test_what_if(self):
         def training(path, what_if=None):
@@ -400,6 +405,23 @@ class RunTest(unittest.TestCase):
                               ({"windo": 50}, ValueError)]:
             with self.assertRaises(error, msg=repr(flight)):
                 Run("x", path=self.path, git=False).start(flight=flight)
+
+    @unittest.skipUnless(HAS_TORCH, "PyTorch is not installed")
+    def test_answers_of_several_columns(self):
+        import torch
+        from tycho.flight import explain
+
+        torch.manual_seed(0)
+        model, x = torch.nn.Linear(4, 3), torch.randn(5, 4)
+        answers = lambda y, loss: [(e["target"], type(e["prediction"])) for e in
+                                   read(explain(model, loss, (x, y)))["examples"]]
+        mse, ce = torch.nn.functional.mse_loss, torch.nn.functional.cross_entropy
+        read = lambda r: {str(k): [{str(a): b for a, b in e.items()} for e in v]
+                          if str(k) == "examples" else v for k, v in r.items()}
+        self.assertEqual(answers(torch.eye(3)[[2, 0, 1, 1, 0]], ce),
+                         [(c, int) for c in [2, 0, 1, 1, 0]])
+        # Three numbers a row are not one class.
+        self.assertEqual(answers(torch.randn(5, 3), mse), [(None, type(None))] * 5)
 
     @unittest.skipUnless(HAS_TORCH, "PyTorch is not installed")
     def test_loss_spikes_taken_apart(self):

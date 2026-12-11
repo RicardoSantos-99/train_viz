@@ -35,6 +35,14 @@ it, and those that were wrong too often were fixed.
 * **Served worst by** named a group by chance in up to 70% of the cases with 60 small groups:
   it now takes into account how many there are, and when the worst one has too few examples to
   tell, says that.
+* **A `y` with several columns that are not one-hot** (several labels a row, several numbers,
+  an autoencoder) was read as one class per row, the column with the largest value: an
+  autoencoder had "unbalanced classes", three numbers to predict had "only one class in
+  training", and six good labels were "underconfident". Now `Tycho.Data` checks `x` and says
+  that `y` was not checked, the slices measure one output and say which (`output:`),
+  `Tycho.WhatIf.examples/6` takes the mean squared error of the row, and what needs a class,
+  such as the calibration or the confusion matrix, raises and says how to give one label at a
+  time. The same for the labels given to `run.examples` and the flight recorder in Python.
 * **Target values far from the others** in every normal target with many rows: the limit goes
   up with the rows. **Drift** because of a single huge value in a small test set.
 

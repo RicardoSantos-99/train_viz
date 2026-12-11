@@ -97,10 +97,26 @@ defmodule Tycho.Examples do
   @doc false
   def labels!(y, who \\ "Tycho.Examples")
 
-  def labels!(%Nx.Tensor{shape: {_, k}} = y, _who) when k > 1,
-    do: y |> Nx.argmax(axis: 1) |> Nx.to_list()
-
   def labels!(%Nx.Tensor{} = y, who) do
+    n = Nx.axis_size(y, 0)
+
+    case Tycho.Args.targets(y) do
+      :column ->
+        indices!(y, who)
+
+      :classes ->
+        y |> Nx.reshape({n, :auto}) |> Nx.argmax(axis: 1) |> Nx.to_list()
+
+      :columns ->
+        raise ArgumentError,
+              "#{who} needs one class per row, and y has #{div(Nx.size(y), n)} columns that are " <>
+                "not one-hot: several labels a row, or several numbers. Give one label at a " <>
+                "time, y[[.., 0]], with that column of the model's output, " <>
+                "Axon.nx(model, & &1[[.., 0..0]]); for numbers, see Tycho.Regression"
+    end
+  end
+
+  defp indices!(y, who) do
     values = y |> Nx.flatten() |> Nx.to_list()
 
     case Enum.find(values, &(not (is_number(&1) and &1 >= 0 and &1 == round(&1)))) do

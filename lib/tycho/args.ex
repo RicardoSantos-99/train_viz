@@ -80,6 +80,42 @@ defmodule Tycho.Args do
   def tensor!(other, name),
     do: raise(ArgumentError, "#{name} must be a tensor, got: #{inspect(other, limit: 5)}")
 
+  @doc """
+  What the targets `y` hold: `:column` (one value per row), `:classes` (a column per class:
+  one-hot rows, or rows of shares that add up to 1) or `:columns` (several values per row,
+  that do not say one class: several labels, or several numbers).
+  """
+  def targets(%Nx.Tensor{} = y) do
+    n = Nx.axis_size(y, 0)
+    flat = y |> Nx.reshape({n, :auto}) |> Nx.as_type(:f32)
+
+    cond do
+      Nx.axis_size(flat, 1) == 1 -> :column
+      shares?(flat) or one_up?(flat) -> :classes
+      true -> :columns
+    end
+  end
+
+  defp shares?(t) do
+    positive = t |> Nx.greater_equal(0) |> Nx.all()
+    off = t |> Nx.sum(axes: [1]) |> Nx.subtract(1) |> Nx.abs()
+    positive |> Nx.logical_and(off |> Nx.less(0.01) |> Nx.all()) |> true?()
+  end
+
+  # Two values in all, the higher one once per row: -1 and 1, say.
+  defp one_up?(t) do
+    top = Nx.reduce_max(t)
+    up = Nx.equal(t, top)
+
+    up
+    |> Nx.logical_or(Nx.equal(t, Nx.reduce_min(t)))
+    |> Nx.all()
+    |> Nx.logical_and(up |> Nx.sum(axes: [1]) |> Nx.equal(1) |> Nx.all())
+    |> true?()
+  end
+
+  defp true?(t), do: Nx.to_number(t) == 1
+
   @doc "Raises unless `x` and `y` have as many rows."
   def same_rows!(x, y, names \\ {"x", "y"})
   def same_rows!(_x, nil, _names), do: :ok

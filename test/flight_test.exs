@@ -43,6 +43,24 @@ defmodule Tycho.FlightTest do
     assert text =~ "donate_state?: true"
   end
 
+  test "several labels or numbers a row are not one answer" do
+    model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(3)
+    {x, _} = Nx.Random.normal(Nx.Random.key(1), shape: {4, 3})
+    state = model |> Axon.build() |> elem(0) |> then(& &1.(x, Axon.ModelState.empty()))
+    spike = %{step: 31, epoch: 0, loss: 9.0, median: 1.0, ratio: 9.0, window: []}
+
+    answers = fn y ->
+      spike = Map.put(spike, :flight, %{index: 30, batch: {x, y}, model_state: state})
+      r = Flight.explain(spike, model, :mean_squared_error)
+      r.examples |> Enum.sort_by(& &1.row) |> Enum.map(&{&1.target, is_number(&1.prediction)})
+    end
+
+    assert answers.(Nx.tensor([[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, 1, 0]])) ==
+             [{1, true}, {0, true}, {2, true}, {1, true}]
+
+    assert answers.(x) == List.duplicate({nil, false}, 4)
+  end
+
   test "a spike keeps its batch, and the outlier carries the step's gradient" do
     {_x, _y, train} = data()
     model = model()

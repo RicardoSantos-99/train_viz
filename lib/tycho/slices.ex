@@ -23,7 +23,8 @@ defmodule Tycho.Slices do
 
   For a classifier, the share of examples it gets wrong (the error rate); for a
   regression, the mean absolute error. The task is guessed from `y` (class indices or
-  one-hot rows: classification; other numbers: regression); `task:` says it.
+  one-hot rows: classification; other numbers: regression); `task:` says it. Of a target with
+  several columns that are not one-hot, the first is measured (`output:` for another).
 
   Another error can be measured, the larger the worse: `error:` takes a function of a
   prediction and its truth, followed during training too, and `metric:` its name. It may be
@@ -228,7 +229,7 @@ defmodule Tycho.Slices do
 
     %{
       task: task,
-      metric: metric!(opts[:metric], task, rate?, error),
+      metric: metric!(opts[:metric], task, rate?, error) <> output_text(y, task, opts),
       error: error,
       rate?: rate?,
       n: n,
@@ -298,6 +299,15 @@ defmodule Tycho.Slices do
   defp metric!(other, _, _, _),
     do: raise(ArgumentError, "metric: expects the name of the error, got: #{inspect(other)}")
 
+  # Of a target with several columns, one is measured: which.
+  defp output_text(%Nx.Tensor{} = y, :regression, opts) do
+    if opts[:metric] == nil and Nx.size(y) > Nx.axis_size(y, 0),
+      do: " (output #{Keyword.get(opts, :output, 0)})",
+      else: ""
+  end
+
+  defp output_text(_y, _task, _opts), do: ""
+
   defp default_by(:classification), do: [:class]
   defp default_by(:regression), do: [:target]
   defp default_by(nil), do: []
@@ -354,11 +364,14 @@ defmodule Tycho.Slices do
       )
 
   defp task!(y, :auto, named?) do
-    case Nx.shape(y) do
-      {_, k} when k > 1 ->
+    case Tycho.Args.targets(y) do
+      :classes ->
         :classification
 
-      _ ->
+      :columns ->
+        :regression
+
+      :column ->
         values = y |> Nx.flatten() |> Nx.to_list()
 
         if Enum.all?(values, &(is_number(&1) and &1 >= 0 and &1 == round(&1))) and

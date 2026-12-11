@@ -45,6 +45,10 @@ defmodule Tycho.Data do
       target), a long tail, and each feature's correlation with it (Pearson and
       Spearman): one near ±1 gives the target away.
 
+  A `y` with several columns that are not one-hot (several labels a row, several numbers, the
+  input itself for an autoencoder) is not checked, and the report says so: give one column at
+  a time.
+
   Rows are compared byte for byte: a duplicate is an exact copy. Near copies are found by
   comparing each image with its own neighbors: it is one when its nearest is much closer than
   the next ones allow, for images as varied as these. It takes at least 500 images, and it
@@ -365,6 +369,8 @@ defmodule Tycho.Data do
       tokens: tokens,
       names: names,
       classes: classes(labels, test_labels, opts[:classes]),
+      # Several labels, or several numbers, in each row: not checked.
+      outputs: if(y != nil and labels == nil and targets == nil, do: several(y)),
       # 0.0, 1.0, 2.0 rooms: read as classes, and perhaps they are amounts.
       amounts:
         labels != nil and not named? and opts[:task] != :classification and Nx.rank(y) == 1 and
@@ -503,11 +509,19 @@ defmodule Tycho.Data do
 
   # Named classes are classes, however many.
   defp labels_or_targets(y, task, named?) do
-    case Embeddings.labels(y, named? or task == :classification) do
-      {:classes, labels} -> {labels, nil}
-      _ when task == :classification -> {nil, nil}
-      _ -> {nil, target_values(y)}
+    if Tycho.Args.targets(y) == :columns do
+      {nil, nil}
+    else
+      case Embeddings.labels(y, named? or task == :classification) do
+        {:classes, labels} -> {labels, nil}
+        _ when task == :classification -> {nil, nil}
+        _ -> {nil, target_values(y)}
+      end
     end
+  end
+
+  defp several(y) do
+    if Tycho.Args.targets(y) == :columns, do: div(Nx.size(y), Nx.axis_size(y, 0))
   end
 
   defp target_values(y) do
@@ -1462,11 +1476,27 @@ defmodule Tycho.Data do
       &target_capped_findings/1,
       &target_outlier_findings/1,
       &target_shift_findings/1,
-      &target_skew_findings/1
+      &target_skew_findings/1,
+      &outputs_findings/1
     ]
     |> Enum.flat_map(& &1.(r))
     |> Enum.sort_by(&level_order(&1.level))
   end
+
+  defp outputs_findings(%{outputs: k}) when is_integer(k) do
+    [
+      finding(
+        "several_outputs",
+        "info",
+        "The targets were not checked",
+        "y has #{k} columns that are not one-hot: several labels a row, or several numbers. " <>
+          "Only x was looked at.",
+        "To check them, give one at a time: y[[.., 0]]."
+      )
+    ]
+  end
+
+  defp outputs_findings(_), do: []
 
   defp level_order("critical"), do: 0
   defp level_order("warning"), do: 1

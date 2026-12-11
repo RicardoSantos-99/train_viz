@@ -122,14 +122,15 @@ def explain(model, loss_fn, batch, classes=None):
                     g = grad(loss)
                     dots.append(dot(g, total))
                     norms[i] = math.sqrt(dot(g, g))
+            one = _one_answer(y)
             examples = [{
                 _A("row"): i,
                 _A("index"): None if index is None else index[i],
                 _A("loss"): float(loss.detach()),
                 _A("share"): dots[i] / length2 if length2 > 0 else 0.0,
                 _A("norm"): norms.get(i),
-                _A("target"): _answer(y, i, classes, out),
-                _A("prediction"): _answer(out.detach(), i, classes),
+                _A("target"): _answer(y, i, classes, out) if one else None,
+                _A("prediction"): _answer(out.detach(), i, classes) if one else None,
                 _A("input"): _input(x, i),
             } for i, loss in enumerate(losses)]
     finally:
@@ -177,6 +178,14 @@ def _batch(batch):
         if len(index) != len(x):
             raise ValueError("batch: %d indices for %d rows" % (len(index), len(x)))
     return x, y, index
+
+
+def _one_answer(y):
+    """Several labels, or several numbers, a row are not one answer: one-hot rows are."""
+    if y.dim() < 2 or y[0].numel() == 1:
+        return True
+    rows = y.detach().float().reshape(len(y), -1)
+    return bool((rows >= 0).all()) and bool(((rows.sum(1) - 1).abs() < 0.01).all())
 
 
 def _answer(t, i, classes, out=None):
