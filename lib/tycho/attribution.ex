@@ -171,8 +171,17 @@ defmodule Tycho.Attribution do
         method: method,
         probabilities: probs
       })
+      |> answered!()
     end
   end
+
+  defp answered!(%{score: score}) when score in [:nan, nil] do
+    raise ArgumentError,
+          "the model gives no number for this example (NaN): did the training diverge, or is " <>
+            "there one in x?"
+  end
+
+  defp answered!(result), do: result
 
   # What is explained, and the column of the output when it is a number.
   defp output!(:regression, nil), do: {:probabilities, 0}

@@ -179,6 +179,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           layers: layers,
           key: a.key + 1,
           max: max,
+          error: nil,
           snapshots: History.push(a.snapshots, snap, max),
           pending: [snap | a.pending]
         )
@@ -221,6 +222,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
           probs =
             snap.params
             |> a.predict.(example)
+            |> Tycho.Args.finite!("the probabilities")
             |> Nx.to_flat_list()
             |> Enum.map(&Float.round(&1, 4))
 

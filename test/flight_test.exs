@@ -212,6 +212,51 @@ defmodule Tycho.FlightTest do
     end
   end
 
+  test "a gradient too large to square still has its shares" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(1), shape: {8, 3})
+    x = Nx.indexed_put(x, Nx.tensor([[4, 0]]), Nx.tensor([1.0e25]))
+    y = Nx.broadcast(0.0, {8, 1})
+    model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(1)
+    kernel = Nx.broadcast(1.0, {3, 1})
+    state = Axon.ModelState.new(%{"dense_0" => %{"kernel" => kernel, "bias" => Nx.tensor([0.0])}})
+
+    spike = fn x ->
+      flight = %{batch: {x, y}, index: 1, model_state: state}
+
+      %{
+        run: nil,
+        epoch: 0,
+        step: 9,
+        median: 1.0,
+        ratio: 9.0,
+        loss: 9.0,
+        window: [],
+        flight: flight
+      }
+    end
+
+    r = Flight.explain(spike.(x), model, :mean_absolute_error)
+    assert [%{row: 4, share: share, norm: norm} | _] = r.examples
+    assert_in_delta share, 1.0, 1.0e-5
+    assert_in_delta norm / 1.0e25, 1.0, 1.0e-5
+    assert [%{name: "dense_0", norm: norm}] = r.layers
+    assert_in_delta norm / 1.0e25, 1.0, 1.0e-5
+
+    broken = Nx.indexed_put(x, Nx.tensor([[4, 0]]), Nx.tensor([:nan]))
+
+    assert_raise ArgumentError, ~r/gradient is not all numbers/, fn ->
+      Flight.explain(spike.(broken), model, :mean_absolute_error)
+    end
+
+    # One taken apart in Python, as an older version of the package sends it.
+    shares =
+      for {s, i} <- Enum.with_index([:nan, 0.5]), do: %{row: i, index: nil, loss: 1.0, share: s}
+
+    x = %{n: 2, examples: shares, median_loss: 1.0, layers: [%{name: "d", norm: :infinity}]}
+    r = Flight.explain(%{spike.(y) | flight: %{index: 1, explained: x}})
+    assert [%{row: 1}, %{row: 0, share: +0.0}] = r.examples
+  end
+
   test "the options it refuses" do
     loop =
       Axon.Loop.trainer(model(), :mean_squared_error, :adam, log: 0, seed: 0)

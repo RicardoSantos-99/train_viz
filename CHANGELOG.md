@@ -43,6 +43,15 @@ it, and those that were wrong too often were fixed.
   `Tycho.WhatIf.examples/6` takes the mean squared error of the row, and what needs a class,
   such as the calibration or the confusion matrix, raises and says how to give one label at a
   time. The same for the labels given to `run.examples` and the flight recorder in Python.
+* **It holds back, it goes too far** was said of up to 37% of the best possible predictors
+  (300 examples, a target with a long tail), as the larger errors of the larger predictions
+  lean one way or the other by luck. Now 1% or less.
+* **No better than always saying the average**, a warning, was said of up to 16% of the models
+  with 60 examples that do explain a fifth of the variance. With too few examples to tell, it
+  says that, in a note.
+* **What mattered** in a search gave 0.87, of 1, to a hyperparameter that does nothing, with 5
+  trials and five choices. It now takes off what chance would tell, and sees what is best in
+  the middle of its range, as a learning rate is: 0.21 before, 0.85 now.
 * **Target values far from the others** in every normal target with many rows: the limit goes
   up with the rows. **Drift** because of a single huge value in a small test set.
 
@@ -58,8 +67,44 @@ it, and those that were wrong too often were fixed.
 * A numeric target read as classes (`2.0`, `3.0` rooms): the findings on the classes say how to
   tell it otherwise.
 
+**Broke, or lost something**
+
+* **A recording cut halfway through a write** (the node went down, the disk was full) could not
+  be read any more, all of it, nor the folder it was in listed, once a note was added or
+  another training recorded to the same file. The half event is now taken off first. A file
+  that is damaged some other way is read up to there, with a warning, and
+  `Tycho.record/2` no longer writes into a file that is not a recording.
+* **A training stopped halfway and started again** under the same name, with `record:`: the
+  first recording went on with the events of the second, and became a run of 8 epochs,
+  completed, that never was. Each recording is now of its own training, and the one that was
+  stopped is `:interrupted`.
+* **The same cell evaluated again**: Histograms, Confusion, Decision, Compare and Curves went on
+  with the epochs of the training before it. The histograms compared the weights with those
+  that the other training started from, Compare added up the epochs of both and Curves drew
+  one curve over the other. They start over, as the others did.
+* **When the weights or the loss become NaN or infinite**, Compare, Examples and Boundary stopped
+  following the training, Health and Diagnosis did when it came back from it, and Histograms
+  and the attribution of a number stopped drawing. What breaks says so in words (instead of
+  "bad argument in arithmetic expression"), goes on with the next good epoch, and
+  `Tycho.Landscape` leaves those epochs out of the path and names them (`broken`).
+  `Tycho.Kino.Progress` showed the last loss that was a number, as if all was well.
+* `%Axon.ModelState{}` given as `params:` to `Tycho.emit/2`, in a loop without `Tycho.Axon`,
+  broke Health and Diagnosis.
+* A full disk stops the recording, with a message, and not the recorder with a crash.
+* **Python**: a full disk raised in `run.step()` and ended the training. The processes of a
+  distributed training all wrote to the same file, one over the other: the first one writes.
+  A run started again counts its steps from 0.
+
 **Other fixes**
 
+* `Tycho.LRFinder` stopped at step 11 when the loss starts close to 0, where 4 times the
+  lowest one is reached by chance.
+* `Tycho.Seeds` said "too few seeds, run more" of a configuration that diverges with nearly all of
+  them, and took a NaN returned by the function for a failure.
+* `Tycho.Remote.tail/2` with `from: :end` followed nothing at all when it began while an event
+  was being written.
+* A spike of the loss from an input so large that the square of its gradient does not fit in
+  32 bits could not be taken apart by `Tycho.Flight`.
 * After a loss above some 10⁹, the steps that followed were reported with impossible losses (a
   squared error of -48): they are only the rounding of Axon's running mean, and are left out.
 

@@ -15,7 +15,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
     Listens to **every** run (that is the point of the widget). Each one is identified by
     the `run:` given to `Tycho.Axon.attach/2`; the `hyperparams:` show up in the table
-    and in the tooltip.
+    and in the tooltip. Trained again under the same name, a run replaces what it had.
 
     Options:
       * `:metrics`: which metrics to plot, one chart each (default `["loss", "accuracy"]`);
@@ -49,6 +49,28 @@ if Code.ensure_loaded?(Kino.VegaLite) do
 
       {:ok, state} = Kino.start_child({Agent, fn -> %{} end})
 
+      # What each chart holds, newest first, to draw it again without a run. Drawing from
+      # one process keeps it in step with the charts when several runs train at once.
+      {:ok, drawn} = Kino.start_child({Agent, fn -> %{} end})
+
+      draw = fn points ->
+        points = Enum.filter(points, &charts[&1.metric])
+
+        Agent.update(drawn, fn held ->
+          Enum.reduce(points, held, fn %{metric: m} = p, held ->
+            p = Map.delete(p, :metric)
+            Kino.VegaLite.push(charts[m], p, window: window)
+            Map.update(held, m, {1, [p]}, &hold(&1, p, window))
+          end)
+        end)
+      end
+
+      show_table = fn rows, columns ->
+        # Markdown and not Kino.DataTable: replacing a JS widget every epoch (which may
+        # last milliseconds) triggers a race in Livebook's channel and freezes the page.
+        Kino.Frame.render(table, Kino.Markdown.new(markdown(rows, columns)))
+      end
+
       only = opts[:runs] && MapSet.new(opts[:runs], &to_string/1)
 
       Tycho.listen(
@@ -63,6 +85,20 @@ if Code.ensure_loaded?(Kino.VegaLite) do
             :skip ->
               :ok
 
+            %{type: :start} ->
+              known = Agent.get(state, &Map.has_key?(&1, name))
+
+              if known and not Tycho.Kino.Curves.goes_on?(meta) do
+                {rows, columns} =
+                  Agent.get_and_update(state, fn s ->
+                    s = Map.delete(s, name)
+                    {{summary(s, metrics), columns(s, metrics)}, s}
+                  end)
+
+                Agent.update(drawn, &without(&1, name, charts, window))
+                show_table.(rows, columns)
+              end
+
             %{type: :step, step: step} ->
               points =
                 Agent.get_and_update(
@@ -70,9 +106,7 @@ if Code.ensure_loaded?(Kino.VegaLite) do
                   &record(&1, name, hyper, measurements, step, alpha, modes)
                 )
 
-              for %{metric: m} = p <- points, c = charts[m] do
-                Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
-              end
+              draw.(points)
 
             %{type: :epoch} ->
               {points, rows, columns} =
@@ -82,13 +116,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
                   {{points, summary(s, metrics), columns(s, metrics)}, s}
                 end)
 
-              for %{metric: m} = p <- points, c = charts[m] do
-                Kino.VegaLite.push(c, Map.delete(p, :metric), window: window)
-              end
-
-              # Markdown and not Kino.DataTable: replacing a JS widget every epoch (which may
-              # last milliseconds) triggers a race in Livebook's channel and freezes the page.
-              Kino.Frame.render(table, Kino.Markdown.new(markdown(rows, columns)))
+              draw.(points)
+              show_table.(rows, columns)
 
             _ ->
               :ok
@@ -98,6 +127,19 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       )
 
       Kino.Layout.grid(Enum.map(metrics, &charts[&1]) ++ [table])
+    end
+
+    # Trimmed once in a while: as many as twice the window are kept.
+    defp hold({n, points}, p, window) when n < 2 * window, do: {n + 1, [p | points]}
+    defp hold({_, points}, p, window), do: {window, [p | Enum.take(points, window - 1)]}
+
+    defp without(held, name, charts, window) do
+      Map.new(held, fn {m, {_, points}} ->
+        points = points |> Enum.take(window) |> Enum.reject(&(&1.run == name))
+        Kino.VegaLite.clear(charts[m])
+        Kino.VegaLite.push_many(charts[m], Enum.reverse(points), window: window)
+        {m, {length(points), points}}
+      end)
     end
 
     defp entry(state, name, hyper, modes) do
@@ -169,26 +211,34 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       current = entry(state, name, hyper, modes)
 
       {points, current} =
-        Enum.map_reduce(measurements, current, fn {m, v}, acc ->
+        Enum.flat_map_reduce(measurements, current, fn {m, v}, acc ->
           m = to_string(m)
-          smooth = alpha * Map.get(acc.smooth, m, v) + (1 - alpha) * v
+          acc = %{acc | last: Map.put(acc.last, m, v)}
 
-          acc = %{
-            acc
-            | smooth: Map.put(acc.smooth, m, smooth),
-              last: Map.put(acc.last, m, v),
-              best: Map.update(acc.best, m, v, &better(m, &1, v, acc.modes))
-          }
+          # NaN and infinity are the last value, as the table says, and no point of the curve.
+          if is_number(v) do
+            smooth = alpha * Map.get(acc.smooth, m, v) + (1 - alpha) * v
 
-          {%{
-             metric: m,
-             run: name,
-             step: step,
-             raw: v,
-             smooth: smooth,
-             split: "train",
-             hyper: describe(hyper)
-           }, acc}
+            acc = %{
+              acc
+              | smooth: Map.put(acc.smooth, m, smooth),
+                best: Map.update(acc.best, m, v, &better(m, &1, v, acc.modes))
+            }
+
+            {[
+               %{
+                 metric: m,
+                 run: name,
+                 step: step,
+                 raw: v,
+                 smooth: smooth,
+                 split: "train",
+                 hyper: describe(hyper)
+               }
+             ], acc}
+          else
+            {[], acc}
+          end
         end)
 
       {points, Map.put(state, name, %{current | step: step})}

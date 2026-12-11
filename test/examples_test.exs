@@ -88,6 +88,27 @@ defmodule Tycho.ExamplesTest do
     assert Enum.at(strict.examples, 5).category == :never_learned
   end
 
+  test "an epoch of NaN says nothing of the examples; a row of NaN is its own" do
+    nan = Nx.broadcast(Nx.tensor(:nan, type: :f32), {3, 2})
+    good = Nx.tensor([[0.9, 0.1], [0.2, 0.8], [0.3, 0.7]])
+    one = Nx.concatenate([good[0..1], nan[0..0]])
+    at = fn probs, e -> probs |> Examples.observe([0, 1, 1]) |> Map.put(:epoch, e) end
+
+    # The model broke at the end: what each example was until then.
+    until = Enum.map(0..4, &at.(good, &1))
+    broken = until ++ [at.(nan, 5), at.(nan, 6)]
+    result = Examples.analyze(broken, [0, 1, 1], [0, 1, 2])
+    assert result == Examples.analyze(until, [0, 1, 1], [0, 1, 2])
+    assert result.epochs == [0, 1, 2, 3, 4] and Enum.all?(result.examples, & &1.right)
+    assert Examples.analyze([at.(nan, 0)], [0, 1, 1], [0, 1, 2]).epochs == []
+
+    # One row of x is NaN: no answer, and no suspicion about its label.
+    obs = at.(one, 0)
+    assert obs.predicted == [0, 1, nil] and List.last(obs.p) == nil and not Examples.broken?(obs)
+    e = Examples.analyze([obs, at.(one, 1)], [0, 1, 1], [0, 1, 2]).examples |> List.last()
+    assert e.category == :never_learned and e.right == false and e.confidence == nil
+  end
+
   test "analyze with no epochs yet" do
     result = Examples.analyze([], [0, 1], [0, 1])
     assert result.epochs == [] and length(result.examples) == 2
@@ -182,6 +203,21 @@ defmodule Tycho.ExamplesTest do
     end
 
     Tycho.Examples.stop(tracker)
+  end
+
+  test "examples observed elsewhere, while the model gives NaN" do
+    event = fn p, epoch ->
+      n = length(p)
+      ex = %{index: Enum.to_list(0..(n - 1)), label: [0, 0], predicted: [0, 0]}
+      ex = Map.merge(ex, %{p: p, margin: p, confidence: p})
+      Examples.from_event(%{type: :examples, epoch: epoch, examples: ex}) |> elem(2)
+    end
+
+    # Python writes NaN as an atom; an argmax of NaN is class 0, which says nothing.
+    assert %{p: [0.9, nil], predicted: [0, nil], confidence: [0.9, nil]} = event.([0.9, :nan], 0)
+    good = event.([0.9, 0.8], 0)
+    all = [good, event.([:nan, :nan], 1), event.([nil, nil], 2)]
+    assert Examples.analyze(all, [0, 0], [0, 1]) == Examples.analyze([good], [0, 0], [0, 1])
   end
 
   test "where the classes overlap, a label less likely than the other is no mistake" do

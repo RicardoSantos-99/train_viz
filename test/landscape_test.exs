@@ -148,6 +148,26 @@ defmodule Tycho.LandscapeTest do
     assert Enum.all?(result.runs, fn r -> length(r.points) == 5 end)
   end
 
+  test "epochs whose weights broke are left out, and said" do
+    good = for t <- 0..4, do: params([[1.0 + t, 2.0], [3.0, 4.0 - t * t]], [0.0, 0.0])
+    bad = for v <- [:nan, :infinity, 1.0e30], do: params([[v, 2.0], [3.0, 4.0]], [0.0, 0.0])
+    opts = [evaluate: bowl(1.0), resolution: 3]
+
+    r = Landscape.compute([a: good ++ bad, b: bad], opts)
+
+    assert r.broken ==
+             for(e <- 5..7, do: %{run: :a, epoch: e}) ++ for(e <- 0..2, do: %{run: :b, epoch: e})
+
+    assert [%{run: :a, points: points}] = r.runs
+    assert length(points) == 5 and r.origin == %{run: :a, epoch: 4}
+    assert r.loss == Landscape.compute([a: good], opts).loss
+    assert Landscape.compute([a: good], opts).broken == []
+
+    assert_raise ArgumentError, ~r/in any epoch: did the training diverge/, fn ->
+      Landscape.compute(bad, opts)
+    end
+  end
+
   test "the progress callback is called once per row" do
     epochs = for t <- 0..3, do: params([[t * 1.0, 0.0], [0.0, t * 1.0]], [0.0, 0.0])
     me = self()

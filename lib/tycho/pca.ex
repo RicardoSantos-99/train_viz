@@ -17,6 +17,7 @@ defmodule Tycho.PCA do
   """
   def fit(x, k) do
     x = x |> Nx.as_type(:f32) |> then(&Nx.reshape(&1, {Nx.axis_size(&1, 0), :auto}))
+    Tycho.Args.finite!(x, "the values")
     {n, d} = Nx.shape(x)
     centered = Nx.subtract(x, Nx.mean(x, axes: [0]))
     total = centered |> Nx.pow(2) |> Nx.sum() |> Nx.to_number()

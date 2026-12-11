@@ -263,7 +263,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     @impl true
     def handle_cast(:start, ctx) do
       broadcast_event(ctx, "reset", %{})
-      {:noreply, assign(ctx, observations: [], pending: [], stats: nil)}
+      {:noreply, assign(ctx, observations: [], pending: [], stats: nil, error: nil)}
     end
 
     def handle_cast({:examples, meta}, ctx) do
@@ -314,10 +314,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
 
         {:noreply, add(ctx, obs)}
       rescue
-        e ->
-          message = Exception.message(e)
-          broadcast_event(ctx, "error", %{message: message})
-          {:noreply, assign(ctx, error: message)}
+        e -> {:noreply, fail(ctx, Exception.message(e))}
       end
     end
 
@@ -349,12 +346,25 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     defp add(ctx, obs) do
-      ctx
-      |> assign(
-        observations: [obs | ctx.assigns.observations],
-        pending: [obs | ctx.assigns.pending]
-      )
-      |> schedule()
+      if Examples.broken?(obs) do
+        fail(
+          ctx,
+          "Epoch #{obs.epoch} is left out: its predictions are not numbers (NaN). Did the training diverge?"
+        )
+      else
+        ctx
+        |> assign(
+          observations: [obs | ctx.assigns.observations],
+          pending: [obs | ctx.assigns.pending],
+          error: nil
+        )
+        |> schedule()
+      end
+    end
+
+    defp fail(ctx, message) do
+      broadcast_event(ctx, "error", %{message: message})
+      assign(ctx, error: message)
     end
 
     defp schedule(%{assigns: %{scheduled: true}} = ctx), do: ctx

@@ -227,8 +227,15 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp rate(state, _, _), do: state
 
     defp metrics(state, measurements) do
-      numbers = for {k, v} <- measurements, is_number(v), into: %{}, do: {to_string(k), v}
-      %{state | metrics: Map.merge(state.metrics, numbers)}
+      # A loss that became NaN is the latest one, and what there is to know: the last number
+      # before it would say that all is well.
+      latest =
+        for {k, v} <- measurements,
+            is_number(v) or v in [:nan, :infinity, :neg_infinity],
+            into: %{},
+            do: {to_string(k), v}
+
+      %{state | metrics: Map.merge(state.metrics, latest)}
     end
 
     @doc false

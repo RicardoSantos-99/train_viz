@@ -42,7 +42,9 @@ defmodule Tycho.Landscape do
   A list of epochs for a single run, or a map (or keyword list) `run => epochs`. Each
   epoch is a parameter map (as in the `:params` of epoch events, or an
   `Axon.ModelState`) or `%{epoch: n, params: params}`, in training order. Runs must
-  share the same architecture; the others are left out and listed in `skipped`.
+  share the same architecture; the others are left out and listed in `skipped`. So are the
+  epochs whose weights broke (NaN, infinite, or too large to measure a distance with), in
+  `broken`.
 
   ## Options
 
@@ -63,12 +65,12 @@ defmodule Tycho.Landscape do
 
   ## Result
 
-  `%{plane, a, b, loss, explained, origin, runs, skipped}`: `a` and `b` are the grid
+  `%{plane, a, b, loss, explained, origin, runs, skipped, broken}`: `a` and `b` are the grid
   coordinates, `loss` a list of rows (one per `b`, one value per `a`; `nil` where the
   loss is not finite), `explained` the fraction of the movement along each PCA direction
   (`nil` for random planes), `origin` `%{run, epoch}`, and every point of `runs` has the
   epoch's coordinates and its real loss (the weights are seldom exactly on the plane, so
-  it may differ from the surface under it).
+  it may differ from the surface under it). `broken` has the `%{run, epoch}` left out.
   """
 
   @samples 512
@@ -83,7 +85,8 @@ defmodule Tycho.Landscape do
   @doc "Computes the landscape (see the moduledoc)."
   def compute(trajectories, opts) do
     evaluate = evaluator(opts)
-    {runs, skipped} = trajectories |> normalize() |> compatible(opts)
+    {runs, broken} = trajectories |> normalize() |> whole()
+    {runs, skipped} = compatible(runs, opts)
     plane = plane(runs, opts)
 
     paths =
@@ -108,7 +111,8 @@ defmodule Tycho.Landscape do
       explained: plane.explained,
       origin: plane.center,
       runs: paths,
-      skipped: skipped
+      skipped: skipped,
+      broken: broken
     }
     |> Map.put(:__plane__, plane)
   end
@@ -172,6 +176,38 @@ defmodule Tycho.Landscape do
   @doc false
   def data(%{__struct__: Axon.ModelState, data: data}), do: data
   def data(params), do: params
+
+  # Without the epochs that have no place on a plane.
+  defp whole(runs) do
+    {kept, broken} =
+      Enum.map_reduce(runs, [], fn {run, epochs}, broken ->
+        {ok, no} = Enum.split_with(epochs, &whole?(&1.params))
+        {{run, ok}, broken ++ Enum.map(no, &%{run: run, epoch: &1.epoch})}
+      end)
+
+    kept = Enum.reject(kept, fn {_, epochs} -> epochs == [] end)
+
+    if kept == [] and broken != [],
+      do:
+        raise(
+          ArgumentError,
+          "the weights are not all numbers (NaN or infinite) in any epoch: did the training diverge?"
+        )
+
+    {kept, broken}
+  end
+
+  @doc false
+  # Finite weights whose squares still fit in an f32.
+  def whole?(params) do
+    params
+    |> data()
+    |> leaves([])
+    |> Enum.all?(fn {_, t} ->
+      norm = Tycho.Linalg.norm(t)
+      is_number(norm) and norm < 1.0e18
+    end)
+  end
 
   # Runs with the same parameters as the first one (the :center run when given).
   defp compatible([], _), do: raise(ArgumentError, "no trajectory to draw")

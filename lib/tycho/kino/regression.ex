@@ -181,6 +181,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         assign(ctx,
           observations: [obs | ctx.assigns.observations],
           pending: [obs | ctx.assigns.pending],
+          error: nil,
           run: run
         )
 

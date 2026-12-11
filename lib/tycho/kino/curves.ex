@@ -12,6 +12,8 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         label says how many epochs it has not improved, the usual sign of overfitting when
         the training curve keeps improving.
 
+    A training that starts (its `:start` event) clears what was drawn before it.
+
     Options: `:window` (points kept in the step chart, default 2000), `:run`, `:id`
     (default `:tycho_curves`) and `:modes`: which way a metric is better when neither its
     name nor the run (`modes:` of `Tycho.Axon.attach/2`) says: `modes: [regret: :min]`.
@@ -42,6 +44,10 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       Tycho.listen(
         id,
         fn
+          _measurements, %{type: :start} = meta ->
+            # A training that goes on from an epoch keeps the curves until there.
+            unless goes_on?(meta), do: clear(chart, state)
+
           measurements, %{type: :step, step: step} ->
             points =
               for {name, v} <- measurements, do: %{step: step, metric: to_string(name), value: v}
@@ -59,6 +65,22 @@ if Code.ensure_loaded?(Kino.VegaLite) do
       )
 
       Kino.Layout.grid([chart, frame])
+    end
+
+    @doc false
+    # Whether a training starts from where another stopped (a resumed state).
+    def goes_on?(meta), do: is_integer(meta[:epoch]) and meta[:epoch] > 0
+
+    defp clear(chart, state) do
+      Kino.VegaLite.clear(chart)
+
+      charts =
+        Agent.get_and_update(state, fn s ->
+          {Enum.map(s, fn {_, c} -> c.chart end),
+           Map.new(s, fn {base, c} -> {base, %{chart: c.chart, last: -1, best: nil}} end)}
+        end)
+
+      for c <- charts, dataset <- ["curves", "best"], do: Kino.VegaLite.clear(c, dataset: dataset)
     end
 
     @doc false

@@ -100,6 +100,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       Tycho.listen(
         id,
         fn
+          _measurements, %{type: :start} ->
+            Tycho.Kino.Relay.cast(relay, :start)
+
           _measurements, %{type: :epoch, params: params} = meta ->
             msg = {:params, Map.get(meta, :epoch), params, Map.get(meta, :gradients)}
             Tycho.Kino.Relay.cast(relay, msg, :epoch)
@@ -277,6 +280,12 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @impl true
+    # Another training: its first epoch is what its weights are compared with.
+    def handle_cast(:start, ctx) do
+      broadcast_event(ctx, "reset", %{})
+      {:noreply, assign(ctx, history: [], previous: nil, previous_epoch: nil)}
+    end
+
     def handle_cast({:params, epoch, params, gradients}, ctx) do
       {snap, kernels} = snapshot(epoch, params, gradients, ctx.assigns)
       broadcast_event(ctx, "snapshot", snap)

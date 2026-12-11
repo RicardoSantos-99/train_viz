@@ -59,6 +59,7 @@ defmodule Tycho.Conv do
   At most `max_out` filters and `max_in` input channels are kept.
   """
   def filters(kernel, opts \\ []) do
+    Tycho.Args.finite!(kernel, "the weights")
     {kh, kw, cin, cout} = Nx.shape(kernel)
     shown_in = min(cin, Keyword.get(opts, :max_in, 16))
     shown_out = min(cout, Keyword.get(opts, :max_out, 64))
@@ -133,6 +134,7 @@ defmodule Tycho.Conv do
   end
 
   defp encode_map(layer, t, max) do
+    Tycho.Args.finite!(t, "the outputs of #{layer.name}")
     {1, h, w, c} = Nx.shape(t)
     shown = min(c, max)
 

@@ -8,6 +8,18 @@ defmodule TychoTest do
     refute Tycho.better?("validation_accuracy", 0.7, 0.8)
   end
 
+  test "emit/2 gives the weights as a map, also those that come as Axon's state" do
+    me = self()
+    Tycho.listen(:state_test, fn _, meta -> send(me, {:got, meta}) end)
+    data = %{"d" => %{"kernel" => Nx.tensor([1.0])}}
+    state = Axon.ModelState.new(data)
+    Tycho.emit(%{}, %{type: :epoch, params: state, gradients: state})
+    assert_received {:got, %{params: ^data, gradients: ^data}}
+    Tycho.emit(%{}, %{type: :epoch, params: data})
+    assert_received {:got, %{params: ^data}}
+    Tycho.stop(:state_test)
+  end
+
   test "one listener per id and run: other runs live side by side, the same one is replaced" do
     me = self()
     to = fn tag -> fn _m, meta -> send(me, {tag, meta.run}) end end

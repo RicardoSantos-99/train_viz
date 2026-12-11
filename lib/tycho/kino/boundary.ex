@@ -83,11 +83,18 @@ if Code.ensure_loaded?(Kino.VegaLite) do
         [w1, w2] = Nx.to_flat_list(k)
         b = Nx.to_number(b[0])
 
-        if abs(w2) > 1.0e-9 do
-          for {x1, i} <- [{min1, 0}, {max1, 1}], do: %{x1: x1, x2: -(w1 * x1 + b) / w2, order: i}
-        else
-          x1 = if abs(w1) > 1.0e-9, do: -b / w1, else: min1
-          [%{x1: x1, x2: min2, order: 0}, %{x1: x1, x2: max2, order: 1}]
+        cond do
+          # NaN or infinite weights have no line: the last one stays.
+          not Enum.all?([w1, w2, b], &is_number/1) ->
+            nil
+
+          abs(w2) > 1.0e-9 ->
+            for {x1, i} <- [{min1, 0}, {max1, 1}],
+                do: %{x1: x1, x2: -(w1 * x1 + b) / w2, order: i}
+
+          true ->
+            x1 = if abs(w1) > 1.0e-9, do: -b / w1, else: min1
+            [%{x1: x1, x2: min2, order: 0}, %{x1: x1, x2: max2, order: 1}]
         end
       else
         _ -> nil

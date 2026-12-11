@@ -387,6 +387,7 @@ defmodule Tycho.Manifold do
   @doc false
   def distances(x) do
     x = x |> Nx.as_type(:f32) |> then(&Nx.reshape(&1, {Nx.axis_size(&1, 0), :auto}))
+    Tycho.Args.finite!(x, "the values")
     norms = x |> Nx.pow(2) |> Nx.sum(axes: [1]) |> Nx.to_list()
     gram = x |> Linalg.dot(Nx.transpose(x)) |> Nx.to_list()
 

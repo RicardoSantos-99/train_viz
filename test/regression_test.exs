@@ -209,6 +209,35 @@ defmodule Tycho.RegressionTest do
                Regression.find(Nx.tensor([:nan, 1.0]), [1.0, 2.0]).findings
     end
 
+    test "few rows do not tell whether it beats the average, and many tell that it hardly does" do
+      # The best there is to say: it explains 4% of the variance.
+      {says, is} = {&(50 + 2 * &1.other), &(50 + 2 * &1.other + 2 * &1.noise)}
+
+      assert %{level: "info", title: title} = points(120) |> found(says, is) |> get("no_better")
+      assert title == "Too few examples to tell if it beats the average"
+
+      assert %{level: "info", title: title} = points(9000) |> found(says, is) |> get("no_better")
+      assert title == "Little better than always saying the average"
+    end
+
+    test "an error that grows with the prediction is no reason to say that it holds back" do
+      :rand.seed(:exsss, {5, 6, 7})
+
+      # The mean of a lognormal given x is the best answer there is. A few of its largest
+      # errors lean one way or the other, by luck.
+      said =
+        for _ <- 1..60 do
+          {p, y} =
+            for(_ <- 1..300, do: :rand.normal())
+            |> Enum.map(&{:math.exp(&1 + 0.125), :math.exp(&1 + 0.5 * :rand.normal())})
+            |> Enum.unzip()
+
+          Regression.find(p, y).findings |> Enum.map(& &1.id)
+        end
+
+      assert Enum.count(said, &("holds_back" in &1 or "goes_too_far" in &1)) <= 3
+    end
+
     test "an error that was lower before" do
       data = points(300)
       y = Enum.map(data, &(&1.p + &1.noise))

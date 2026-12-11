@@ -286,6 +286,10 @@ defmodule Tycho.HealthTest do
     assert "nan_weights" in ids(s)
     # sorted: critical first
     assert hd(Health.alerts(s)).level == "critical"
+
+    # Taken back to a checkpoint: they are numbers again.
+    s = Health.observe(s, %{}, %{type: :epoch, epoch: 3, params: k.([0.1, 0.2])})
+    refute "nan_weights" in ids(s)
   end
 
   test "dead neurons: a note from a quarter of a layer, a warning from half, or where told" do

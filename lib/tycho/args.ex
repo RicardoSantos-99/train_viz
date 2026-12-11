@@ -157,6 +157,23 @@ defmodule Tycho.Args do
         do: if(times[name] > 1, do: "#{name} (column #{i})", else: name)
   end
 
+  @doc """
+  The tensor, or an error that says what it means when some of it is NaN or infinite: the
+  arithmetic that would fail further on says nothing to who reads it.
+  """
+  def finite!(%Nx.Tensor{} = t, what) do
+    odd = t |> Nx.is_nan() |> Nx.logical_or(Nx.is_infinity(t)) |> Nx.any() |> Nx.to_number()
+
+    if odd == 1,
+      do:
+        raise(
+          ArgumentError,
+          "#{what} are not all numbers (NaN or infinite): did the training diverge?"
+        )
+
+    t
+  end
+
   defp rows(%Nx.Tensor{shape: {}}), do: 1
   defp rows(t), do: Nx.axis_size(t, 0)
 

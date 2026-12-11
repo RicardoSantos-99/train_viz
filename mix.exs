@@ -11,6 +11,7 @@ defmodule Tycho.MixProject do
       elixir: "~> 1.15",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
+      test_ignore_filters: [&String.starts_with?(&1, "test/support/")],
       description:
         "Watch, diagnose and steer neural network training in Elixir: live widgets for " <>
           "Livebook, findings that say what went wrong, and what-if experiments on a " <>

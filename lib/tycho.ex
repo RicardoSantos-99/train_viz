@@ -27,10 +27,20 @@ defmodule Tycho do
   Emits a training event. A `:start` event also clears what `Tycho.Control` was asked of
   the run before it started: a training stopped by a button trains again when its cell is
   evaluated again.
+
+  An `%Axon.ModelState{}` given as `:params` or `:gradients` goes out as the map of weights in
+  it, which is what every listener reads.
   """
   def emit(measurements, metadata) when is_map(measurements) and is_map(metadata) do
     if Map.get(metadata, :type) == :start, do: Tycho.Control.reset(Map.get(metadata, :run))
-    relay(measurements, metadata)
+    relay(measurements, metadata |> weights(:params) |> weights(:gradients))
+  end
+
+  defp weights(metadata, key) do
+    case metadata do
+      %{^key => %{__struct__: Axon.ModelState, data: data}} -> %{metadata | key => data}
+      _ -> metadata
+    end
   end
 
   @doc false

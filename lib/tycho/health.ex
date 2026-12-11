@@ -712,7 +712,8 @@ defmodule Tycho.Health do
           "Lower the learning rate and clip the gradients; check the data for NaN or huge values."
         )
       else
-        state
+        # A training taken back to before it.
+        resolve(state, "nan_weights")
       end
 
     ratios =
@@ -720,8 +721,11 @@ defmodule Tycho.Health do
           n not in broken,
           prev = state.previous[n],
           prev && prev.shape == k.shape,
+          # NaN when the epoch before was the broken one: a training taken back to before it.
+          change = Tycho.Linalg.distance(k, prev),
+          is_number(change),
           into: %{} do
-        {n, Tycho.Linalg.distance(k, prev) / max(norms[n], 1.0e-12)}
+        {n, change / max(norms[n], 1.0e-12)}
       end
 
     still =

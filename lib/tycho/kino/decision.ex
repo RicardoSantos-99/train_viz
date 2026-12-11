@@ -80,6 +80,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       Tycho.listen(
         id,
         fn
+          _measurements, %{type: :start} ->
+            Kino.JS.Live.cast(widget, :start)
+
           _measurements, %{type: :epoch, params: params} = meta ->
             layers = Tycho.Kino.Graph.layers(params, order)
             Kino.JS.Live.cast(widget, {:snapshot, Map.get(meta, :epoch), layers})
@@ -102,6 +105,11 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @impl true
+    def handle_cast(:start, ctx) do
+      broadcast_event(ctx, "reset", %{})
+      {:noreply, assign(ctx, history: [])}
+    end
+
     def handle_cast({:snapshot, epoch, layers}, ctx) do
       snap = %{epoch: epoch, layers: layers}
       broadcast_event(ctx, "snapshot", snap)

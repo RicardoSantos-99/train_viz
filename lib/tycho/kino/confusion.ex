@@ -100,6 +100,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
       Tycho.listen(
         id,
         fn
+          _measurements, %{type: :start} ->
+            Tycho.Kino.Relay.cast(relay, :start)
+
           _measurements, %{type: :epoch, params: params} = meta ->
             Tycho.Kino.Relay.cast(relay, {:params, Map.get(meta, :epoch), params}, :epoch)
 
@@ -141,14 +144,22 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     end
 
     @impl true
+    def handle_cast(:start, ctx) do
+      broadcast_event(ctx, "reset", %{})
+      {:noreply, assign(ctx, history: [], error: nil)}
+    end
+
     def handle_cast({:params, epoch, params}, ctx) do
       probs = ctx.assigns.predict.(params, ctx.assigns.x)
       labels = ctx.assigns.client.labels
       Tycho.Predict.check_classes!(labels, Nx.axis_size(probs, 1), "Tycho.Kino.Confusion")
+      Tycho.Args.finite!(probs, "the probabilities")
       snap = snapshot(epoch, probs)
       broadcast_event(ctx, "snapshot", snap)
       max = ctx.assigns.client.max_history
-      {:noreply, update(ctx, :history, &Tycho.History.push(&1, snap, max))}
+
+      {:noreply,
+       ctx |> assign(error: nil) |> update(:history, &Tycho.History.push(&1, snap, max))}
     rescue
       e ->
         message = "could not predict: " <> Exception.message(e)

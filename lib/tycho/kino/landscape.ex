@@ -245,7 +245,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp live_point(%{assigns: %{plane: nil}} = ctx, _run, _snap), do: ctx
 
     defp live_point(%{assigns: %{plane: plane}} = ctx, run, %{epoch: epoch, params: params}) do
-      if Landscape.spec(params) == plane.spec do
+      if Landscape.spec(params) == plane.spec and Landscape.whole?(params) do
         {a, b} = Landscape.project(plane, params)
         loss = ctx.assigns.evaluate.(params)
         point = %{epoch: epoch, a: a, b: b, loss: if(is_number(loss), do: loss)}
@@ -271,7 +271,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     defp start_points(ctx, run, plane) do
       case ctx.assigns.runs[run] do
         %{snaps: snaps} ->
-          for %{epoch: nil, params: params} <- Enum.reverse(snaps) do
+          for %{epoch: nil, params: params} <- Enum.reverse(snaps), Landscape.whole?(params) do
             {a, b} = Landscape.project(plane, params)
             loss = ctx.assigns.evaluate.(params)
             %{epoch: nil, a: a, b: b, loss: if(is_number(loss), do: loss)}
@@ -314,7 +314,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         explained: result.explained,
         origin: %{run: label(result.origin.run), epoch: result.origin.epoch},
         runs: Enum.map(result.runs, &%{run: label(&1.run), points: &1.points}),
-        skipped: Enum.map(result.skipped, &label/1)
+        skipped: Enum.map(result.skipped, &label/1),
+        broken: Enum.map(result.broken, &%{run: label(&1.run), epoch: &1.epoch})
       }
     end
 

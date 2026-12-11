@@ -133,7 +133,7 @@ defmodule Tycho.Examples do
   @doc """
   One epoch's observation of the examples, from the model's probabilities (`{n, classes}`,
   rows summing to 1) and the labels (class indices): `%{p, margin, predicted,
-  confidence}`, lists with one value per example.
+  confidence}`, lists with one value per example (`nil` where the model gives NaN).
   """
   def observe(probs, labels) do
     {n, k} = Nx.shape(probs)
@@ -155,13 +155,23 @@ defmodule Tycho.Examples do
       |> Nx.select(Nx.Constants.neg_infinity(:f32), logp)
       |> Nx.reduce_max(axes: [1])
 
+    p = numbers(p)
+
     %{
-      p: Nx.to_flat_list(p),
-      margin: own |> Nx.subtract(other) |> Nx.to_flat_list(),
-      predicted: probs |> Nx.argmax(axis: 1) |> Nx.to_flat_list(),
-      confidence: probs |> Nx.reduce_max(axes: [1]) |> Nx.to_flat_list()
+      p: p,
+      margin: own |> Nx.subtract(other) |> numbers(),
+      # A row of NaN has no highest one.
+      predicted:
+        probs |> Nx.argmax(axis: 1) |> Nx.to_flat_list() |> Enum.zip_with(p, &if(&2, do: &1)),
+      confidence: probs |> Nx.reduce_max(axes: [1]) |> numbers()
     }
   end
+
+  defp numbers(t), do: t |> Nx.to_flat_list() |> Enum.map(&if(is_number(&1), do: &1))
+
+  @doc false
+  # Not one prediction that is a number: what broke is the model, and no example is to blame.
+  def broken?(%{p: p}), do: p != [] and not Enum.any?(p, &is_number/1)
 
   @doc """
   The analysis of a list of observations (oldest first, each `observe/2`'s result with
@@ -177,13 +187,15 @@ defmodule Tycho.Examples do
   end, `predicted` and `confidence` the last prediction, `mean` and `variability` the
   mean and standard deviation of the probability of its label, `correctness` the share of
   epochs it was right, `p` that probability epoch by epoch and `history` the predicted
-  class epoch by epoch.
+  class epoch by epoch. An epoch whose predictions are all NaN is left out: it is the model
+  that broke.
 
   Options: `:confident` (0.5) and `:easy` (0.1), see the moduledoc.
   """
   def analyze(observations, labels, indices, opts \\ []) do
     confident = Keyword.get(opts, :confident, 0.5)
     easy = Keyword.get(opts, :easy, 0.1)
+    observations = Enum.reject(observations, &broken?/1)
     epochs = Enum.map(observations, & &1.epoch)
     count = length(epochs)
     easy_by = Enum.at(epochs, max(0, ceil(easy * count) - 1))
@@ -232,6 +244,8 @@ defmodule Tycho.Examples do
 
   defp example(index, label, epochs, p, margin, predicted, confidence, confident, easy_by) do
     right = Enum.map(predicted, &(&1 == label))
+    said = Enum.filter(p, &is_number/1)
+    margin = Enum.filter(margin, &is_number/1)
     n = length(epochs)
     last_right = List.last(right) || false
     forgets = right |> Enum.chunk_every(2, 1, :discard) |> Enum.count(&(&1 == [true, false]))
@@ -249,12 +263,12 @@ defmodule Tycho.Examples do
       end
 
     aum = mean(margin)
-    mean_p = mean(p)
+    mean_p = mean(said)
     final_confidence = List.last(confidence)
 
     suspect? =
-      n > 0 and aum < 0 and median(p) < @unlikely and
-        (last_right or final_confidence >= confident)
+      said != [] and aum < 0 and median(said) < @unlikely and
+        (last_right or (is_number(final_confidence) and final_confidence >= confident))
 
     example = %{
       index: index,
@@ -268,7 +282,7 @@ defmodule Tycho.Examples do
       predicted: List.last(predicted),
       confidence: final_confidence,
       mean: mean_p,
-      variability: std(p, mean_p),
+      variability: std(said, mean_p),
       correctness: if(n > 0, do: Enum.count(right, & &1) / n, else: 0.0),
       p: p,
       history: predicted
@@ -452,12 +466,15 @@ defmodule Tycho.Examples do
 
     if Enum.all?(columns, &(is_list(&1) and length(&1) == n)) and
          Enum.all?(labels, &is_integer/1) do
+      p = Enum.map(ex.p, &float/1)
+
       {labels, index,
        %{
          epoch: Map.get(meta, :epoch),
-         p: Enum.map(ex.p, &float/1),
+         p: p,
          margin: Enum.map(ex.margin, &float/1),
-         predicted: ex.predicted,
+         # Where the model gives NaN, no class is the highest (as observe/2 has it).
+         predicted: Enum.zip_with(ex.predicted, p, &if(&2, do: &1)),
          confidence: Enum.map(ex.confidence, &float/1)
        }}
     end
@@ -469,7 +486,7 @@ defmodule Tycho.Examples do
   # A margin of -inf (a probability of 0) comes as an atom from Python.
   defp float(:neg_infinity), do: -16.0
   defp float(:infinity), do: 16.0
-  defp float(_), do: 0.0
+  defp float(_), do: nil
 
   ## Using the result
 

@@ -121,7 +121,10 @@ defmodule Tycho.Flight do
 
     case spike[:flight] do
       %{explained: %{examples: [_ | _] = examples} = x} ->
-        ranked = Enum.sort_by(examples, &(-&1.share))
+        # A gradient that overflows has no shares.
+        number = &if(is_number(&1), do: &1, else: 0.0)
+        ranked = Enum.sort_by(examples, &(-number.(&1.share)))
+        ranked = for e <- ranked, do: %{e | share: number.(e.share)}
 
         head
         |> Map.merge(%{
@@ -129,7 +132,7 @@ defmodule Tycho.Flight do
           examples: ranked,
           carry: carry(ranked),
           median_loss: x.median_loss,
-          layers: Enum.sort_by(x.layers, &(-&1.norm))
+          layers: Enum.sort_by(x.layers, &(-number.(&1.norm)))
         })
         |> with_text()
         |> limited(opts[:limit])
@@ -252,18 +255,22 @@ defmodule Tycho.Flight do
       losses = per_example.(y, predicted) |> Nx.to_flat_list()
       n = length(losses)
       total = leaves(grad.(state, x, y))
+      # In units of its largest number: the square of a huge one (that of an outlier of
+      # the inputs) is more than 32 bits hold.
+      unit = largest!(total)
+      total = scaled(total, unit)
       length2 = dot(total, total)
 
       examples =
         for i <- 0..(n - 1) do
-          g = leaves(grad.(state, row(x, i), row(y, i)))
+          g = grad.(state, row(x, i), row(y, i)) |> leaves() |> scaled(unit)
 
           %{
             row: i,
             loss: Enum.at(losses, i),
             input: input(x, i),
             share: if(length2 > 0, do: dot(g, total) / length2, else: 0.0),
-            norm: :math.sqrt(dot(g, g)),
+            norm: unit * :math.sqrt(dot(g, g)),
             target: if(one?, do: y |> answer(i, classes) |> as_class(classes?, classes)),
             prediction: if(one?, do: answer(predicted, i, classes))
           }
@@ -280,7 +287,7 @@ defmodule Tycho.Flight do
           total
           |> Enum.group_by(fn {[layer | _], _} -> layer end, fn {_, t} -> t end)
           |> Enum.map(fn {layer, ts} ->
-            %{name: layer, norm: :math.sqrt(Enum.sum(Enum.map(ts, &sum_sq/1)))}
+            %{name: layer, norm: unit * :math.sqrt(Enum.sum(Enum.map(ts, &sum_sq/1)))}
           end)
           |> Enum.sort_by(&(-&1.norm))
       }
@@ -348,6 +355,32 @@ defmodule Tycho.Flight do
     end
 
     defp leaves(_, _), do: []
+
+    defp largest!(leaves) do
+      largest =
+        for {_, t} <- leaves, Nx.size(t) > 0, reduce: 0.0 do
+          m ->
+            case t |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number() do
+              v when is_number(v) and is_number(m) -> max(v, m)
+              _ -> :nan
+            end
+        end
+
+      cond do
+        largest == :nan ->
+          raise ArgumentError,
+                "the step's gradient is not all numbers (NaN or infinite): no example has a " <>
+                  "share of it. Look at the largest losses of its batch, and for NaN in its rows"
+
+        largest > 0 ->
+          largest
+
+        true ->
+          1.0
+      end
+    end
+
+    defp scaled(leaves, unit), do: for({path, t} <- leaves, do: {path, Nx.divide(t, unit)})
 
     defp dot(a, b) do
       Enum.zip_with(a, b, fn {_, x}, {_, y} -> Nx.sum(Nx.multiply(x, y)) |> Nx.to_number() end)

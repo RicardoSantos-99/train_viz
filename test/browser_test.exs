@@ -1,3 +1,5 @@
+Code.require_file("support/broken_training.exs", __DIR__)
+
 defmodule Tycho.BrowserTest do
   # Every widget's JavaScript, run in a real browser (headless Chrome): each widget is
   # fed real events, then opened twice in one page, as Tycho.Report pages are built:
@@ -535,6 +537,103 @@ defmodule Tycho.BrowserTest do
           last = result["widgets"]["#{kind}-last"]["content"],
           live != last,
           do: "#{kind}:\n  live: #{live}\n  last: #{last}"
+
+    assert differ == [], Enum.join(differ, "\n\n")
+  end
+
+  # "live" here goes on to the epoch where the training is well again, and "last" is what a
+  # page shows that opens while it is broken.
+  test "a training that turns into NaN breaks no widget's page", %{tmp_dir: dir} do
+    models = Tycho.BrokenTraining.models()
+
+    followed =
+      for {kind, model, new} <- Tycho.BrokenTraining.widgets(models),
+          %Kino.JS.Live{} = w <- [new.(id: {:broken, kind}, run: "broken #{model}")],
+          do: {kind, w}
+
+    first = Map.new(followed, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
+    flush()
+    for {name, model} <- models, do: Tycho.BrokenTraining.breaks(model, "broken #{name}")
+    Process.sleep(1_000)
+    last = Map.new(followed, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
+    for {name, model} <- models, do: Tycho.BrokenTraining.recovers(model, "broken #{name}")
+
+    events = collect(Map.new(followed, fn {kind, w} -> {w.ref, kind} end))
+    for {kind, _} <- followed, do: Tycho.stop({:broken, kind})
+    result = browse(dir, followed, first, last, events)
+
+    assert result["errors"] == [], Enum.join(result["errors"], "\n\n")
+
+    for {key, w} <- result["widgets"] do
+      assert w["painted"] > 0 or w["svgs"] > 0 or w["text"] > 0, "#{key} drew nothing"
+
+      # What is wrong, in words, and not where the arithmetic failed.
+      refute w["content"] =~ ~r/no function clause|bad argument|protocol|badarith/,
+             "#{key}: #{w["content"]}"
+    end
+
+    for {kind, _} <- followed do
+      w = result["widgets"]["#{kind}-live"]
+      assert w["complaint"] == nil, "#{kind} still says: #{w["complaint"]}"
+    end
+
+    broken = &result["widgets"]["#{&1}-last"]["content"]
+    assert broken.(:progress) =~ ~r/loss NaN.*val loss NaN/
+    assert broken.(:histograms) =~ "mean NaN"
+
+    for kind <- ~w(confusion calibration threshold embeddings examples attribution),
+        do: assert(broken.(kind) =~ "diverge", "#{kind} says nothing: #{broken.(kind)}")
+
+    assert result["widgets"]["landscape-live"]["content"] =~
+             "Left out (weights NaN, infinite or too large): epoch 2, epoch 3, epoch 4, epoch 5, epoch 6."
+  end
+
+  # The page was open when the cell ran again: it ends up as one opened after it.
+  test "a training that starts again, under the same name, on an open page", %{tmp_dir: dir} do
+    models = Tycho.BrokenTraining.models()
+
+    followed =
+      for {kind, model, new} <- Tycho.BrokenTraining.widgets(models),
+          %Kino.JS.Live{} = w <- [new.(id: {:again, kind}, run: "again #{model}")],
+          do: {kind, w}
+
+    train = fn seed, epochs ->
+      for {name, model} <- models do
+        params = Tycho.BrokenTraining.params(model, seed)
+        meta = %{run: "again #{name}", epochs: epochs, params: params, gradients: params}
+        Tycho.emit(%{}, Map.put(meta, :type, :start))
+
+        for e <- 0..(epochs - 1) do
+          numbers = %{"loss" => seed / (e + 1), "validation_loss" => seed / (e + 2)}
+          step = Map.drop(meta, [:params, :gradients])
+          Tycho.emit(numbers, Map.merge(step, %{type: :step, step: e + 1, epoch: e}))
+          Tycho.emit(numbers, Map.merge(meta, %{type: :epoch, epoch: e}))
+          Process.sleep(100)
+        end
+
+        Tycho.emit(%{}, %{type: :done, run: "again #{name}", epoch: epochs - 1})
+      end
+    end
+
+    train.(3, 4)
+    kinds = Map.new(followed, fn {kind, w} -> {w.ref, kind} end)
+    collect(kinds)
+    first = Map.new(followed, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
+    flush()
+    train.(7, 2)
+    events = collect(kinds)
+    last = Map.new(followed, fn {kind, w} -> {kind, connect(w, nil, 30_000)} end)
+    for {kind, _} <- followed, do: Tycho.stop({:again, kind})
+    result = browse(dir, followed, first, last, events)
+    assert result["errors"] == [], Enum.join(result["errors"], "\n\n")
+
+    differ =
+      for {kind, _} <- followed,
+          kind not in @own_pace,
+          live = result["widgets"]["#{kind}-live"],
+          last = result["widgets"]["#{kind}-last"],
+          live["content"] != last["content"],
+          do: "#{kind}:\n  live: #{live["content"]}\n  last: #{last["content"]}"
 
     assert differ == [], Enum.join(differ, "\n\n")
   end

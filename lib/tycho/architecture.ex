@@ -280,7 +280,8 @@ defmodule Tycho.Architecture do
   parameters, the mean and standard deviation of its weights (the kernel, or its largest
   tensor), a histogram of them (`{lo, hi, counts}`), and, when given, the size of the
   last update relative to the weights (`previous`: the parameters at the epoch before)
-  and the norm of the gradients (`gradients`, same layout as `params`).
+  and the norm of the gradients (`gradients`, same layout as `params`). What NaN or
+  infinite weights leave without a value is `nil`.
 
   Layers with more than #{@sample} weights are sampled with an even stride for the
   histogram, the mean and the standard deviation; norms use every weight.
@@ -292,14 +293,14 @@ defmodule Tycho.Architecture do
         into: %{} do
       {_, main} = Enum.max_by(tensors, fn {k, t} -> {k == "kernel", Nx.size(t)} end)
       flat = sample(main)
-      lo = Nx.to_number(Nx.reduce_min(flat))
-      hi = Nx.to_number(Nx.reduce_max(flat))
+      lo = number(Nx.reduce_min(flat))
+      hi = number(Nx.reduce_max(flat))
 
       stats = %{
         norm: norm(Enum.map(tensors, &elem(&1, 1))),
-        mean: Nx.to_number(Nx.mean(flat)),
-        std: Nx.to_number(Nx.standard_deviation(flat)),
-        hist: %{lo: lo, hi: hi, counts: histogram(flat, lo, hi)},
+        mean: number(Nx.mean(flat)),
+        std: number(Nx.standard_deviation(flat)),
+        hist: if(lo && hi, do: %{lo: lo, hi: hi, counts: histogram(flat, lo, hi)}),
         size: Enum.sum(for {_, t} <- tensors, do: Nx.size(t))
       }
 
@@ -345,12 +346,14 @@ defmodule Tycho.Architecture do
   defp norm(tensors) do
     tensors
     |> Enum.map(&(&1 |> Nx.as_type(:f32) |> Nx.pow(2) |> Nx.sum() |> Nx.to_number()))
-    |> Enum.sum()
-    |> safe_sqrt()
+    |> then(&if(Enum.all?(&1, fn x -> is_number(x) end), do: :math.sqrt(Enum.sum(&1))))
   end
 
-  defp safe_sqrt(x) when is_number(x) and x >= 0, do: :math.sqrt(x)
-  defp safe_sqrt(_), do: nil
+  # nil for NaN and infinities.
+  defp number(t) do
+    v = Nx.to_number(t)
+    if is_number(v), do: v
+  end
 
   defp sample(t) do
     flat = t |> Nx.as_type(:f32) |> Nx.flatten()
