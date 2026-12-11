@@ -116,6 +116,39 @@ defmodule Tycho.WhatIfTest do
     Tycho.stop(:what_if_test)
   end
 
+  test "the examples it changed, with several numbers to predict per row" do
+    {x, _} = Nx.Random.normal(Nx.Random.key(1), shape: {64, 3})
+    y = Nx.multiply(x, Nx.tensor([1.0, -2.0, 0.5]))
+    model = Axon.input("x", shape: {nil, 3}) |> Axon.dense(3)
+
+    build = fn variant ->
+      opt = Polaris.Optimizers.sgd(learning_rate: variant[:learning_rate] || 0.01)
+      Axon.Loop.trainer(model, :mean_squared_error, opt, log: 0, seed: 0)
+    end
+
+    data = fn variant ->
+      {order, _} = Nx.Random.shuffle(Nx.Random.key(variant[:seed] || 0), Nx.iota({64}))
+      Stream.zip(Nx.to_batched(Nx.take(x, order), 16), Nx.to_batched(Nx.take(y, order), 16))
+    end
+
+    attach = [model: model, loss: :mean_squared_error, validation: {x, y}]
+    fork = Fork.start(run: "several", build: build, data: data, attach: attach)
+    WhatIf.ask(fork, [learning_rate: 0.2], at: 1, epochs: 2, seeds: 3)
+
+    build.(%{})
+    |> Tycho.Axon.attach(run: "several", hyperparams: %{learning_rate: 0.01})
+    |> Axon.Loop.run(data.(%{}), Axon.ModelState.empty(), epochs: 2)
+
+    assert WhatIf.await(fork, 1, 120_000).verdict == :helped
+    # One score per row, its mean squared error: 20 times the rate learns them all better.
+    assert %{kind: :number, n: 64, improved: improved, worsened: 0} =
+             WhatIf.examples(fork, 1, model, x, y)
+
+    assert improved > 50
+    Fork.close(fork)
+    Tycho.stop(:what_if_test)
+  end
+
   test "the questions it refuses", c do
     fork = Fork.start(run: "r", build: c.build, data: c.data)
 
