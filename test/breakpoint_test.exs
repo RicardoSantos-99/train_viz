@@ -13,7 +13,8 @@ defmodule Tycho.BreakpointTest do
       model:
         Axon.input("x", shape: {nil, 2})
         |> Axon.dense(12, activation: :tanh)
-        |> Axon.dropout(rate: 0.2)
+        # Without a seed, the first loss is at times 5% above those that follow it.
+        |> Axon.dropout(rate: 0.2, seed: 2)
         |> Axon.dense(3, activation: :softmax)
     }
 
