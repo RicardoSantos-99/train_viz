@@ -216,7 +216,7 @@ state =
 **The average**: about 15% wrong at the end, on the test set.
 
 **By class**: 34% of the people who earn more than 50,000 are put under it, against about
-8% the other way. With three times fewer of them in training, the model leans to the
+9% the other way. With three times fewer of them in training, the model leans to the
 common answer. The finding "Served worst by class" says it in a line.
 
 **By sex**: men 19% wrong, women 8%. This is not the model being kinder to women: most
@@ -225,7 +225,7 @@ mistakes *among those who earn more*, which a cross of two groups answers (below
 
 **By marital status and relationship**: married people (husbands 27%, wives 24%) are
 where the errors are. Not a group the model treats badly, but where the answer is
-hardest: about half of them earn more than 50,000, against a few percent of people never
+hardest: 45% of them earn more than 50,000, against 5% of the people never
 married.
 
 **Slices found**: with no group named, the search lands on the same place first,

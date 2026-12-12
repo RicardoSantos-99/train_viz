@@ -787,6 +787,60 @@ defmodule Tycho.SlicesTest do
     names = for c <- 0..59, do: "c#{c}"
     assert Slices.setup!(x, y, [classes: names], "test").task == :classification
   end
+
+  test "what a user could get wrong is said in words, not measured as something else" do
+    {x, y, _} = planted(1)
+    labels = Nx.to_list(y)
+    probs = Nx.tensor(for c <- labels, do: for(k <- 0..2, do: if(k == c, do: 0.6, else: 0.2)))
+    with_label = fn v -> Nx.tensor(List.replace_at(Enum.map(labels, &(&1 * 1.0)), 0, v)) end
+
+    # A -1 or a 1.5 among class labels made it a regression on the first column.
+    for v <- [-1.0, 1.5] do
+      assert_raise ArgumentError,
+                   ~r/not a class \(they are counted from 0\).*task: :regression/,
+                   fn ->
+                     Slices.find(probs, with_label.(v), x)
+                   end
+    end
+
+    assert Slices.find(probs[[.., 0]], with_label.(1.5), x, task: :regression).task ==
+             :regression
+
+    # A label with no column was counted wrong every time.
+    assert_raise ArgumentError, ~r/a label is 3, but the predictions have 3 columns/, fn ->
+      Slices.find(probs, Nx.tensor(List.replace_at(labels, 0, 3)), x)
+    end
+
+    assert_raise ArgumentError, ~r/a label is 3/, fn ->
+      Slices.find(probs, Nx.tensor(List.replace_at(labels, 0, 3)), x, error: :log_loss)
+    end
+
+    assert_raise ArgumentError, ~r/the predictions have 100 rows, and x and y have 3000/, fn ->
+      Slices.find(probs[0..99], y, x)
+    end
+
+    # Nx before 1.0 has no tensor of 0 rows.
+    if empty =
+         (try do
+            Nx.iota({0, 3})
+          rescue
+            _ -> nil
+          end) do
+      assert_raise ArgumentError, ~r/x has no rows/, fn ->
+        Slices.find([], Nx.iota({0}), empty)
+      end
+    end
+
+    for {opt, v} <- [features: %{0 => "a"}, classes: %{0 => "a"}] do
+      assert_raise ArgumentError, ~r/#{opt}: must be the list of their names/, fn ->
+        Slices.find(probs, y, x, [{opt, v}])
+      end
+    end
+
+    assert_raise ArgumentError, ~r/discover: must be true or false, got: "yes"/, fn ->
+      Slices.find(probs, y, x, discover: "yes")
+    end
+  end
 end
 
 defmodule Tycho.Kino.SlicesTest do

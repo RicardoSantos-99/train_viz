@@ -120,7 +120,7 @@ defmodule Tycho.Slices do
 
   The rows of a group (`:group`) stay on the same side. **Say the groups if there are
   any**: with the rows split one by one, the positions of a game fall on both sides and
-  confirm whatever chance found (in simulations, 95 false slices of 100, against 1 when split
+  confirm whatever chance found (in simulations, 96 false slices of 100, against 2 when split
   by game). Searching on fewer rows also finds less: on a small set, `:group` alone is the
   better use of them. The split is always the same one.
 
@@ -165,7 +165,8 @@ defmodule Tycho.Slices do
   # per row). `y` is {:errors, list} when the errors are given, with no truth.
   def setup!(x, y, opts, who, indices \\ nil) do
     x = Tycho.Args.tensor!(x, "x")
-    n = Nx.axis_size(x, 0)
+    n = if Nx.rank(x) == 0, do: 0, else: Nx.axis_size(x, 0)
+    if n == 0, do: raise(ArgumentError, "x has no rows: there is nothing to measure")
     {task, truth} = truth!(y, x, opts, who)
     error = error!(opts[:error], task)
     # A count of examples that are wrong, shown as a percentage, or an amount?
@@ -175,8 +176,15 @@ defmodule Tycho.Slices do
     flat = if Nx.rank(x) == 2, do: Nx.backend_copy(x, Nx.BinaryBackend), else: x
     flat = Nx.reshape(flat, {n, :auto})
     columns = Nx.axis_size(flat, 1)
-    names = opts[:features] |> Tycho.Args.features(x) |> feature_names(columns)
-    classes = opts[:classes] && Enum.map(opts[:classes], &to_string/1)
+
+    names =
+      opts[:features]
+      |> Tycho.Args.names!("features")
+      |> Tycho.Args.features(x)
+      |> feature_names(columns)
+
+    classes =
+      opts[:classes] && Enum.map(Tycho.Args.names!(opts[:classes], "classes"), &to_string/1)
 
     text = text!(opts[:text], flat, indices, n, who)
 
@@ -203,6 +211,10 @@ defmodule Tycho.Slices do
       do: raise(ArgumentError, "top: must be a count, got: #{inspect(top)}")
 
     discover = Keyword.get(opts, :discover, :auto)
+
+    unless discover in [:auto, true, false],
+      do: raise(ArgumentError, "discover: must be true or false, got: #{inspect(discover)}")
+
     # A wide table is searched by one condition at a time (its pairs are millions), and
     # only when its columns have names: a pixel says nothing.
     wide? = columns > @max_columns
@@ -859,9 +871,25 @@ defmodule Tycho.Slices do
 
   defp predicted(predictions, truth) do
     case classes_or_scores(predictions, truth) do
-      %Nx.Tensor{} = scores -> answers(scores)
+      %Nx.Tensor{} = scores -> scores |> labels_fit!(truth) |> answers()
       classes -> classes
     end
+  end
+
+  # A label that no column stands for would be counted wrong every time, in silence.
+  defp labels_fit!(scores, truth) do
+    k = Nx.axis_size(scores, 1)
+    top = Enum.max(truth, fn -> 0 end)
+
+    if top >= k,
+      do:
+        raise(
+          ArgumentError,
+          "a label is #{top}, but the predictions have #{k} columns, one per class " <>
+            "(labels 0 to #{k - 1})"
+        )
+
+    scores
   end
 
   # A row with a NaN has no answer.
@@ -912,6 +940,7 @@ defmodule Tycho.Slices do
 
     predictions
     |> Tycho.Predict.probabilities()
+    |> labels_fit!(setup.truth)
     |> Nx.to_list()
     |> Enum.zip_with(setup.truth, fn p, t ->
       case Enum.at(p, t) do
@@ -1805,8 +1834,50 @@ defmodule Tycho.Slices do
   def find(predictions, y, x, opts \\ []) do
     Tycho.Args.options!(opts, @setup_options, "Tycho.Slices.find/4")
     setup = setup!(x, y, opts, "Tycho.Slices")
-    predictions |> prediction_values(setup, opts) |> measure(setup) |> summary(setup)
+
+    predictions
+    |> predictions!(setup, opts)
+    |> prediction_values(setup, opts)
+    |> measure(setup)
+    |> summary(setup)
   end
+
+  # As many as the rows, and a classifier's when they look like one: y with a -1 or a 1.5
+  # among class labels would otherwise be measured as a regression, on the first column.
+  defp predictions!(p, setup, opts) do
+    t = if is_list(p) and match?([[_ | _] | _], p), do: Nx.tensor(p), else: p
+
+    rows =
+      if is_list(t), do: length(t), else: if(Nx.rank(t) == 0, do: 1, else: Nx.axis_size(t, 0))
+
+    if rows != setup.n,
+      do: raise(ArgumentError, "the predictions have #{rows} rows, and x and y have #{setup.n}")
+
+    if setup.task == :regression and Keyword.get(opts, :task, :auto) == :auto and
+         probabilities?(t) do
+      bad = Enum.find(setup.truth, &(not (&1 >= 0 and &1 == round(&1))))
+
+      raise ArgumentError,
+            "the predictions are probabilities, one column per class, and y " <>
+              if(bad,
+                do: "has #{num(bad)}, which is not a class (they are counted from 0)",
+                else: "has more than 50 different values: name the classes (classes:)"
+              ) <> ". If y is a number to predict, say it: task: :regression"
+    end
+
+    p
+  end
+
+  defp probabilities?(%Nx.Tensor{} = t) do
+    Nx.rank(t) == 2 and Nx.axis_size(t, 1) > 1 and
+      (
+        ok = Nx.logical_and(Nx.greater_equal(t, 0), Nx.less_equal(t, 1))
+        sums = t |> Nx.sum(axes: [1]) |> Nx.subtract(1) |> Nx.abs()
+        Nx.to_number(Nx.all(ok)) == 1 and Nx.to_number(Nx.all(Nx.less(sums, 0.01))) == 1
+      )
+  end
+
+  defp probabilities?(_), do: false
 
   @doc """
   Like `find/4`, from errors you already have: a list or a tensor with one per row of `x`,

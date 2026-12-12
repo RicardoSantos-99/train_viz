@@ -203,8 +203,23 @@ defmodule Tycho.Permutation do
     g = goal.(c, t1, s1)
 
     if g >= gain,
-      do: %{t: t1, s: s1, c: c, gain: g},
+      do: farthest(a, %{t: t1, s: s1, c: c, gain: g}, t, s, dt, ds, model, goal),
       else: shorten(a / 2, t, s, dt, ds, gain, model, goal)
+  end
+
+  # A step that gains can still go far past the top, where the function is nearly flat and
+  # the next steps barely move: when all the wrong rows can be in the slice, the first step
+  # lands where the gain is 0.4 instead of 13, and the z was 0. Halved while that gains more.
+  defp farthest(a, at, _t, _s, _dt, _ds, _model, _goal) when a < 1.0e-6, do: at
+
+  defp farthest(a, at, t, s, dt, ds, model, goal) do
+    {t1, s1} = {t + a / 2 * dt, s + a / 2 * ds}
+    c = cumulants(t1, s1, model)
+    g = goal.(c, t1, s1)
+
+    if g > at.gain,
+      do: farthest(a / 2, %{t: t1, s: s1, c: c, gain: g}, t, s, dt, ds, model, goal),
+      else: at
   end
 
   # The joint cumulant function of the sum and of the shares' sum, when each unit draws a

@@ -132,6 +132,20 @@ defmodule Tycho.PermutationTest do
     end
   end
 
+  # All the wrong rows in the slice: the first step of the climb went far past the top, and
+  # the z was 0. It is now a little under the exact one, never over.
+  test "every row a unit, all the wrong ones in the slice" do
+    log_fact = fn n -> Enum.reduce(1..n//1, 0.0, &(:math.log(&1) + &2)) end
+    ways = fn n, k -> log_fact.(n) - log_fact.(k) - log_fact.(n - k) end
+
+    for {n, w, m} <- [{2000, 4, 65}, {1000, 4, 40}, {1000, 6, 20}, {1000, 8, 20}, {2000, 10, 200}] do
+      exact = :math.exp(ways.(n - w, m - w) - ways.(n, m))
+      mean = w / n
+      z = Permutation.rows_z(w - m * mean, m, {n, [{-mean, n - w}, {1 - mean, w}]}, 1.0)
+      assert z <= z_of(exact) + 0.05 and z >= z_of(exact) - 0.3
+    end
+  end
+
   test "many different values are put together, and the far ones kept" do
     :rand.seed(:exsss, {1, 2, 3})
     errors = centered(for _ <- 1..20_000, do: :math.exp(:rand.normal()))

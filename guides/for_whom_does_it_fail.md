@@ -20,7 +20,7 @@ weights in the epoch events of `Tycho.Axon.attach/2`) and measures the error on 
 group: the share wrong for a classifier, the mean absolute error for a regression.
 
 * **The error by group** at the epoch shown: a bar per group, with ± two standard errors
-  (a small group's error is uncertain: a bar of 30 examples at 20% could be 6% or 34%),
+  (a small group's error is uncertain: a bar of 30 examples at 20% could be 5% or 35%),
   red above the average, the average dashed.
 * **The error by epoch** of each group: a group that climbs while the average falls pays
   for the improvement.
@@ -108,9 +108,9 @@ alone has too few examples for. The same network trained with a larger learning 
 less on “n't”, and the search says nothing; with the group of the four negations, it errs on
 28% of the 322 texts that have one against 17% of the others.
 
-So many words do not make it see things: in 144 searches over the errors of chance on these
+So many words do not make it see things: in 288 searches over the errors of chance on these
 texts and those of the training set, it found none. On the validation set, when the error on the texts with “but” (108 of 872) was raised from
-20% to 40%, it was found in 35 of 60 runs; to 50%, in 59 of 60.
+20% to 40%, it was found in 74 of 120 runs; to 50%, in 115 of 120.
 
 ## Give it the data in its own units
 
@@ -161,13 +161,13 @@ Tycho.Kino.Slices.new(model, x_val, y_val,
 measured are the same. What changes is what counts as more than chance: each slice is
 compared with what it would hold if the games were dealt to it at random, so one game that
 went wrong is one case, with 5 positions or with 500. The uncertainty of the bars is over
-games too, and each finding says how many it comes from: "653 examples (27.2%; game: 29 of
+games too, and each finding says how many it comes from: "564 examples (23.5%; game: 28 of
 60)".
 
 How much it matters, in simulations with 60 games of 40 positions and no slice that is
-really worse: without `:group` the search found one in 99 runs of 100 when the positions of
+really worse: without `:group` the search found one in 97 runs of 100 when the positions of
 a game shared part of their error, and in 1 of 100 when they did not. With `:group`, in 2
-and in 0. When one was planted, it was found in 94 of 100.
+and in 0. When one was planted, it was found in 98 of 100, by its two features in 88.
 
 It takes games to say something about games: with fewer than some 15 of them hardly any
 slice can be told from chance, and the findings say it instead of "no group stands out".
@@ -188,16 +188,17 @@ Tycho.Slices.find(probs, y_test, x_test,
 )
 ```
 
-"177 examples (14.8%; game: 19 of 60): mean absolute error 1.29 against 0.86 overall
-(1.5×). Confirmed on the 1200 rows kept to check: 1.21 against 0.87 (1.4×; 160 examples;
-game: 17 of 60)": the second error is the one to believe, as the slice was not chosen for
-it. When none holds, the finding says that instead.
+"112 examples (9.3%; game: 7 of 30): mean absolute error 2.4 against 1.24 overall
+(1.9×). Confirmed on the 1200 rows kept to check: 1.73 against 1.12 (1.5×; 160 examples;
+game: 10 of 30)": the second error is the one to believe, as the slice was not chosen for
+it. Each side has half of the games. When none holds, the finding says that instead.
 
 The rows of a group stay on the same side, which is what makes it a check. Split row by
 row, the positions of a game fall on both sides and confirm whatever chance found: in the
-same simulations, 95 runs of 100 confirmed a slice that is not real, against 1 of 100 when
-split by game. And half of the rows find less than all of them: on a small set, `group:`
-alone is the better use of them.
+same simulations, 96 runs of 100 confirmed a slice that is not real, against 2 of 100 when
+split by game. And half of the rows find less than all of them: with the slice planted,
+one was confirmed in 78 runs of 100 (by its two features in 66), where all the rows found
+one in 98. On a small set, `group:` alone is the better use of them.
 
 ## Another error
 
