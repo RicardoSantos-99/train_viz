@@ -28,6 +28,12 @@ it, and those that were wrong too often were fixed.
   lowest until then, and a loss that goes up is told as that, with its own advice. **The loss
   bounces** was said of losses that fell from one epoch to the next: in 4% to 6% of ordinary
   trainings, and now in 2%.
+* **The error was lower at an earlier epoch**, in `Tycho.Regression`, from a few examples far
+  off: with a target trained as its log, in 480 trainings on public data read on 300 to 2000
+  rows, 8 of the 50 times it was told the error was not lower there on the rows not seen. When
+  chance could make the rise (under 2 standard errors of the squared error per example) it is a
+  note that says so; the warnings held on the other rows in 58 of 58, in these trainings and in
+  480 new ones.
 * **Dead ReLU neurons**, a warning, from a handful of `inputs:`, where half of a healthy layer is
   silent: under 20 rows it is a note that asks for more.
 * **Since when**: an alert that went away and came back said it had been there since the first

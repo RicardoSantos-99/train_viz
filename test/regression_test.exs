@@ -254,8 +254,30 @@ defmodule Tycho.RegressionTest do
       f = Regression.analyze(observations, y, rows).findings
       assert get(f, "error_rose").title == "The error was lower at epoch 2"
 
+      assert get(f, "error_rose").level == "warning"
+
       assert get(Regression.analyze(Enum.take(observations, 3), y, rows).findings, "error_rose") ==
                nil
+    end
+
+    # A rise made by three examples far off: on other rows it often is not there.
+    test "an error that rose by a few examples alone is a note" do
+      data = points(300)
+      y = Enum.map(data, &(&1.p + &1.noise))
+
+      observations =
+        for {far, e} <- Enum.with_index([0, 0, 0, 60, 60, 60]) do
+          data
+          |> Enum.with_index()
+          |> Enum.map(fn {d, i} -> d.p + if(i < 3, do: far, else: 0.0) end)
+          |> Regression.observe(y)
+          |> Map.put(:epoch, e)
+        end
+
+      f = get(Regression.analyze(observations, y, Enum.to_list(0..299)).findings, "error_rose")
+      assert f.level == "info"
+      assert f.title == "The error was lower at epoch 0, on these examples"
+      assert f.detail =~ "A few of them make most of the rise"
     end
 
     test "features: needs a name per column" do

@@ -45,7 +45,8 @@ defmodule Tycho.Regression do
       above a limit is written down as the limit, and have much more than their share of the
       squared error;
     * `below_zero`: negative predictions for a target that never is;
-    * `error_rose`: the RMSE was clearly lower at an earlier epoch;
+    * `error_rose`: the RMSE was clearly lower at an earlier epoch (as `info`, when a few
+      examples make the rise and chance could do as much with this many);
     * `no_better`: an R² under 0.05: always saying the average would do as well, or almost (as
       `info`, when it is better by more than chance or there are too few examples to tell);
     * `sound`: none of these, or (as `info`) too few examples, under 50, to look for patterns.

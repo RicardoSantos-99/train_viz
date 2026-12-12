@@ -736,28 +736,59 @@ defmodule Tycho.Residuals do
 
       # The best of the last three epochs, not the last: it goes up and down a little.
       if errors |> Enum.take(-3) |> Enum.min() > 1.05 * best do
-        worse =
-          [
-            Enum.at(observations, at).predictions,
-            List.last(observations).predictions,
-            setup.targets
-          ]
-          |> Enum.zip_with(fn [then, now, y] -> abs(now - y) > abs(then - y) end)
-          |> Enum.count(& &1)
+        rows =
+          Enum.zip_with(
+            [
+              Enum.at(observations, at).predictions,
+              last_predictions(observations),
+              setup.targets
+            ],
+            fn [then, now, y] -> {abs(then - y), abs(now - y)} end
+          )
 
-        finding(
-          "error_rose",
-          "warning",
-          "The error was lower at #{epoch(Enum.at(observations, at)[:epoch])}",
+        worse = Enum.count(rows, fn {then, now} -> now > then end)
+        n = length(rows)
+
+        detail =
           "Its RMSE was #{num(best)} there and is #{num(last)} now (+#{round(100 * (last / best - 1))}%): " <>
-            "#{pct(worse / length(setup.targets))} of the examples are predicted worse than then.",
-          "If the training loss still falls, it is overfitting: stop there, regularize, or get more data."
-        )
+            "#{pct(worse / n)} of the examples are predicted worse than then."
+
+        # A few examples far off can make all of it, and then other rows often say otherwise:
+        # in 480 trainings on public data, read on 300 to 2000 rows, 8 of the 50 times it was
+        # told the error was not lower there on the rows not seen, all 8 under 2 standard
+        # errors of the rise in squared error per example, and none of the 28 above.
+        if rise_z(rows) >= 2,
+          do:
+            finding(
+              "error_rose",
+              "warning",
+              "The error was lower at #{epoch(Enum.at(observations, at)[:epoch])}",
+              detail,
+              "If the training loss still falls, it is overfitting: stop there, regularize, or get more data."
+            ),
+          else:
+            finding(
+              "error_rose",
+              "info",
+              "The error was lower at #{epoch(Enum.at(observations, at)[:epoch])}, on these examples",
+              detail <>
+                " A few of them make most of the rise, and chance could do as much with #{n}: other rows may not say the same.",
+              "Measure it on more rows before stopping there."
+            )
       end
     end
   end
 
   defp rose(_, _), do: nil
+
+  defp last_predictions(observations), do: List.last(observations).predictions
+
+  # How far the squared error rose per example, in standard errors of its mean.
+  defp rise_z(rows) do
+    d = Enum.map(rows, fn {then, now} -> now * now - then * then end)
+    sd = Tycho.Regression.spread(d)
+    if sd > 0, do: mean(d) / (sd / :math.sqrt(length(d))), else: 0.0
+  end
 
   defp epoch(nil), do: "the start"
   defp epoch(e), do: "epoch #{e}"
