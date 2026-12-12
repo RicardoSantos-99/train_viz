@@ -58,12 +58,14 @@ defmodule Tycho.Regression do
   ## Examples
 
     * **worst**: the largest errors at the last epoch;
-    * **growing**: examples whose error grew across the epochs while the model trained:
-      their mean error over the last fifth of the epochs is above the lowest it had over
-      as many epochs before, by more than a fifth of the target's standard deviation and
-      by half again (means, so that the jitter from one epoch to the next does not
-      count). Many of them while the training loss still falls is
-      what overfitting looks like, example by example.
+    * **growing**: examples whose error grew since the model as a whole was at its best:
+      their mean error over the last fifth of the epochs is above their mean error over as
+      many epochs where the RMSE was lowest, by more than a fifth of the target's standard
+      deviation and by half again (means, so that the jitter from one epoch to the next does
+      not count). Many of them while the training loss still falls is what overfitting looks
+      like, example by example (in 953 trainings on public data, a median of 0.1% of the
+      examples when the RMSE ended within 2% of its best, and of 8% when it had risen by 10%
+      or more).
 
   ## Options
 
@@ -168,7 +170,27 @@ defmodule Tycho.Regression do
   end
 
   defp transform(t, nil), do: t
-  defp transform(t, fun) when is_function(fun, 1), do: t |> fun.() |> Nx.as_type(:f32)
+
+  defp transform(t, fun) when is_function(fun, 1) do
+    out = fun.(t)
+
+    unless is_struct(out, Nx.Tensor) and Nx.shape(out) == Nx.shape(t),
+      do:
+        raise(
+          ArgumentError,
+          "inverse: must give back a value for each value it is given (a tensor of shape " <>
+            "#{inspect(Nx.shape(t))}), got: #{if is_struct(out, Nx.Tensor), do: "shape #{inspect(Nx.shape(out))}", else: inspect(out)}"
+        )
+
+    Nx.as_type(out, :f32)
+  end
+
+  defp transform(_t, fun),
+    do:
+      raise(
+        ArgumentError,
+        "inverse: must be a function of one tensor, such as &Nx.exp/1, got: #{inspect(fun)}"
+      )
 
   @doc """
   The metrics of predictions against targets (two lists of numbers):
@@ -179,6 +201,13 @@ defmodule Tycho.Regression do
   """
   def metrics(predictions, targets) do
     n = length(targets)
+
+    if length(predictions) != n,
+      do:
+        raise(
+          ArgumentError,
+          "one prediction per target: got #{length(predictions)} and #{n} target#{if n == 1, do: "", else: "s"}"
+        )
 
     if n == 0 or Enum.any?(predictions, &(not is_number(&1))) do
       %{n: n, mse: nil, rmse: nil, mae: nil, r2: nil, bias: nil, max_error: nil}
@@ -238,8 +267,17 @@ defmodule Tycho.Regression do
           by_example =
             observations |> Enum.map(& &1.predictions) |> Enum.zip_with(& &1)
 
-          [targets, indices, by_example]
-          |> Enum.zip_with(fn [t, index, history] -> example(t, index, history, epochs) end)
+          errors =
+            Enum.zip_with(targets, by_example, fn t, history ->
+              Enum.map(history, &if(is_number(&1), do: abs(&1 - t)))
+            end)
+
+          best = best_window(errors)
+
+          [targets, indices, by_example, errors]
+          |> Enum.zip_with(fn [t, index, history, e] ->
+            example(t, index, history, e, epochs, best)
+          end)
       end
 
     std = spread(targets)
@@ -264,8 +302,7 @@ defmodule Tycho.Regression do
     }
   end
 
-  defp example(target, index, history, epochs) do
-    errors = Enum.map(history, &if(is_number(&1), do: abs(&1 - target)))
+  defp example(target, index, history, errors, epochs, best) do
     last = List.last(history)
 
     {best_error, best_epoch} =
@@ -275,7 +312,7 @@ defmodule Tycho.Regression do
       |> Enum.min_by(&elem(&1, 0), fn -> {nil, nil} end)
 
     error = List.last(errors)
-    {growth, from} = growth(errors)
+    {growth, from} = growth(errors, best)
 
     %{
       index: index,
@@ -291,32 +328,47 @@ defmodule Tycho.Regression do
     }
   end
 
-  # How much the error rose: its mean over the last fifth of the epochs against the
-  # lowest mean over as many epochs before them. Means, so that the jitter from epoch to
-  # epoch does not count as growth. {growth, that lowest mean}, or {nil, nil}.
-  defp growth(errors) do
+  # How much the error rose: its mean over the last fifth of the epochs against its mean over
+  # as many epochs where the model as a whole was at its best (from `best`). Means, so that the
+  # jitter from epoch to epoch does not count as growth. Against each example's own lowest it
+  # was mostly the first epochs, when a prediction near the average is right by chance for the
+  # examples near it: in 680 trainings on public data whose RMSE ended within 2% of its best, a
+  # median of 11% of the examples had "grown", and of 0.1% from here. {growth, that mean}, or
+  # {nil, nil}.
+  defp growth(errors, best) do
     t = length(errors)
     k = max(1, div(t, 5))
 
-    if t < 2 * k + 1 or Enum.any?(errors, &(not is_number(&1))) do
+    if best == nil or Enum.any?(errors, &(not is_number(&1))) do
       {nil, nil}
     else
-      {before, tail} = Enum.split(errors, t - k)
-      recent = Enum.sum(tail) / k
+      recent = errors |> Enum.take(-k) |> Enum.sum() |> Kernel./(k)
+      from = errors |> Enum.slice(best, k) |> Enum.sum() |> Kernel./(k)
+      {recent - from, from}
+    end
+  end
 
-      # The rolling sums of k epochs, each from the one before: one pass, not t·k.
-      {first, rest} = Enum.split(before, k)
-      sum = Enum.sum(first)
+  # The first of the k epochs (a fifth of them) before the last k where the RMSE of the
+  # examples with an error at every epoch was lowest on average, or nil.
+  defp best_window([]), do: nil
 
-      {_, lowest} =
-        rest
-        |> Enum.zip(before)
-        |> Enum.reduce({sum, sum}, fn {entering, leaving}, {s, low} ->
-          s = s + entering - leaving
-          {s, min(low, s)}
+  defp best_window(errors) do
+    t = errors |> hd() |> length()
+    k = max(1, div(t, 5))
+    finite = Enum.filter(errors, fn e -> Enum.all?(e, &is_number/1) end)
+
+    if t < 2 * k + 1 or finite == [] do
+      nil
+    else
+      rmse =
+        finite
+        |> Enum.zip_with(& &1)
+        |> Enum.map(fn epoch ->
+          :math.sqrt(Enum.sum(Enum.map(epoch, &(&1 * &1))) / length(epoch))
         end)
 
-      {recent - lowest / k, lowest / k}
+      0..(t - 2 * k)
+      |> Enum.min_by(fn j -> rmse |> Enum.slice(j, k) |> Enum.sum() end)
     end
   end
 
@@ -394,7 +446,7 @@ defmodule Tycho.Regression do
   @doc false
   def prepare!(model, x, y, opts) do
     x = Tycho.Args.tensor!(x, "x")
-    y = Tycho.Args.tensor!(y, "y")
+    y = y |> Tycho.Args.tensor!("y") |> rows!()
     Tycho.Args.same_rows!(x, y)
     Tycho.Predict.check_input!(model, x)
     names!(opts[:features], x)
@@ -411,9 +463,18 @@ defmodule Tycho.Regression do
     )
   end
 
+  defp rows!(y) do
+    if Nx.rank(y) == 0 or Nx.axis_size(y, 0) == 0,
+      do: raise(ArgumentError, "y has no rows: there is nothing to measure")
+
+    y
+  end
+
   defp names!(nil, _x), do: :ok
 
   defp names!(names, x) do
+    names = Tycho.Args.names!(names, "features")
+
     width =
       if Nx.rank(x) == 1, do: 1, else: x |> Nx.shape() |> Tuple.delete_at(0) |> Tuple.product()
 
@@ -434,7 +495,7 @@ defmodule Tycho.Regression do
   def find(predictions, y, x \\ nil, opts \\ []) do
     Tycho.Args.options!(opts, ~w(output inverse features)a, "Tycho.Regression.find/4")
     predictions = Tycho.Args.tensor!(predictions, "predictions")
-    y = Tycho.Args.tensor!(y, "y")
+    y = y |> Tycho.Args.tensor!("y") |> rows!()
     x = x && Tycho.Args.tensor!(x, "x")
     Tycho.Args.same_rows!(predictions, y, {"the predictions", "y"})
     if x, do: Tycho.Args.same_rows!(x, y)

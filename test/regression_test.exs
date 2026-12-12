@@ -46,6 +46,24 @@ defmodule Tycho.RegressionTest do
     assert [%{"index" => 40} | _] = Regression.rows(result)
   end
 
+  test "an example right by chance at the start has not grown" do
+    targets = [0.0, 1.0, 2.0, 3.0, 4.0]
+
+    # At first it says the average, 2, for all: right for row 2. Then it learns, and is off by
+    # 0.5 for row 2 alone, at its best from there on.
+    epochs = [[2.0, 2.0, 2.0, 2.0, 2.0] | List.duplicate([0.0, 1.0, 2.5, 3.0, 4.0], 4)]
+
+    observations =
+      epochs
+      |> Enum.with_index()
+      |> Enum.map(fn {p, e} -> p |> Regression.observe(targets) |> Map.put(:epoch, e) end)
+
+    result = Regression.analyze(observations, targets, Enum.to_list(0..4))
+    assert result.growing == [] and result.growing_count == 0
+    e = Enum.find(result.examples, &(&1.index == 2))
+    assert e.best_error == 0.0 and e.best_epoch == 0 and e.growth == 0.0 and e.grown_from == 0.5
+  end
+
   test "a target that inverse: makes infinite says why" do
     y = Nx.tensor([1.0, 500.0])
     assert Regression.targets!(y) == [1.0, 500.0]
@@ -220,6 +238,42 @@ defmodule Tycho.RegressionTest do
       assert title == "Little better than always saying the average"
     end
 
+    test "no better than the average because of a few examples says so" do
+      # Right but for 1% of the targets, written 10 times larger.
+      points = points(2000)
+      typo = fn d -> if d.other > 2.33, do: 10, else: 1 end
+
+      f =
+        points
+        |> found(&(1000 + &1.p), &((1000 + &1.p + &1.noise) * typo.(&1)))
+        |> get("no_better")
+
+      assert f.level == "warning"
+
+      assert f.detail =~
+               ~r/ \d+ examples have \d+% of its squared error: without them its R² is 0\.9/
+
+      assert f.hint =~ "Without those few it beats the average"
+    end
+
+    test "a few far-off examples in one corner are not a pattern of that feature" do
+      :rand.seed(:exsss, {60, 3, 15})
+      x = for _ <- 1..60, do: for(_ <- 1..5, do: :rand.normal())
+      says = for [a | _] <- x, do: 2 * a
+
+      # The three with the largest first feature are 15 below what it says, the rest only
+      # noise: before, "The errors follow x1", as a warning.
+      far = x |> Enum.with_index() |> Enum.sort_by(fn {[a | _], _} -> -a end) |> Enum.take(3)
+      far = Enum.map(far, &elem(&1, 1))
+
+      is =
+        for {v, i} <- Enum.with_index(says),
+            do: v + :rand.normal() - if(i in far, do: 15, else: 0)
+
+      ids = Regression.find(says, is, Nx.tensor(x)).findings |> ids()
+      assert ids -- ~w(feature_pattern bends holds_back goes_too_far) == ids
+    end
+
     test "an error that grows with the prediction is no reason to say that it holds back" do
       :rand.seed(:exsss, {5, 6, 7})
 
@@ -283,6 +337,45 @@ defmodule Tycho.RegressionTest do
     test "features: needs a name per column" do
       assert_raise ArgumentError, "features: needs 2 names, got 1", fn ->
         found(points(10), & &1.p, & &1.p, features: ["one"])
+      end
+    end
+
+    test "a feature given alone, not as a column, is looked at" do
+      points = points(300)
+      x = Nx.tensor(for d <- points, do: d.other)
+      f = Regression.find(Enum.map(points, & &1.p), Enum.map(points, &(&1.p + 30 * &1.other)), x)
+      assert %{feature: "x1"} = get(f.findings, "feature_pattern")
+    end
+
+    test "what a user could get wrong is said in words, not measured as something else" do
+      y = Nx.tensor([1.0, 2.0, 3.0])
+
+      assert_raise ArgumentError, "one prediction per target: got 2 and 3 targets", fn ->
+        Regression.metrics([1.0, 2.0], [1.0, 2.0, 3.0])
+      end
+
+      assert_raise ArgumentError, ~r/^inverse: must give back a value for each value/, fn ->
+        Regression.find(y, y, nil, inverse: &Nx.sum/1)
+      end
+
+      assert_raise ArgumentError, ~r/^inverse: must be a function of one tensor/, fn ->
+        Regression.find(y, y, nil, inverse: :exp)
+      end
+
+      assert_raise ArgumentError, ~r/^features: must be the list of their names/, fn ->
+        Regression.find(y, y, Nx.new_axis(y, 1), features: "a")
+      end
+
+      # Nx before 1.0 has no tensor of 0 rows.
+      if empty =
+           (try do
+              Nx.iota({0}, type: :f32)
+            rescue
+              _ -> nil
+            end) do
+        assert_raise ArgumentError, "y has no rows: there is nothing to measure", fn ->
+          Regression.find(empty, empty)
+        end
       end
     end
   end

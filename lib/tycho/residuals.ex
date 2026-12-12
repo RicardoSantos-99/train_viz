@@ -45,6 +45,8 @@ defmodule Tycho.Residuals do
   defp columns(nil, _names, _n), do: []
 
   defp columns(x, names, n) do
+    # One feature may come as a column of its own or as the only one.
+    x = if Nx.rank(x) == 1, do: Nx.new_axis(x, 1), else: x
     width = if Nx.rank(x) == 2, do: Nx.axis_size(x, 1), else: 0
 
     if width in 1..@max_columns//1 and n >= @enough and not Tycho.Data.tokens?(x, features: names) do
@@ -176,6 +178,9 @@ defmodule Tycho.Residuals do
     spread = Tycho.Regression.spread(setup.targets)
     same? = Tycho.Regression.spread(s.predictions) < 0.02 * spread
     {least, most} = if same?, do: {r2, r2}, else: r2_range(s, setup, spread)
+    # A few far-off examples can make all of it: then they are what to look at.
+    few = few_rows(s, setup)
+    without = few && r2_of(few.rest)
 
     finding(
       "no_better",
@@ -202,10 +207,18 @@ defmodule Tycho.Residuals do
 
           true ->
             ""
-        end,
+        end <>
+        if(without,
+          do:
+            " #{length(few.top)} examples have #{pct(few.share)} of its squared error: without them its R² is #{num(Float.round(without, 3))}.",
+          else: ""
+        ),
       cond do
         same? ->
           "Dead units or a learning rate far too high or too low; a target far from 0 that was not standardized; or features that say nothing about it."
+
+        without && without >= 0.05 ->
+          "Without those few it beats the average: look at them first (a typo or another unit in the target, or an inverse such as exp/1 that turns a large prediction into a huge one)."
 
         least > 0 ->
           "It may be all that the features say, as in what is mostly chance: compare with a simple model on the same rows."
@@ -481,7 +494,13 @@ defmodule Tycho.Residuals do
 
   # How much of the variance of the residuals the part they are in explains, less what chance
   # would (omega squared), and how often chance alone does this much. Chance is judged with
-  # the 2% largest cut to the others: one far-out row is not a pattern.
+  # the largest 1% and the smallest 1% cut to the others (one far-out row is not a pattern)
+  # and with each part's own variance: where the error grows with the value, the mean of the
+  # part where it is largest strays the most by chance, and one variance for all took that
+  # for a pattern. With perfect predictions of a target whose log has a standard deviation
+  # of 1.1, 21 of 300 sets of 300 examples had a pattern or a lean with one variance, and 8
+  # with each part's own; with three far-off examples in one corner of a feature, 368 of 400
+  # sets of 60 had a pattern of it, and none.
   defp explained(residuals, parts) do
     {ssb, sse, k, n} = between(residuals, parts)
 
@@ -490,10 +509,38 @@ defmodule Tycho.Residuals do
     else
       mse = sse / (n - k)
       share = max(0.0, (ssb - (k - 1) * mse) / (ssb + sse + mse))
-      {ssb, sse, _, _} = residuals |> cut() |> between(parts)
-      chi2 = if sse > 0, do: ssb / (sse / (n - k)), else: 0.0
-      %{share: share, chance: Seeds.chi2_tail(chi2, k - 1)}
+      %{share: share, chance: residuals |> cut() |> chance(parts)}
     end
+  end
+
+  # The test of Brown and Forsythe (1974), with the degrees of freedom of Mehrotra (1997): the
+  # spread of the means of the parts against what each part's own variance would give it.
+  defp chance(residuals, parts) do
+    t = List.to_tuple(residuals)
+
+    groups =
+      for rows <- parts.rows, length(rows) >= 2 do
+        values = Enum.map(rows, &elem(t, &1))
+        m = mean(values)
+        {length(values), m, Enum.sum(Enum.map(values, &((&1 - m) ** 2))) / (length(values) - 1)}
+      end
+
+    total = groups |> Enum.map(&elem(&1, 0)) |> Enum.sum()
+    m = groups |> Enum.map(fn {n, m, _} -> n * m end) |> Enum.sum() |> Kernel./(max(total, 1))
+    ssb = groups |> Enum.map(fn {n, mg, _} -> n * (mg - m) ** 2 end) |> Enum.sum()
+    own = for {n, _, v} <- groups, do: {n, v, (1 - n / total) * v}
+    den = own |> Enum.map(&elem(&1, 2)) |> Enum.sum()
+
+    square =
+      (own |> Enum.map(fn {_, v, _} -> v * v end) |> Enum.sum()) -
+        2 * (own |> Enum.map(fn {n, v, _} -> n / total * v * v end) |> Enum.sum()) +
+        (own |> Enum.map(fn {n, v, _} -> n / total * v end) |> Enum.sum()) ** 2
+
+    each = own |> Enum.map(fn {n, _, l} -> l * l / (n - 1) end) |> Enum.sum()
+
+    if length(groups) < 2 or den <= 0 or square <= 0 or each <= 0,
+      do: 1.0,
+      else: Seeds.f_tail(ssb / den, den * den / square, den * den / each)
   end
 
   defp between(residuals, parts) do
@@ -649,34 +696,53 @@ defmodule Tycho.Residuals do
 
   ## A few rows that hold the error
 
-  defp few(%{n: n} = s, setup) when n >= 200 do
-    k = max(3, div(n, 100))
+  defp few(s, setup) do
+    case few_rows(s, setup) do
+      nil ->
+        nil
 
+      %{top: [{_, said, target, row} | _] = top, rest: rest, share: share} ->
+        {k, n} = {length(top), s.n}
+
+        finding(
+          "few_hold_it",
+          "info",
+          "A few examples hold most of the error",
+          "#{k} of #{n} have #{pct(share)} of the squared error. Without them the " <>
+            "RMSE is #{num(:math.sqrt(squared(rest) / (n - k)))} and not #{num(s.metrics.rmse)}. The " <>
+            "worst is row #{row}: it says #{num(said)}, and the target is #{num(target)}.",
+          "Look at them before changing the model: a typo, another unit, another kind of case. A robust loss (Huber) keeps the ones in training from leading it."
+        )
+    end
+  end
+
+  # The 1% of the examples with the largest errors (at least 3), when they have 40% of the
+  # squared error or more: `%{top, rest, share}`, each row `{residual, prediction, target,
+  # index}`, or nil.
+  defp few_rows(%{n: n} = s, setup) when n >= 200 do
     sorted =
       [s.residuals, s.predictions, setup.targets, setup.indices]
       |> Enum.zip()
       |> Enum.sort_by(fn {r, _, _, _} -> -abs(r) end)
 
     total = s.metrics.mse * n
-    {top, rest} = Enum.split(sorted, k)
-    squared = fn rows -> rows |> Enum.map(fn {r, _, _, _} -> r * r end) |> Enum.sum() end
+    {top, rest} = Enum.split(sorted, max(3, div(n, 100)))
 
-    if total > 0 and squared.(top) / total >= @few do
-      [{_, said, target, row} | _] = top
-
-      finding(
-        "few_hold_it",
-        "info",
-        "A few examples hold most of the error",
-        "#{k} of #{n} have #{pct(squared.(top) / total)} of the squared error. Without them the " <>
-          "RMSE is #{num(:math.sqrt(squared.(rest) / (n - k)))} and not #{num(s.metrics.rmse)}. The " <>
-          "worst is row #{row}: it says #{num(said)}, and the target is #{num(target)}.",
-        "Look at them before changing the model: a typo, another unit, another kind of case. A robust loss (Huber) keeps the ones in training from leading it."
-      )
-    end
+    if total > 0 and squared(top) / total >= @few,
+      do: %{top: top, rest: rest, share: squared(top) / total}
   end
 
-  defp few(_, _), do: nil
+  defp few_rows(_, _), do: nil
+
+  defp squared(rows), do: rows |> Enum.map(fn {r, _, _, _} -> r * r end) |> Enum.sum()
+
+  # The R² of these rows alone, nil when their targets are all the same.
+  defp r2_of(rows) do
+    targets = Enum.map(rows, fn {_, _, t, _} -> t end)
+    m = mean(targets)
+    total = targets |> Enum.map(&((&1 - m) ** 2)) |> Enum.sum()
+    if total > 0, do: 1 - squared(rows) / total
+  end
 
   ## Targets cut at a value
 

@@ -34,6 +34,18 @@ it, and those that were wrong too often were fixed.
   chance could make the rise (under 2 standard errors of the squared error per example) it is a
   note that says so; the warnings held on the other rows in 58 of 58, in these trainings and in
   480 new ones.
+* **The errors follow a feature**, **bend with the prediction** and the leans, in
+  `Tycho.Regression`, where the error only grows with the value: chance was judged with one
+  variance for all the parts, and the part where the error is largest strays the most. With
+  perfect predictions of a target whose log has a standard deviation of 1.1, one of them was
+  told in 31 of 300 sets of 60 examples and in 21 of 300 sets of 300; with three far-off
+  examples in one corner of a feature, in 368 of 400 sets of 60. Each part's own variance is
+  used now (the test of Brown and Forsythe): 10, 8 and none.
+* **Errors that grew**, in `Tycho.Regression`, compared each example with its own lowest error,
+  which was mostly a lucky one of the first epochs: in 680 trainings on public data whose RMSE
+  ended within 2% of its best, a median of 11% of the examples were listed. They are compared
+  now with the epochs where the RMSE was lowest: 0.1% in the same trainings, and 8% where the
+  RMSE had risen by 10% or more since its best.
 * **Dead ReLU neurons**, a warning, from a handful of `inputs:`, where half of a healthy layer is
   silent: under 20 rows it is a note that asks for more.
 * **Since when**: an alert that went away and came back said it had been there since the first
@@ -135,6 +147,10 @@ it, and those that were wrong too often were fixed.
   another with NaN in the same rows.
 * A numeric target read as classes (`2.0`, `3.0` rooms): the findings on the classes say how to
   tell it otherwise.
+* **No better than the average** blamed the features when a few examples hold most of the
+  error (a typo in the target, an `inverse:` that turns a large prediction into a huge one): it
+  now says how much of the squared error they have and what R² is without them, and when that
+  is better than the average, to look at them first.
 * **A slice where every wrong answer is**: `Tycho.Slices` gave it a z of 0, and said nothing. Four
   errors of 2000, all in the same 65 rows, are 4.75 standard errors from chance, and Tycho now
   says 4.54: a little less, as the test is meant to. On 672 trainings of 6 tables, 2016 searches, each one agrees with the same
@@ -225,6 +241,11 @@ it, and those that were wrong too often were fixed.
   probabilities; a label with no column was wrong every time; predictions of other rows than `x`,
   `x` with no rows, `features:` or `classes:` as a map and `discover: "yes"` gave errors that did
   not say what was wrong, or none. They raise, in words.
+* `Tycho.Regression.metrics/2` measured predictions and targets of different lengths on the
+  shorter, an `inverse:` that gives back another shape (a sum) was measured as one example,
+  and a single feature given as a vector was never looked at. The first two raise, in words,
+  and the feature is looked at. No rows, an `inverse:` that is not a function of one tensor and
+  `features:` as a map or a string say what was expected.
 
 ## 0.3.0 (2026-12-10)
 

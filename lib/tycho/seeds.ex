@@ -977,6 +977,11 @@ defmodule Tycho.Seeds do
     0.5 * :math.erfc((:math.pow(chi2 / df, 1 / 3) - (1 - v)) / :math.sqrt(2 * v))
   end
 
+  @doc false
+  # How often an F with `d1` and `d2` degrees of freedom (which need not be whole) is above `f`.
+  def f_tail(f, _d1, _d2) when f <= 0, do: 1.0
+  def f_tail(f, d1, d2), do: beta_inc(d2 / 2, d1 / 2, d2 / (d2 + d1 * f))
+
   defp beta_inc(_a, _b, x) when x <= 0, do: 0.0
   defp beta_inc(_a, _b, x) when x >= 1, do: 1.0
 

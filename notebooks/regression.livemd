@@ -151,37 +151,42 @@ model
 ## What the errors say
 
 **In words**, above the charts: *Much of the error is where the target is 5, its largest
-value*. 55 of the 1000 districts followed are capped, and they have about a quarter of the
-squared error. Nothing else stands out: the predictions are not too high nor too low on
+value*. 55 of the 1000 districts followed are capped, and they have 23% of the squared
+error. Nothing else stands out: the predictions are not too high nor too low on
 average, and the errors follow no feature enough to be told. The charts show the same:
 
-**Metrics**: after 30 epochs R² is about 0.77 (the model explains three quarters of the
-variance of prices between districts) and the RMSE about 0.55: a typical error of 55,000
-dollars, on houses worth 180,000 in the middle.
+**Metrics**: after 30 epochs R² is about 0.78 (the model explains a little more than three
+quarters of the variance of prices between districts) and the RMSE about 0.55: a typical
+error of 55,000 dollars, on houses worth 180,000 in the middle.
 
 **Predicted × actual**: the cloud follows the diagonal, and then hits a wall: the column
-of dots at an actual value of 5 are the capped districts, predicted anywhere from 2 to 5.
+of dots at an actual value of 5 are the capped districts, predicted anywhere from 1 to a
+little over 5.
 They are not all mistakes of the model: their true value is unknown.
 
 **Residuals × prediction**: the cap again, as a straight line of dots rising to zero at
 a prediction of 5 (each is a prediction minus 5). Apart from it, the mean residual
-(orange) stays near zero across the predictions: no bias that grows with the price.
+(orange) stays within 0.1 of zero where most districts are predicted (from 0.8 to 3, about
+850 of the 1000), and strays by up to 0.3 at both ends, where there are few: no bias that
+grows with the price.
 
-**Residuals × a feature**: pick `median_income`. The orange mean dips at the high
-incomes, where most of the capped districts are; pick `longitude` or `latitude`: the
-errors have a geography, which the model does not see as such (it gets the coordinates
-as two separate numbers).
+**Residuals × a feature**: pick `median_income`. Most of the capped districts are among the
+highest incomes (32 of the 55 in its top tenth), where there are few districts and the
+orange mean goes up and down by 0.2 to 0.3; pick `longitude` or `latitude` (standardized, as
+the model gets them): most districts gather around the two large cities, and the orange
+mean is about 0.1 above zero around Los Angeles (predicted too high) and about 0.1 below it
+around San Francisco (too low), a geography the model does not see as such (it gets the
+coordinates as two separate numbers).
 
 **Histogram**: centered on zero, narrower than a normal curve in the middle and with a
 longer left tail: the districts the model undervalues, capped ones first.
 
-**Largest errors**: mostly districts at 5.00001 predicted around 2 or 3. Click one: its
-prediction over the epochs, and its inputs.
+**Largest errors**: 9 of the 25 are districts at 5.00001, predicted from 1 to 3.5. Click
+one: its prediction over the epochs, and its inputs.
 
-**Errors that grew**: about 70 of the 1000 districts followed have a mean error over
-the last epochs clearly above the lowest they had earlier. The validation RMSE still falls overall, so this is not
-overfitting yet, but it is where it would start: some districts get worse while the
-average gets better.
+**Errors that grew**: none. The RMSE still falls at the last epoch, so the model is at its
+best now, and no district's error is clearly above what it was then. In a training that
+overfits, the districts that got worse since its best epochs are listed here.
 
 Slide the epoch back to the first one and press ▶: the cloud tightens around the
 diagonal, fast at first, then slowly.

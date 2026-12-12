@@ -53,9 +53,11 @@ weights in the epoch events of `Tycho.Axon.attach/2`), with a slider and ▶:
   error, and RMSE by epoch;
 * **what stands out**, in words (the next section);
 * **largest errors** and **errors that grew**: examples whose mean error over the last
-  fifth of the epochs is clearly above the lowest it had before (a fifth of the target's
-  spread, and half again). Many of them while the training loss still falls is
-  overfitting, example by example.
+  fifth of the epochs is clearly above what it was over as many epochs where the RMSE was
+  lowest (a fifth of the target's spread, and half again). Many of them while the training
+  loss still falls is overfitting, example by example: in 953 trainings on public data, a
+  median of 0.1% of the examples when the RMSE ended within 2% of its best, and of 8% when it
+  had risen by 10% or more.
 
 Clicking an example shows its prediction over the epochs and its inputs, and picks it
 out in every chart; with `Tycho.Selection`, in the other widgets on the same data
@@ -78,10 +80,10 @@ report of a recorded run.
 | **A few examples hold most of the error** | 1% of them have 40% of the squared error |
 | **It says less than 0, and no target is** | at least 1% of the predictions |
 | **The error was lower at epoch** *n* | the RMSE has been 5% above its best for three epochs. A note, and not a warning, when a few examples make the rise and chance could do as much ("on these examples") |
-| **No better than always saying the average**, or hardly | an R² under 0.05. A note, and not a warning, when it is better by more than chance ("little better"), or when there are **too few examples to tell** |
+| **No better than always saying the average**, or hardly | an R² under 0.05. A note, and not a warning, when it is better by more than chance ("little better"), or when there are **too few examples to tell**. When a few examples hold most of the error, it says what R² is without them |
 
 A network that counts the bikes rented in an hour, trained on the first months and measured
-on the next ones, had an R² of 0.67. In words:
+on the next ones, had an R² of 0.67. Two of the three things it said:
 
 > **It says too little on average.** 231, when the target is 278: 47.1 less (17%).
 >
@@ -90,12 +92,16 @@ on the next ones, had an R² of 0.67. In words:
 > part of the rest.
 
 Both were the service growing: against the same weeks of the year before, rentals were 48%
-up from Monday to Friday and 36% up at weekends, and a model of the past knew of neither.
+up from Monday to Friday and 37% up at weekends, and a model of the past knew of neither.
 
 The patterns and the bias are told only when chance would not do as much. With perfect
-predictions and only noise left (five kinds of noise, 400 times each), at most 4 in 100 sets
-of 60 examples had one of them, and none of the sets of 1000. Where both the prediction and a
-feature explain the errors, the second is told only if it is still there without the first.
+predictions and only noise left (five kinds of noise, 400 times each), at most 2 in 100 sets
+of 60 examples had one of them, and none of the sets of 1000. Chance is judged with each
+part's own spread: where the error grows with the value, the mean of the part where it is
+largest strays the most. With a long tail that grows that way (a target whose log has a
+standard deviation of 1.1), about 3 in 100 sets of 60 or of 300 still had one, and none of
+2000. Where both the prediction and a feature explain the errors, the second is told only if
+it is still there without the first.
 
 "show it" puts the feature in the chart of the residuals. To see *where* the errors are
 large, and not whether they are too high or too low, use `Tycho.Slices`
