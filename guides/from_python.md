@@ -169,7 +169,7 @@ Both `path=` and `pid=` can be given.
 ## The examples it gets wrong
 
 A classifier can say how it sees each example of a fixed sample, every epoch, and
-`Tycho.Kino.Examples` sorts them as it does for Axon models: probably mislabeled,
+`Tycho.Kino.Examples` sorts them as it does for Axon models: suspect labels,
 never learned, forgotten, unstable, easy.
 
 ```python

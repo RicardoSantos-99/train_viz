@@ -309,11 +309,13 @@ Guides: [`guides/what_is_it_getting_wrong.md`](guides/what_is_it_getting_wrong.m
   the largest errors and the examples whose error grew; `inverse:` to measure a log or
   standardized target in its own units.
 * `Tycho.Kino.Examples` and `Tycho.Examples`: the training examples the network
-  finds hard. Each one is followed epoch by epoch and sorted: probably mislabeled (area
+  finds hard. Each one is followed epoch by epoch and sorted: suspect labels (area
   under the margin), never learned, forgotten, unstable (forgetting events), easy,
   learned. A data map (confidence × variability), one tab per category with each
   example's curve, and `indices/2` and `rows/2` to act on them. On spirals with 10% of the
-  labels flipped, nearly all of the suspects were flipped; where the classes overlap, far fewer. Without an Axon
+  labels flipped, all of the suspects were flipped, two in five of the flipped; on public data
+  where the classes overlap, far fewer, and the labels a network learns by heart are hardly
+  ever suspects. Without an Axon
   model, it follows the predictions a training sends itself (`Tycho.Examples.emit/3`,
   or `run.examples` from Python).
 * `Tycho.Kino.Samples`: what the model produces, epoch by epoch, from a function of
@@ -365,7 +367,7 @@ Guide: [`guides/from_python.md`](guides/from_python.md).
 * The examples it gets wrong: `run.examples(labels, probs=...)` each epoch sends four
   numbers per example of a fixed sample (the probability of its label, its margin, the
   class predicted and its probability), and `Tycho.Kino.Examples.new/1` sorts them
-  as it does for Axon models: probably mislabeled, never learned, forgotten, easy.
+  as it does for Axon models: suspect labels, never learned, forgotten, easy.
 * What if, against chance: `run.what_if(change, epoch, state)` tries a change in a few
   branches against as many placebo branches from the same point, seeded in pairs (same
   batches, same dropout), and puts the training back as it was afterwards;

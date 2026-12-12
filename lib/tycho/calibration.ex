@@ -220,8 +220,7 @@ defmodule Tycho.Calibration do
   defp names(names, k) when is_list(names),
     do: for(c <- 0..(k - 1), do: name(Enum.at(names, c), c))
 
-  defp names(names, _k),
-    do: raise(ArgumentError, "classes: must be the list of their names, got: #{inspect(names)}")
+  defp names(names, _k), do: Tycho.Args.names!(names, "classes")
 
   defp name(nil, c), do: "class #{c}"
   defp name(name, _c), do: to_string(name)
@@ -1097,12 +1096,9 @@ defmodule Tycho.Calibration do
 
   @doc "The analysis so far (see `analyze/1`)."
   def result(%Tracker{} = tracker) do
-    tracker.agent |> Agent.get(& &1) |> Enum.reverse() |> analyze()
+    tracker.agent |> Tycho.Follow.get(& &1, "Tycho.Calibration") |> Enum.reverse() |> analyze()
   end
 
   @doc "Stops following."
-  def stop(%Tracker{} = tracker) do
-    Tycho.stop(tracker.id)
-    Agent.stop(tracker.agent)
-  end
+  def stop(%Tracker{} = tracker), do: Tycho.Follow.stop(tracker.id, tracker.agent)
 end

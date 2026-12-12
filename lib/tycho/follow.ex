@@ -7,6 +7,25 @@ defmodule Tycho.Follow do
 
   def start(id), do: Process.delete({__MODULE__, id})
 
+  # What a tracker has gathered: after stop/1 there is nothing left to ask.
+  def get(agent, fun, who) do
+    Agent.get(agent, fun)
+  catch
+    :exit, _ ->
+      raise ArgumentError, "#{who}: this tracker was stopped: take result/1 before stop/1"
+  end
+
+  # Twice is the same as once.
+  def stop(id, agent) do
+    Tycho.stop(id)
+
+    try do
+      Agent.stop(agent)
+    catch
+      :exit, _ -> :ok
+    end
+  end
+
   def epoch(id, who, meta, measure) do
     measure.()
     :ok

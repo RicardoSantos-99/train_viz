@@ -9,28 +9,34 @@ and why, follow each one through the training.
 Tycho.Kino.Examples.new(model, x, y, classes: ["arm 1", "arm 2", "arm 3"])
 ```
 
-![The examples the network resists, most of them with a wrong label](images/examples.png)
+![The suspect labels of spirals with 10% of the labels flipped: all 14 were flipped](images/examples.png)
 
 At the end of every epoch, for a sample of the training set (`samples:`, 1000 by
 default), the widget records the probability the network gives to each example's label
 and sorts the examples into categories:
 
-  * **probably mislabeled**: the network keeps preferring another class (a negative
-    *area under the margin*, Pleiss et al., 2020), confidently, and in most epochs
-    gives the label less than 20%. When that happens to most
-    examples of a class, their labels are hardly all wrong: the model has not learned the
-    class, usually a rare one. They go to the next categories, and the widget names it;
-  * **never learned**: never right, without being sure of another class: border cases, wrong
-    labels near a border, or a network too small for them;
+  * **suspect labels**: the network keeps preferring another class, by far (an *area under
+    the margin* below -2, Pleiss et al., 2020: the label less than 14% as likely as that
+    class), confidently, and in most epochs gives the label less than 20%. When that happens
+    to most examples of a class, either the model has not learned the class, usually a rare
+    one, or most of its labels are wrong: a few percent of wrong labels among the other
+    classes can outnumber a rare one. They go to the next categories, and the widget names
+    the class;
+  * **never learned**: never right, and not a suspect label: border cases, wrong labels the
+    network is not sure of, or a network too small for them;
   * **forgotten**: right at some epoch, wrong at the end;
   * **unstable**: right at the end, but forgotten at least once on the way (a
     *forgetting event*, Toneva et al., 2019);
-  * **easy**: right from the first epochs and never forgotten;
+  * **easy**: right from the first epochs and never forgotten. Often most of the examples: do
+    not drop them all. In 12 trainings on public data they were 21% to 93% of the rows, and
+    training again without them cost 7 to 74 points of accuracy, where as many rows drawn at
+    random cost 0 to 8;
   * **learned**: the ordinary case.
 
 The data map places each example by the mean probability of its label (up) and how much
 it varied (right), as in Swayamdipta et al. (2020): easy examples at the top left,
-ambiguous ones to the right, hard and mislabeled ones at the bottom left. Click an
+ambiguous ones to the right, hard ones at the bottom left, with the wrong labels the network
+has not learned by heart. Click an
 example for its curve and the class predicted at each epoch. When the inputs are images,
 the list and the details show them. When they are the ids of words, `text: sentences` shows
 the sentences instead, here and in the other widgets that show examples.
@@ -44,11 +50,12 @@ result = Tycho.Examples.result(tracker)
 Tycho.Examples.indices(result, :mislabeled)   # rows of x, most suspicious first
 ```
 
-The usual next step is to look at the suspects, fix or drop them, and train again. Look
-first: a label that is right and unlikely is told from a wrong one only where the classes are
-well apart. With 3% of the labels flipped on purpose, 85% of the suspects were flipped on
-spirals, 46% where no model can be right more than 85% of the time, and 12% where that is 69%
-(a customer who leaves, a patient who gets better). `Tycho.Examples` has the table.
+Look at the suspects before you fix or drop any: a label that is right and unlikely is told from
+a wrong one only where the classes are well apart (a customer who leaves can look like those who
+stay). And most wrong labels are not among them: those the network is unsure of are in *never
+learned*, *forgotten* and *unstable*, and those it learns by heart are right at the end, often
+from the first epochs. `Tycho.Examples` has a table of how far to trust it, measured on public
+data with labels changed on purpose.
 
 ## Which classes
 
@@ -96,6 +103,7 @@ as it forms, and changes stand out.
 
 Notebooks: [`samples.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/samples.livemd) (a network learning two-digit addition, the units right
 long before the tens, and an autoencoder's reconstructions sharpening),
-[`hard_examples.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/hard_examples.livemd) (spirals with 10% of the labels flipped: the widget
-finds most of them, and training without them improves the validation loss),
+[`hard_examples.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/hard_examples.livemd) (spirals with 10% of the labels flipped: every
+suspect is one of them, two in five of them are suspects, most of the rest never learned,
+and training without the suspects improves the validation loss),
 [`convolutions.livemd`](https://github.com/RicardoSantos-99/tycho/blob/main/notebooks/convolutions.livemd) (on MNIST it finds digits whose label is plainly wrong).

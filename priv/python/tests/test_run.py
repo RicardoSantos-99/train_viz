@@ -271,6 +271,13 @@ class RunTest(unittest.TestCase):
             run.examples([2], probs=[[0.5, 0.5]])
         with self.assertRaisesRegex(ValueError, "index"):
             run.examples([0], probs=[[0.5, 0.5]], index=[1, 2])
+        # Scores that are not probabilities; the one column of a sigmoid, and its logit.
+        with self.assertRaisesRegex(ValueError, "logits="):
+            run.examples([0, 1], probs=[[-1.0, 2.0], [0.1, 0.9]])
+        self.assertEqual([round(p, 4) for p in run.examples([0, 1], probs=[0.2, 0.9])["p"]],
+                         [0.8, 0.9])
+        self.assertAlmostEqual(run.examples([1], logits=[[2.0]])["p"][0], 1 / (1 + math.exp(-2)))
+        self.assertEqual(run.examples([0], probs=[[0.33, 0.33]])["p"], [0.5])
         # One column is the index; several that are not one-hot are no class.
         self.assertEqual(run.examples([[1], [0]], probs=[[0.5, 0.5]] * 2)["label"], [1, 0])
         for bad in [[1, 1, 0], [0.3, -2.0, 1.5], [0, 0, 0]]:

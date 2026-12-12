@@ -1974,7 +1974,7 @@ defmodule Tycho.Slices do
   with its `history` (`[[epoch, error], ...]`).
   """
   def result(%Tracker{} = tracker) do
-    entries = tracker.agent |> Agent.get(& &1) |> Enum.reverse()
+    entries = tracker.agent |> Tycho.Follow.get(& &1, "Tycho.Slices") |> Enum.reverse()
     setup = tracker.setup
     observations = Enum.map(entries, &elem(&1, 0))
 
@@ -2002,8 +2002,5 @@ defmodule Tycho.Slices do
   end
 
   @doc "Stops following."
-  def stop(%Tracker{} = tracker) do
-    Tycho.stop(tracker.id)
-    Agent.stop(tracker.agent)
-  end
+  def stop(%Tracker{} = tracker), do: Tycho.Follow.stop(tracker.id, tracker.agent)
 end

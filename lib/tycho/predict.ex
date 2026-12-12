@@ -288,26 +288,39 @@ defmodule Tycho.Predict do
   @doc false
   def probabilities(out, kind \\ :auto) do
     out = out |> Nx.as_type(:f32) |> Nx.reshape({Nx.axis_size(out, 0), :auto})
+    # What they are is told from the rows that are all numbers: a row of NaN says nothing.
+    seen = finite(out)
 
     case Nx.axis_size(out, 1) do
       1 ->
         # Of a logit, 1 - p would be 0 from 17 on.
         other =
-          if probs?(kind, out, false),
+          if probs?(kind, seen, false),
             do: Nx.subtract(1, out),
             else: out |> Nx.negate() |> Nx.sigmoid()
 
-        p = if probs?(kind, out, false), do: out, else: Nx.sigmoid(out)
+        p = if probs?(kind, seen, false), do: out, else: Nx.sigmoid(out)
         Nx.concatenate([other, p], axis: 1)
 
       _ ->
         cond do
           kind == :logits -> Tycho.Topology.activate(out, "softmax")
-          probs?(kind, out, true) and (kind == :auto or ones?(out)) -> out
-          kind == :probs or shares?(out) -> shares(out)
-          percent?(out) -> raise ArgumentError, @percent
+          probs?(kind, seen, true) and (kind == :auto or ones?(seen)) -> out
+          kind == :probs or shares?(seen) -> shares(out)
+          percent?(seen) -> raise ArgumentError, @percent
           true -> Tycho.Topology.activate(out, "softmax")
         end
+    end
+  end
+
+  # The rows with no NaN in them (an infinity is a forbidden move, and says something); all
+  # of them when there is none.
+  defp finite(out) do
+    nan = out |> Nx.is_nan() |> Nx.any(axes: [1]) |> Nx.to_flat_list()
+
+    case for({0, i} <- Enum.with_index(nan), do: i) do
+      [] -> out
+      rows -> if length(rows) == length(nan), do: out, else: Nx.take(out, Nx.tensor(rows))
     end
   end
 

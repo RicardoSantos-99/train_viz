@@ -17,10 +17,11 @@ defmodule Tycho.Examples do
   believes the label than the strongest other class (the difference of their logits;
   negative when it predicts another class). Over the epochs:
 
-    * **AUM**, the area under the margin: the mean margin (Pleiss et al., 2020). A
-      mislabeled example keeps being pulled toward its true class by its similar
-      neighbors, so its margin stays negative for most of the training, even if the
-      network memorizes it in the end;
+    * **AUM**, the area under the margin: the mean margin (Pleiss et al., 2020). A wrong
+      label is pulled toward its true class by its similar neighbors, so its margin stays
+      negative as long as the network has not learned it by heart. One learned by heart
+      early, as a large network trained long does with most of them, has a margin like
+      any other;
     * **forgetting events**: how many times the example went from right to wrong
       (Toneva et al., 2019);
     * **confidence** and **variability**, the mean and the standard deviation of the
@@ -30,37 +31,60 @@ defmodule Tycho.Examples do
 
   Each example gets the first that applies:
 
-    * `:mislabeled`: probably mislabeled: a negative AUM, a probability of its label
-      under 20% in most epochs, and at the end the model either predicts another
-      class with confidence (at least `:confident`, default 0.5: a majority; with two classes
+    * `:mislabeled`: a suspect label: the model keeps preferring another class, by far (an
+      AUM below -2: its label less than 14% as likely as that class, on average), it gives
+      the label under 20% in most epochs, and at the end it either predicts another class
+      with confidence (at least `:confident`, default 0.5: a majority; with two classes
       every wrong prediction is) or got it right only by memorizing it after a long time
       wrong. See "How far to trust it". Not said of a class with a negative AUM in most
-      examples (of at least 5): the labels are hardly all wrong, the model has not learned
-      the class, usually a rare one;
+      examples (of at least 5): the model has not learned the class, usually a rare one, or
+      most of its labels are wrong (a few percent of wrong labels among the other classes can
+      outnumber a rare one), and from here the two look the same;
     * `:never_learned`: never right in any epoch;
     * `:forgotten`: right at some epoch, wrong at the end;
     * `:unstable`: right at the end, but forgotten at least once on the way;
     * `:easy`: right from the first epochs (the first `:easy` fraction, default 0.1)
-      and never forgotten: candidates for pruning the dataset;
+      and never forgotten. Often most of the examples: see "Dropping examples" before
+      dropping any;
     * `:learned`: the rest.
 
   ## How far to trust it
 
   A wrong label and a right one that is unlikely look the same from here: of 100 customers who
-  look like those who stay, a few leave. Measured on labels flipped on purpose, training from
-  20 to 60 epochs:
+  look like those who stay, a few leave. Measured on 13 public datasets (tables, and small
+  images and texts given as vectors; 270 trainings of 10 to 60 epochs, networks from linear to
+  four layers), with labels changed on purpose, at random or to the class most often confused
+  with theirs, and set by how often the network is right on other rows:
 
-  | Classes                                       | Flipped | Of those flagged, flipped | Of the flipped, flagged |
-  | --------------------------------------------- | ------- | ------------------------- | ----------------------- |
-  | well apart (spirals)                          | 10%     | 98%                       | 84%                     |
-  | well apart (spirals)                          | 3%      | 85%                       | 89%                     |
-  | overlapping, 95% right at best                | 3%      | 87%                       | 49%                     |
-  | overlapping, 85% right at best                | 3%      | 46%                       | 35%                     |
-  | overlapping, 69% right at best                | 3%      | 12%                       | 9%                      |
+  | Right on other rows | Changed | Of the suspects, changed | Of the changed, suspects |
+  | ------------------- | ------- | ------------------------ | ------------------------ |
+  | 85% or more         | 3%      | 97%                      | 8%                       |
+  | 85% or more         | 10%     | 99%                      | 14%                      |
+  | 70% to 85%          | 3%      | 67%                      | 11%                      |
+  | 70% to 85%          | 10%     | 83%                      | 7%                       |
+  | under 70%           | 3%      | 44%                      | 7%                       |
+  | under 70%           | 10%     | 53%                      | 2%                       |
 
-  With every label right, it flagged from 0.4% of the examples to 2%. So: look at them one by
-  one where the classes are well apart, and do not drop them without looking where they are
-  not.
+  With every label right, it named 0.2% of the examples on average, 1.4% at most.
+
+  Most changed labels are not suspects. Those the network is unsure of are in
+  `:never_learned`, `:forgotten` and `:unstable`. Those it learns by heart are right at the
+  end, often from early on, and nothing here tells them from right labels: of the 5800 changed
+  labels a network had right at the end, 32 were suspects; with networks up to 512 wide trained
+  for 100 or 150 epochs, 8 of 3329. So: look at the suspects one by one. They are not the
+  list of the wrong labels, and what is not among them is not clean.
+
+  ## Dropping examples
+
+  On the same data, 3000 rows, each trained again three times and tested on 5000 others with
+  their true labels:
+
+    * without the `:easy` examples (21% to 93% of the rows, in 12 trainings) the accuracy fell
+      by 7 to 74 points, where as many rows drawn at random cost 0 to 8: the network still
+      needs to see the plain cases. Toneva et al. (2019) dropped a part of them, not all;
+    * without the suspects (13 to 60 rows, in 6 trainings, 4 of them with 10% of the labels
+      changed) it fell by 0 to 1.6 points, as it did without as many rows drawn at random:
+      too few rows to change the result.
 
   Classification only: `y` holds one-hot rows or class indices, as in
   `Tycho.Embeddings.labels/1`.
@@ -83,7 +107,13 @@ defmodule Tycho.Examples do
   # end do not count for it). Where the classes overlap many a right label is at 0.4.
   @unlikely 0.2
 
+  # And its margin is below this on average: the label is less than e^-2 (14%) as likely as the
+  # class the model prefers. With a margin only below 0, where the classes overlap and 3% of the
+  # labels were wrong, four in five of the examples named had a right label.
+  @doubt -2.0
+
   @categories [:mislabeled, :never_learned, :forgotten, :unstable, :easy, :learned]
+  @options ~w(confident easy)a
 
   @doc "The categories, in order of priority."
   def categories, do: @categories
@@ -132,15 +162,18 @@ defmodule Tycho.Examples do
 
   @doc """
   One epoch's observation of the examples, from the model's probabilities (`{n, classes}`,
-  rows summing to 1) and the labels (class indices): `%{p, margin, predicted,
-  confidence}`, lists with one value per example (`nil` where the model gives NaN).
+  rows summing to 1, or the one column of a sigmoid; logits are told apart, as in
+  `Tycho.Calibration.measure/3`) and the labels (class indices, a list or a tensor):
+  `%{p, margin, predicted, confidence}`, lists with one value per example (`nil` where the
+  model gives NaN).
   """
   def observe(probs, labels) do
+    probs = probs |> Tycho.Args.tensor!("probs") |> Tycho.Predict.probabilities()
+    labels = labels!(Tycho.Args.tensor!(labels, "labels"))
     {n, k} = Nx.shape(probs)
 
-    if k < 2 do
-      raise ArgumentError, "expected probabilities with one column per class"
-    end
+    unless length(labels) == n,
+      do: raise(ArgumentError, "#{n} rows of probabilities for #{length(labels)} labels")
 
     Tycho.Predict.check_classes!(labels, k, "Tycho.Examples")
 
@@ -190,12 +223,55 @@ defmodule Tycho.Examples do
   class epoch by epoch. An epoch whose predictions are all NaN is left out: it is the model
   that broke.
 
+  Before the first epoch, or when every epoch is NaN, nothing is measured: no example, and
+  every count 0.
+
   Options: `:confident` (0.5) and `:easy` (0.1), see the moduledoc.
   """
   def analyze(observations, labels, indices, opts \\ []) do
+    options!(opts, "Tycho.Examples.analyze/4")
     confident = Keyword.get(opts, :confident, 0.5)
     easy = Keyword.get(opts, :easy, 0.1)
     observations = Enum.reject(observations, &broken?/1)
+    n = length(labels)
+
+    unless length(indices) == n and Enum.all?(observations, &(length(&1.p) == n)),
+      do:
+        raise(
+          ArgumentError,
+          "the observations, the labels and the indices are not of the same examples"
+        )
+
+    if observations == [],
+      do: nothing(),
+      else: analyzed(observations, labels, indices, confident, easy)
+  end
+
+  defp nothing do
+    %{epochs: [], examples: [], counts: Map.new(@categories, &{&1, 0}), unlearned: []}
+  end
+
+  @doc false
+  # The options of analyze/4, where they are given (result/2, the widget).
+  def options!(opts, who) do
+    Tycho.Args.options!(opts, @options, who)
+
+    case Keyword.get(opts, :confident, 0.5) do
+      c when is_number(c) and c > 0 and c <= 1 -> :ok
+      c -> raise ArgumentError, "confident: must be a probability above 0, got: #{inspect(c)}"
+    end
+
+    case Keyword.get(opts, :easy, 0.1) do
+      e when is_number(e) and e >= 0 and e <= 1 ->
+        :ok
+
+      e ->
+        raise ArgumentError,
+              "easy: must be a share of the epochs, from 0 to 1, got: #{inspect(e)}"
+    end
+  end
+
+  defp analyzed(observations, labels, indices, confident, easy) do
     epochs = Enum.map(observations, & &1.epoch)
     count = length(epochs)
     easy_by = Enum.at(epochs, max(0, ceil(easy * count) - 1))
@@ -267,7 +343,7 @@ defmodule Tycho.Examples do
     final_confidence = List.last(confidence)
 
     suspect? =
-      said != [] and aum < 0 and median(said) < @unlikely and
+      said != [] and aum < @doubt and median(said) < @unlikely and
         (last_right or (is_number(final_confidence) and final_confidence >= confident))
 
     example = %{
@@ -291,7 +367,6 @@ defmodule Tycho.Examples do
     if suspect?, do: example, else: %{example | category: fate(example, easy_by)}
   end
 
-  defp fate(%{history: []}, _easy_by), do: :learned
   defp fate(%{first_right: nil}, _easy_by), do: :never_learned
   defp fate(%{right: false}, _easy_by), do: :forgotten
   defp fate(%{forgets: k}, _easy_by) when k > 0, do: :unstable
@@ -401,20 +476,17 @@ defmodule Tycho.Examples do
   def result(tracker, opts \\ [])
 
   def result(%Tracker{labels: nil} = tracker, opts) do
-    s = Agent.get(tracker.agent, & &1)
+    s = Tycho.Follow.get(tracker.agent, & &1, "Tycho.Examples")
     analyze(Enum.reverse(s.observations), s.labels, s.indices, opts)
   end
 
-  def result(tracker, opts) do
-    observations = tracker.agent |> Agent.get(& &1) |> Enum.reverse()
+  def result(%Tracker{} = tracker, opts) do
+    observations = tracker.agent |> Tycho.Follow.get(& &1, "Tycho.Examples") |> Enum.reverse()
     analyze(observations, tracker.labels, tracker.indices, opts)
   end
 
   @doc "Stops following."
-  def stop(tracker) do
-    Tycho.stop(tracker.id)
-    Agent.stop(tracker.agent)
-  end
+  def stop(%Tracker{} = tracker), do: Tycho.Follow.stop(tracker.id, tracker.agent)
 
   ## Examples observed elsewhere
 
@@ -430,7 +502,7 @@ defmodule Tycho.Examples do
   """
   def emit(probs, labels, opts \\ []) do
     Tycho.Args.options!(opts, ~w(run epoch index)a, "Tycho.Examples.emit/3")
-    probs = probs |> Tycho.Args.tensor!("probs") |> Tycho.Predict.columns()
+    probs = probs |> Tycho.Args.tensor!("probs") |> Tycho.Predict.probabilities()
     labels = labels!(Tycho.Args.tensor!(labels, "labels"), "Tycho.Examples.emit/3")
     n = length(labels)
 
@@ -495,24 +567,34 @@ defmodule Tycho.Examples do
 
   @doc """
   The original row indices of the examples in a category (or a list of categories), most
-  telling first: by AUM for the problems, by the epoch learned for the easy ones. Use
+  telling first: the problems by AUM, the lowest first; the easy and learned ones by the epoch
+  they were learned, then the highest AUM. Use
   them with `Nx.take/2` to look at those rows, or to drop them and train again.
   """
   def indices(result, categories) do
-    categories = List.wrap(categories)
+    categories = categories!(categories)
 
     result.examples
     |> Enum.filter(&(&1.category in categories))
-    |> Enum.sort_by(&{&1.aum, &1.index})
+    |> Enum.sort_by(&telling/1)
     |> Enum.map(& &1.index)
   end
+
+  # The problems first, the lowest margin first; then those that went well, the soonest
+  # learned and the surest first.
+  defp telling(%{category: c} = e) when c in [:easy, :learned],
+    do: {1, e.learned_at, -e.aum, e.index}
+
+  defp telling(e), do: {0, e.aum, e.index}
 
   @doc """
   The examples as plain rows, for `Kino.DataTable.new/1`: one map per example, the most
   suspicious (lowest AUM) first. Pass `:category` to keep one category.
   """
   def rows(result, opts \\ []) do
+    Tycho.Args.options!(opts, [:category], "Tycho.Examples.rows/2")
     category = Keyword.get(opts, :category)
+    if category, do: categories!(category)
 
     result.examples
     |> Enum.filter(&(category == nil or &1.category == category))
@@ -529,6 +611,19 @@ defmodule Tycho.Examples do
         "learned at" => e.learned_at
       }
     end)
+  end
+
+  defp categories!(categories) do
+    categories = List.wrap(categories)
+
+    case Enum.reject(categories, &(&1 in @categories)) do
+      [] ->
+        categories
+
+      [bad | _] ->
+        raise ArgumentError,
+              "#{inspect(bad)} is not a category. The categories: #{inspect(@categories)}"
+    end
   end
 
   defp round3(v) when is_float(v), do: Float.round(v, 3)

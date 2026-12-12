@@ -453,15 +453,12 @@ defmodule Tycho.Regression do
 
   @doc "The analysis so far (see `analyze/4`)."
   def result(%Tracker{} = tracker) do
-    observations = tracker.agent |> Agent.get(& &1) |> Enum.reverse()
+    observations = tracker.agent |> Tycho.Follow.get(& &1, "Tycho.Regression") |> Enum.reverse()
     analyze(observations, tracker.targets, tracker.indices, setup: tracker.setup)
   end
 
   @doc "Stops following."
-  def stop(%Tracker{} = tracker) do
-    Tycho.stop(tracker.id)
-    Agent.stop(tracker.agent)
-  end
+  def stop(%Tracker{} = tracker), do: Tycho.Follow.stop(tracker.id, tracker.agent)
 
   @doc """
   The examples as plain rows (for `Kino.DataTable.new/1`), largest error first:

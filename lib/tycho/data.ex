@@ -2056,7 +2056,7 @@ defmodule Tycho.Data do
         "warning",
         "Identical rows with different labels",
         "#{count(k, "group")} of identical training rows #{if k == 1, do: "does", else: "do"} not agree on their label.",
-        "No model can get all of them right. Some are probably mislabeled; Tycho.Kino.Examples finds more of those during training." <>
+        "No model can get all of them right. Some are probably mislabeled; Tycho.Kino.Examples can point out others during training." <>
           if(r.tokens and r.duplicates.merged == nil,
             do:
               " Or they are different texts that became the same ids, with words out of the " <>

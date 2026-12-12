@@ -3,6 +3,14 @@ defmodule Tycho.Args do
   # Argument checks shared by the public functions. Errors name the function and what
   # it expected, so a typo in an option does not pass silently.
 
+  @doc false
+  # Names of the classes or the features: a list, or none.
+  def names!(nil, _what), do: nil
+  def names!(names, _what) when is_list(names), do: names
+
+  def names!(names, what),
+    do: raise(ArgumentError, "#{what}: must be the list of their names, got: #{inspect(names)}")
+
   @doc """
   Raises on an option that `where` does not know, suggesting the closest known one.
   Returns `opts`.

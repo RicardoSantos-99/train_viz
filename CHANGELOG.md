@@ -61,11 +61,16 @@ it, and those that were wrong too often were fixed.
 * **Pixels not scaled** was said of standardized images.
 * **The same patient on both sides** of rows without one: NaN is nobody. And the label 5 of a
   tensor and the "5" of a file are now the same one.
-* **Probably mislabeled** was said of up to 27% of the examples where every label was right and
-  the classes overlap (customers who leave, patients who get better). It now takes a label that
-  in most epochs had less than 20%: about 2% there, and where the classes are well apart 85%
-  to 98% of the ones it names were flipped on purpose. `Tycho.Examples` has a table of how
-  far to trust it.
+* **Probably mislabeled**, now **Suspect labels**, was said of up to 27% of the examples where
+  every label was right and the classes overlap (customers who leave, patients who get better),
+  and where 3% of the labels were wrong, four in five of those it named were right. It now takes
+  a label that in most epochs had less than 20%, and a margin below -2 on average (the label
+  less than 14% as likely as the class preferred). In 270 trainings on 13 public datasets, new
+  to it: 0.2% of the examples where every label was right, and of those it named with 3% or 10%
+  of the labels changed on purpose, 97% to 99% were changed where the network is right 85% of
+  the time or more, 44% to 53% where it is right less than 70% of the time. The docs said that
+  it sees the wrong labels a network learns by heart: 32 of 5800 were named. `Tycho.Examples` has the table, and
+  says that most wrong labels are not among the suspects.
 * **Better than the baseline**: of ten equally good configurations, `Tycho.Seeds` called some
   better or worse in one comparison out of three. The intervals now hold for all of them
   together, and the verdict says so.
@@ -150,6 +155,9 @@ it, and those that were wrong too often were fixed.
   "bad argument in arithmetic expression"), goes on with the next good epoch, and
   `Tycho.Landscape` leaves those epochs out of the path and names them (`broken`).
   `Tycho.Kino.Progress` showed the last loss that was a number, as if all was well.
+* `stop/1` called twice on a tracker of Examples, Calibration, Regression or Slices exited, and
+  so did `result/1` after it, with `:noproc`: the second stop does nothing, and the result says
+  that the tracker was stopped.
 * `%Axon.ModelState{}` given as `params:` to `Tycho.emit/2`, in a loop without `Tycho.Axon`,
   broke Health and Diagnosis, as did weights kept in a tuple or as tensors by name. A loss given as
   a tensor of one number was "NaN", critical: it goes out as the number.
@@ -173,6 +181,18 @@ it, and those that were wrong too often were fixed.
   probability of 0, 27.6, whatever it was.
 * The findings of `Tycho.Kino.Calibration` are those of the last epoch, and it says so when the slider
   is on another.
+* `Tycho.Examples` took logits given to `observe/2` or `emit/3` for probabilities (and gave the
+  label a probability of -2.9), and percentages too, and `observe/2` did not take the one column
+  of a sigmoid; from Python, `run.examples` takes one column now, and scores that are not between
+  0 and 1 as `probs=` raise. One row of NaN made the probabilities of all the others be read as
+  logits, there and in Calibration, Threshold and the `:log_loss` of Slices.
+* Wrong arguments of `Tycho.Examples` (`confident: 2`, `easy: -1`, an option or a category that is
+  not there, labels of other examples, `classes:` as a map) gave an answer as if all was well, or
+  an empty list: they raise, in words. Before the first epoch, `analyze/4` said that every example
+  was learned.
+* The *easy* examples were "candidates for pruning the dataset": on 12 trainings on public data,
+  training again without them cost 7 to 74 points of accuracy, where as many rows drawn at random
+  cost 0 to 8. The docs say so now.
 * `Tycho.LRFinder` stopped at step 11 when the loss starts close to 0, where 4 times the
   lowest one is reached by chance.
 * `Tycho.Seeds` said "too few seeds, run more" of a configuration that diverges with nearly all of

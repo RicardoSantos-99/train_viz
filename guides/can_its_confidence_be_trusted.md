@@ -125,7 +125,7 @@ the labels first when a model seems too sure (`Tycho.Kino.Examples`).
 When `T` does not fix it (the reliability bars far from the diagonal in a shape a
 single number cannot bend), the miscalibration differs between kinds of examples:
 look at it class by class, and at the examples it is most confidently wrong about
-(`Tycho.Kino.Examples`, its "mislabeled" and "never learned" tabs).
+(`Tycho.Kino.Examples`, its "Suspect labels" and "Never learned" tabs).
 
 ## Answer by answer
 

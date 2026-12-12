@@ -102,7 +102,10 @@ Tycho.Kino.Compare.new(metrics: ["loss", "accuracy"])
 ```elixir
 train = fn x, y, run ->
   model
-  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01), log: 0)
+  |> Axon.Loop.trainer(:categorical_cross_entropy, Polaris.Optimizers.adam(learning_rate: 0.01),
+    log: 0,
+    seed: 1
+  )
   |> Axon.Loop.metric(:accuracy)
   |> Tycho.Axon.attach(
     run: run,
@@ -131,18 +134,19 @@ probability of its label (up) and how much that probability varied (right).
   where the wrong labels are: their neighbors, with the right label, pull the network
   toward the true arm, so it keeps saying the true arm, confidently.
 
-**The tabs** sort the examples into categories. Open *Probably mislabeled* and click a
+**The tabs** sort the examples into categories. Open *Suspect labels* and click a
 few: the line (the probability of the given label) stays near 0, and the strip under it
 (the predicted class at each epoch) settles on another arm within the first epochs and
 keeps it to the end. Then
 open *Never learned* or *Unstable* and compare: those are on a border, and their strip
 changes color.
 
-The score behind *Probably mislabeled* is the **area under the margin** (AUM, Pleiss et
+The score behind *Suspect labels* is the **area under the margin** (AUM, Pleiss et
 al., 2020): the mean, over the epochs, of how much more the network believes the given
-label than its strongest alternative. A correct but hard example has a margin that
-grows as the network learns it; a wrong label has a margin that stays negative, because
-everything similar to it says otherwise.
+label than its strongest alternative (the difference of their logits). A correct but hard
+example has a margin that grows as the network learns it; a wrong label has a margin that
+stays negative, because everything similar to it says otherwise. A suspect needs it below
+-2 on average: the label less than 14% as likely as the class the network prefers.
 
 ## Did it find them?
 
@@ -160,11 +164,11 @@ found = Enum.count(suspects, &(&1 in flipped))
 }
 ```
 
-In our runs, nearly every suspect really was relabeled (two false alarms at most), and 20 to
-23 of the 33 wrong labels were found (the numbers move a little with the random initial
-weights). The others are wrong labels near a border, where the wrong arm is not far off and
-the network is never sure: almost all of them are in *Never learned* and *Forgotten*, which
-hold little else here.
+In our runs (with `seed: 1`, 2 and 3 in the trainer), every suspect really was relabeled,
+13 or 14 of the 33 wrong labels. Nearly all of the others are in *Never learned* and
+*Forgotten*, which hold little else here (one right label in 19 to 21): wrong labels the
+network did not learn, without the margin or the confidence of a suspect. Open those tabs
+too.
 
 That is because the arms are well apart. Where the classes overlap, as the customers who leave
 and those who stay, a right label can be as unlikely as a wrong one, and fewer of the
@@ -187,22 +191,23 @@ train.(Nx.take(x, keep), Nx.take(y, keep), "suspects removed")
 :ok
 ```
 
-Compare the dashed validation curves (clean data) in the Compare widget. The validation **loss** improves
-clearly, from about 0.15 to between 0.06 and 0.09 in our runs: without the wrong labels
-pulling against it, the network is more confident where it is right. The validation
-**accuracy** barely moves, both around 98 to 99%: this network is small, it hardly
-memorized the wrong labels (its training accuracy on the noisy labels stays around
-90 to 95%), and that is exactly why
-their margin stayed negative and AUM could find them.
+Compare the dashed validation curves (clean data) in the Compare widget. The validation
+**loss** improves, from 0.13 to 0.15 to between 0.10 and 0.11 in our runs: without those
+wrong labels pulling against it, the network is more confident where it is right. The
+validation **accuracy** does not: from 98.3%, 99.3% and 98.7% to 97.3%, 98.3% and 97.0%,
+three to five of the 300 points. This network is small, it hardly memorized the wrong labels
+(its training accuracy on the noisy labels stays around 91%), and that is exactly why their
+margin stayed negative and AUM could find them.
 
-A bigger network trained for longer memorizes wrong labels (Zhang et al., 2017), and
-then they cost accuracy too. The AUM still sees them, because it averages over the whole
-training, including the epochs before the memorization: such examples land in
-*Probably mislabeled* even when they end up "right".
+A bigger network trained for longer memorizes wrong labels (Zhang et al., 2017), often from
+early on, and then the AUM no longer sees them: in 72 trainings on public data, of networks
+up to 512 wide for 100 or 150 epochs, 8 of the 3329 wrong labels they had right at the end
+were suspects. Such labels are in *Easy*, *Learned* and *Unstable*, with the right ones.
 
 ## The other end: easy examples
 
 The *Easy* tab lists the examples learned in the first epochs and never forgotten.
-Toneva et al. (2019) found that a good part of them can be removed from the training
-set with little loss: the network does not need to see them again to keep them right.
-`Tycho.Examples.indices(result, :easy)` gives their rows.
+Toneva et al. (2019) removed a part of them from the training set with little loss. Not
+all of them: they are often most of the data, and on public data, training again without
+them cost 7 to 74 points of accuracy, where as many rows drawn at random cost 0 to 8.
+`Tycho.Examples.indices(result, :easy)` gives their rows, the earliest learned first.

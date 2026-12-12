@@ -254,12 +254,12 @@ class Run:
 
     def examples(self, labels, probs=None, logits=None, index=None):
         """How the model sees some examples at this epoch, for `Tycho.Kino.Examples`
-        without a model: probably mislabeled, never learned, forgotten, easy... Give
+        without a model: suspect labels, never learned, forgotten, easy... Give
         their class labels (indices, or one-hot rows) and the model's probabilities
-        (`probs`, rows that sum to 1) or its `logits`, as lists, NumPy arrays or tensors,
-        and `index`, their rows in the data (default 0 to n - 1). Call it before
-        `epoch()`, with the same examples every epoch: a fixed sample of the training
-        data, a few thousand at most.
+        (`probs`, rows that sum to 1, or the one column of a sigmoid) or its `logits`, as
+        lists, NumPy arrays or tensors, and `index`, their rows in the data (default 0 to
+        n - 1). Call it before `epoch()`, with the same examples every epoch: a fixed
+        sample of the training data, a few thousand at most.
 
         Four numbers per example are sent: the probability of its label, the margin (the
         log-probability of its label minus the largest other one), the class predicted,
@@ -277,9 +277,19 @@ class Run:
             self.start()
         if (probs is None) == (logits is None):
             raise ValueError("give probs= or logits=")
-        rows = [[float(v) for v in r] for r in _rows(probs if probs is not None else logits)]
+        rows = [r if isinstance(r, (list, tuple)) else [r]
+                for r in _rows(probs if probs is not None else logits)]
+        rows = [[float(v) for v in r] for r in rows]
         if logits is not None:
-            rows = [_softmax(r) for r in rows]
+            # One column is the logit of a sigmoid.
+            rows = [_softmax([-r[0] / 2, r[0] / 2] if len(r) == 1 else r) for r in rows]
+        else:
+            if any(not 0 <= v <= 1 for r in rows for v in r if v == v):
+                raise ValueError("probs= are between 0 and 1: give scores that are not as logits=")
+            # The one column of a sigmoid; rows rounded, or of a sigmoid per class, as shares.
+            rows = [[1.0 - r[0], r[0]] if len(r) == 1 else r for r in rows]
+            rows = [[v / sum(r) for v in r] if sum(r) > 0 and abs(sum(r) - 1) > 1e-3 else r
+                    for r in rows]
         labels = [_label(v) for v in _rows(labels)]
         if len(rows) != len(labels):
             raise ValueError("%d rows of probabilities for %d labels" % (len(rows), len(labels)))

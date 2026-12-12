@@ -49,24 +49,36 @@ defmodule Tycho.ExamplesTest do
       List.duplicate(right(), 7) ++ List.duplicate(wrong(0.1, 0.45), 3),
       # never learned: always wrong, never sure
       List.duplicate(wrong(0.3, 0.4), 10),
-      # mislabeled: always confidently another class
-      List.duplicate(wrong(), 10),
+      # mislabeled: always confidently another class, by far
+      List.duplicate(wrong(3.0), 10),
       # mislabeled too: wrong for eight epochs, memorized in the last two
-      List.duplicate(wrong(), 8) ++ List.duplicate(right(1.0), 2)
+      List.duplicate(wrong(3.0), 8) ++ List.duplicate(right(1.0), 2),
+      # confidently another class, but not by far (its label 37% as likely): no more than
+      # a right label that is unlikely would be, where the classes overlap
+      List.duplicate(wrong(1.0), 10)
     ]
 
-    result = Examples.analyze(observations(specs), List.duplicate(0, 7), Enum.to_list(100..106))
+    result = Examples.analyze(observations(specs), List.duplicate(0, 8), Enum.to_list(100..107))
 
     assert Enum.map(result.examples, & &1.category) ==
-             [:easy, :learned, :unstable, :forgotten, :never_learned, :mislabeled, :mislabeled]
+             [
+               :easy,
+               :learned,
+               :unstable,
+               :forgotten,
+               :never_learned,
+               :mislabeled,
+               :mislabeled,
+               :never_learned
+             ]
 
-    [easy, learned, unstable, forgotten, never, _, memorized] = result.examples
+    [easy, learned, unstable, forgotten, never, _, memorized, _] = result.examples
     assert easy.learned_at == 0 and easy.forgets == 0 and easy.correctness == 1.0
     assert learned.learned_at == 5 and learned.first_right == 5
     assert unstable.forgets == 1 and unstable.learned_at == 3
     assert forgotten.forgets == 1 and forgotten.right == false and forgotten.learned_at == nil
     assert never.first_right == nil
-    assert_in_delta memorized.aum, (-2.0 * 8 + 1.0 * 2) / 10, 1.0e-9
+    assert_in_delta memorized.aum, (-3.0 * 8 + 1.0 * 2) / 10, 1.0e-9
     assert memorized.right and memorized.learned_at == 8
     assert easy.index == 100 and length(easy.p) == 10
     assert result.counts.mislabeled == 2 and result.counts.easy == 1
@@ -74,14 +86,14 @@ defmodule Tycho.ExamplesTest do
 
     # Most suspicious first.
     assert Examples.indices(result, :mislabeled) == [105, 106]
-    assert Examples.indices(result, [:never_learned, :forgotten]) == [104, 103]
+    assert Examples.indices(result, [:never_learned, :forgotten]) == [107, 104, 103]
     rows = Examples.rows(result)
     assert hd(rows)["index"] == 105 and hd(rows)["category"] == "mislabeled"
     assert length(Examples.rows(result, category: :easy)) == 1
 
     # A higher bar for "confident" turns the unsure ones into never learned.
     strict =
-      Examples.analyze(observations(specs), List.duplicate(0, 7), Enum.to_list(0..6),
+      Examples.analyze(observations(specs), List.duplicate(0, 8), Enum.to_list(0..7),
         confident: 0.95
       )
 
@@ -109,9 +121,99 @@ defmodule Tycho.ExamplesTest do
     assert e.category == :never_learned and e.right == false and e.confidence == nil
   end
 
+  test "observe takes what a model gives: logits, one column, labels as a tensor" do
+    probs = Nx.tensor([[0.7, 0.2, 0.1], [0.1, 0.3, 0.6]])
+    expected = Examples.observe(probs, [0, 1])
+
+    for given <- [Nx.log(probs), Nx.add(Nx.log(probs), 3)] do
+      obs = Examples.observe(given, Nx.tensor([0, 1]))
+      assert Enum.zip_with(obs.p, expected.p, &abs(&1 - &2)) |> Enum.max() < 1.0e-5
+      assert obs.predicted == expected.predicted
+    end
+
+    # Rounded to two places, or of a sigmoid per class: each its share of the row.
+    assert_in_delta hd(Examples.observe(Nx.tensor([[0.33, 0.33]]), [0]).p), 0.5, 1.0e-6
+
+    # The one column of a sigmoid, and its logit.
+    one = Examples.observe(Nx.tensor([[0.2], [0.9]]), [0.0, 1.0])
+    assert Enum.map(one.p, &Float.round(&1, 4)) == [0.8, 0.9]
+    assert one.predicted == [0, 1]
+
+    assert_in_delta hd(Examples.observe(Nx.tensor([[2.0]]), [1]).p),
+                    1 / (1 + :math.exp(-2)),
+                    1.0e-5
+
+    # A row of NaN does not make the others logits.
+    nan = Examples.observe(Nx.tensor([[0.7, 0.2, 0.1], [:nan, :nan, :nan]]), [0, 1])
+    assert_in_delta hd(nan.p), 0.7, 1.0e-6
+
+    assert_raise ArgumentError, ~r/percentages/, fn ->
+      Examples.observe(Nx.multiply(probs, 100), [0, 1])
+    end
+
+    assert_raise ArgumentError, ~r/2 rows of probabilities for 1 labels/, fn ->
+      Examples.observe(probs, [0])
+    end
+  end
+
+  test "options, categories and lengths that are not there raise" do
+    obs = [Examples.observe(Nx.tensor([[0.7, 0.3], [0.4, 0.6]]), [0, 1]) |> Map.put(:epoch, 0)]
+
+    for {opts, message} <- [
+          {[confident: 2], ~r/confident: must be/},
+          {[confident: "a"], ~r/confident: must be/},
+          {[easy: 1.5], ~r/easy: must be/},
+          {[confidnet: 0.7], ~r/did you mean :confident/}
+        ] do
+      assert_raise ArgumentError, message, fn -> Examples.analyze(obs, [0, 1], [0, 1], opts) end
+    end
+
+    assert_raise ArgumentError, ~r/not of the same examples/, fn ->
+      Examples.analyze(obs, [0], [0])
+    end
+
+    result = Examples.analyze(obs, [0, 1], [5, 6])
+    assert Examples.indices(result, [:easy]) == [5, 6]
+
+    assert_raise ArgumentError, ~r/:mislabelled is not a category/, fn ->
+      Examples.indices(result, :mislabelled)
+    end
+
+    assert_raise ArgumentError, ~r/"easy" is not a category/, fn ->
+      Examples.rows(result, category: "easy")
+    end
+
+    assert_raise ArgumentError, ~r/did you mean :category/, fn ->
+      Examples.rows(result, catgory: :easy)
+    end
+  end
+
+  test "a tracker stopped twice, or asked after it stopped" do
+    model = Axon.input("x", shape: {nil, 2}) |> Axon.dense(2, activation: :softmax)
+    x = Nx.iota({6, 2}, type: :f32)
+    y = Nx.tensor([0, 1, 0, 1, 0, 1])
+
+    for {track, result, stop, who} <- [
+          {fn -> Examples.track(model, x, y) end, &Examples.result/1, &Examples.stop/1,
+           "Tycho.Examples"},
+          {fn -> Tycho.Calibration.track(model, x, y) end, &Tycho.Calibration.result/1,
+           &Tycho.Calibration.stop/1, "Tycho.Calibration"}
+        ] do
+      tracker = track.()
+      assert stop.(tracker) == :ok
+      assert stop.(tracker) == :ok
+
+      assert_raise ArgumentError, ~r/#{who}: this tracker was stopped/, fn ->
+        result.(tracker)
+      end
+    end
+  end
+
   test "analyze with no epochs yet" do
+    # Nothing measured: no example is learned, or anything else, yet.
     result = Examples.analyze([], [0, 1], [0, 1])
-    assert result.epochs == [] and length(result.examples) == 2
+    assert result.epochs == [] and result.examples == [] and result.unlearned == []
+    assert Enum.all?(Map.values(result.counts), &(&1 == 0))
   end
 
   test "continuous targets are refused" do
@@ -301,5 +403,19 @@ defmodule Tycho.Kino.ExamplesTest do
     assert length(data.columns) == 2 and data.stats.epochs == 2
 
     Tycho.stop(:examples_widget_test)
+  end
+
+  test "a row of NaN does not turn the probabilities of the others into logits" do
+    probs = Nx.tensor([[0.9, 0.1], [0.2, 0.8], [:nan, :nan]])
+    o = Tycho.Examples.observe(probs, [0, 1, 0])
+    assert_in_delta hd(o.p), 0.9, 1.0e-6
+    assert_in_delta Enum.at(o.p, 1), 0.8, 1.0e-6
+    assert Enum.at(o.p, 2) == nil
+
+    logits = Nx.tensor([[2.0, -1.0], [:nan, :nan]])
+
+    assert_in_delta hd(Tycho.Examples.observe(logits, [0, 0]).p),
+                    1 / (1 + :math.exp(-3.0)),
+                    1.0e-6
   end
 end

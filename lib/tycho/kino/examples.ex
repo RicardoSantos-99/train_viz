@@ -2,7 +2,7 @@ if Code.ensure_loaded?(Kino.JS.Live) do
   defmodule Tycho.Kino.Examples do
     @moduledoc """
     The training examples the network finds hard, live: every example of a sample is
-    followed epoch by epoch and sorted into a category (probably mislabeled, never
+    followed epoch by epoch and sorted into a category (suspect labels, never
     learned, forgotten, unstable, easy, learned). See `Tycho.Examples` for what is
     measured.
 
@@ -11,7 +11,8 @@ if Code.ensure_loaded?(Kino.JS.Live) do
     * **Data map**: each example at its mean confidence in its label (up) and how much
       that confidence varied over the epochs (right), as in Swayamdipta et al. (2020).
       Easy examples gather at the top left, ambiguous ones to the right, and the hard
-      ones, often mislabeled, at the bottom left.
+      ones at the bottom left: wrong labels that the network has not learned by heart are
+      among them.
     * **Tabs**: one per category, with the examples listed most suspicious first and the
       probability of each one's label epoch by epoch.
     * Clicking an example shows its curve, the class predicted at each epoch and its
@@ -65,6 +66,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         "Tycho.Kino.Examples.new/1"
       )
 
+      Examples.options!(Keyword.take(opts, [:confident, :easy]), "Tycho.Kino.Examples.new/1")
+      Tycho.Args.names!(opts[:classes], "classes")
+
       client = %{
         n: 0,
         indices: [],
@@ -115,6 +119,9 @@ if Code.ensure_loaded?(Kino.JS.Live) do
         ~w(samples classes features text image confident easy link run id)a,
         "Tycho.Kino.Examples.new/4"
       )
+
+      Examples.options!(Keyword.take(opts, [:confident, :easy]), "Tycho.Kino.Examples.new/4")
+      Tycho.Args.names!(opts[:classes], "classes")
 
       id = Keyword.get(opts, :id, :tycho_examples)
       Tycho.Predict.check_input!(model, x)
